@@ -1,0 +1,488 @@
+# Pont web de 36Note — note de reprise
+
+Consulter et modifier ses notes depuis le navigateur d'un PC, sur le réseau local ou par une
+liaison directe (câble USB, Bluetooth). Introduit en **1.1**.
+
+Le serveur tourne **sur le téléphone** ; le PC n'installe rien. C'est la seule disposition qui
+n'implique pas une seconde copie des notes ailleurs.
+
+---
+
+## Ce que ce fichier vous évite de redécouvrir
+
+Le pont est repris de celui de **36Messages**, corrigé sur six versions. Les défenses et les
+réglages décrits ici ne sont pas des précautions théoriques : chacun répare une panne observée.
+Le document d'origine — `36Messages/docs/NOTE-PROJET.md`, section « Pont web local » — reste la
+référence pour l'historique complet. Ce qui suit est ce qu'il faut savoir pour toucher au code de
+36Note sans refaire les mêmes erreurs.
+
+---
+
+## Architecture
+
+```
+app/src/main/java/com/note36/app/web/
+├── HttpServer.kt         HTTP/1.1 écrit à la main sur ServerSocket, sans dépendance
+├── Pairing.kt            code à 6 chiffres → jeton de 32 octets (repris tel quel de 36Messages)
+├── WebRouter.kt          autorisation : le SEUL chemin vers les notes
+├── WebApi.kt             points d'entrée, et la frontière sur les notes protégées
+├── WebBridge.kt          état publié, énumération des adresses, journal des requêtes
+├── WebBridgeService.kt   service au premier plan, veille, extinction automatique
+└── Diagnostic.kt         page de dépannage sans une ligne de JavaScript
+
+app/src/main/assets/web/  index.html · app.css · app.js — la page servie au navigateur
+app/src/main/java/com/note36/app/data/NoteAccess.kt   clés et contenu déchiffré, à l'échelle de l'application
+```
+
+**Port 8037**, et pas 8036 : 36Messages occupe déjà 8036. Deux serveurs sur la même prise, et le
+second échoue au démarrage — panne d'autant plus pénible qu'elle ne frappe que qui utilise les
+deux applications.
+
+---
+
+## Le refactor qui a rendu tout cela possible : `NoteAccess`
+
+Avant la 1.1, les clés de déchiffrement et le cache en clair vivaient dans `NotesViewModel`,
+c'est-à-dire dans l'activité. Le pont, lui, sert des requêtes depuis un service, y compris quand
+l'activité n'existe plus. Deux magasins de clés auraient signifié **deux caches en clair
+désaccordés**, et une note enregistrée d'un côté écrasée par l'autre.
+
+`NoteAccess` (porté par `Note36App`) détient donc désormais :
+
+- les clés ouvertes et le contenu déchiffré (jamais écrits sur le disque) ;
+- l'ensemble des ids déverrouillés, exposé en `StateFlow` ;
+- le **chiffrement en attente** et son écriture (`stageBlocks` / `flushPendingEncrypt`).
+
+Le `NotesViewModel` ne garde que la **minuterie** du chiffrement différé, parce qu'elle seule
+dépend de la durée de vie de l'écran : l'éditeur du téléphone regroupe les frappes, le pont web
+écrit tout de suite (une requête d'enregistrement est déjà un geste délibéré).
+
+`unlockedIds` reste un état Compose dans le ViewModel, mais ce n'est qu'un reflet, **recopié de
+façon synchrone** après chaque changement. Observer le flux ferait arriver la valeur un tour de
+boucle trop tard, et un test lisant juste après un déverrouillage verrait l'ancien état.
+
+`NotesRepository.update` est désormais **synchronisé** : lire, transformer, réécrire n'est pas
+atomique, et depuis que deux fils écrivent, deux mutations simultanées partiraient du même état.
+
+---
+
+## Les notes protégées : la règle, et pourquoi
+
+**Le navigateur ne voit en clair que ce qui est déjà déverrouillé sur le téléphone.**
+
+- Aucun point d'entrée n'accepte de mot de passe, n'en pose ni n'en retire. La liaison n'est pas
+  chiffrée : un mot de passe qui y circulerait serait lisible par toute machine du réseau, et le
+  pont deviendrait un second guichet où deviner celui d'un coffre.
+- Un élément verrouillé renvoie **423** — en lecture comme en écriture, au renommage comme à
+  l'épinglage. Un code à six chiffres deviné ne doit rien pouvoir faire du tout sur un coffre
+  fermé : la règle uniforme est plus simple à tenir, et à vérifier, qu'une liste d'exceptions
+  bénignes.
+- **Ce qui vit à l'intérieur d'un coffre fermé n'est pas listé du tout.** Le coffre lui-même
+  apparaît, cadenassé, comme sur le téléphone ; son contenu, non. Un titre est déjà une
+  information — « Codes de la banque » se passe de son contenu. Le pont ne doit jamais en dire
+  plus que l'application.
+- Un dossier **en clair** qui abrite un coffre fermé ne peut pas non plus être supprimé depuis le
+  PC : il emporterait le coffre avec lui.
+- Reverrouiller sur le téléphone la retire du navigateur **à l'instant** : même magasin de clés.
+- Supprimer ou déplacer un élément protégé depuis le PC est refusé. Le déplacement, en
+  particulier, exige de re-chiffrer tout un sous-arbre avec une autre clé
+  (`NotesViewModel.moveItem`) : refaire ce parcours en double serait la meilleure façon de le
+  faire diverger — et une divergence, sur du chiffrement, s'appelle une note illisible.
+
+### ⚠️ La contrepartie, dans `MainActivity.onStop`
+
+`onStop` reverrouillait tout quand on quittait l'application. Consulter depuis un PC suppose
+justement de poser le téléphone : la règle telle quelle retirait du navigateur, en une seconde,
+toute note protégée qu'on venait d'ouvrir — la fonction était inutilisable pour exactement le
+contenu qui justifie qu'on la sécurise.
+
+**Tant que le pont est actif, `onStop` ne reverrouille plus.** La session dure alors le temps du
+pont, pas celui de l'écran. Le prix est payé de trois façons :
+
+1. une notification permanente affiche le pont tant qu'il tourne ;
+2. le couper (à la main, par la notification, ou par l'extinction automatique au bout de trente
+   minutes sans requête) reverrouille tout — `WebBridgeService.refermerLesCoffres` ;
+3. l'écran des réglages le dit en toutes lettres.
+
+Le réglage « Reverrouiller dès que je quitte la note ou le dossier » continue, lui, de
+s'appliquer normalement à la navigation dans l'application.
+
+---
+
+## Les défenses, et ce que chacune protège
+
+| Défense | Ce qu'elle empêche |
+|---|---|
+| Code à 6 chiffres → jeton de 32 octets | Un voisin qui connaît l'adresse |
+| **1 s d'attente par tentative** | L'énumération : de milliers d'essais/seconde à un seul |
+| **Plafond de 30 échecs** | L'énumération patiente sur trente minutes |
+| Comparaisons à temps constant (`MessageDigest.isEqual`) | Deviner le code à la chronométrie |
+| Jetons en mémoire seulement, morts avec le pont | Un PC laissé chez quelqu'un d'autre |
+| Jeton dans un **en-tête**, jamais un cookie | La falsification de requête (CSRF) depuis un onglet voisin |
+| `Host` doit être une **adresse IP** | Le « DNS rebinding » : un site tiers devenu de même origine |
+| **`application/json` exigé** sur tout POST | Un formulaire hébergé ailleurs — il ne sait poser que trois types, jamais celui-là |
+| CSP `default-src 'none'; connect-src 'self'`, `no-store`, `nosniff` | L'exfiltration en cas d'injection, et les notes laissées dans le cache du PC |
+| Bornes de requête (100 lignes d'en-tête, budget 20 s, corps 4 Mo, file de 16) | Le déni de service avant authentification |
+| Bornes de contenu (2 000 blocs, 2 Mo de texte, 5 000 lignes de tableau) | Une requête bricolée qui remplirait le téléphone |
+| Filtrage de `\r\n` dans les en-têtes écrits | L'injection d'en-tête via un titre de note |
+| Réglage « lecture seule » | Un code deviné qui pourrait tout effacer |
+| Conflit **409** sur `updatedAt` | Écraser en silence une modification faite sur le téléphone |
+
+### Ce qui n'est **pas** protégé, et qu'il faut dire
+
+**La liaison n'est pas chiffrée.** Choix assumé, identique à celui de 36Messages : un HTTPS
+auto-signé impose un avertissement de sécurité à chaque navigateur, et un Chrome géré par une
+entreprise peut interdire purement et simplement de passer outre — ce qui tuerait l'accès depuis
+un PC d'entreprise, précisément le cas visé. Sur un Wi-Fi partagé, une autre machine peut lire ce
+qui circule ; en câble USB ou en Bluetooth, la liaison est point à point et personne d'autre ne
+s'y trouve.
+
+Corollaire pratique : `navigator.clipboard` et `crypto.randomUUID` **n'existent pas** dans la page
+(ils exigent un contexte sécurisé). D'où le repli par `execCommand` pour la copie, et un
+identifiant de bloc tiré de `Math.random` — ce n'est qu'une étiquette, jamais un secret.
+
+### Il n'y a **aucun** contrôle d'`Origin`, et c'est délibéré
+
+Dans 36Messages, ce contrôle a coûté trois versions et deux jours. Écrit d'abord comme un refus
+pur (« toute requête portant `Origin` est suspecte ») alors que la spécification Fetch impose cet
+en-tête sur **toute** requête non-GET, même de même origine : plus personne ne pouvait s'appairer.
+Puis réécrit en comparaison `Origin` == `Host` : correct en théorie, vérifié dans un vrai
+Chromium… et refusant malgré tout un utilisateur réel. Un formulaire soumis par un navigateur
+envoie d'ailleurs `Origin: null`.
+
+**Une défense redondante qui peut refuser un usage légitime coûte plus qu'elle ne rapporte.** Le
+type de contenu, lui, ne dépend que de nous.
+
+---
+
+## Atteindre le téléphone sans être sur le même Wi-Fi
+
+`WebBridge.adressesLocales()` parcourt **toutes les interfaces réseau**, et non le réseau
+« actif ». C'est la seule différence de fond avec 36Messages, et elle est essentielle : le partage
+de connexion crée une interface (`rndis0`, `bnep0`) qui n'est **pas** le réseau actif — celui-ci
+reste le Wi-Fi ou les données mobiles. L'adresse du partage n'apparaissait donc nulle part, et le
+pont semblait injoignable alors qu'il écoutait déjà dessus.
+
+Le serveur n'a jamais eu besoin de changer : un `ServerSocket` lié sans adresse écoute sur toutes
+les interfaces. Il ne manquait que de savoir quoi taper dans le navigateur.
+
+Les liaisons point à point sont proposées **en premier** (`WebBridge.rang`) parce qu'elles ne
+traversent aucun réseau partagé :
+
+1. **Câble USB** — Paramètres Android → Partage de connexion → Via USB. Le plus rapide, le plus sûr.
+2. **Bluetooth** — appairer les deux appareils, Partage de connexion → Via Bluetooth, puis
+   rejoindre le réseau personnel du téléphone depuis le PC.
+
+Un navigateur ne sait pas parler Bluetooth : il lui faut une adresse IP, et c'est exactement ce
+que fournit le réseau personnel Bluetooth (PAN). Aucun code spécifique n'est nécessaire —
+seulement l'énumération ci-dessus et son étiquetage.
+
+---
+
+## Ce que la page sait faire depuis la 1.4
+
+- **Liens cliquables.** Le motif de détection est celui de `LinkText.kt`, recopié dans `app.js`.
+  ⚠️ Duplication assumée : demander au serveur de repérer les liens imposerait un aller-retour à
+  chaque frappe pour un travail qui tient en une expression régulière. Si l'un des deux côtés
+  change, l'autre doit suivre — un commentaire le rappelle de part et d'autre.
+- **Couleurs et tailles**, par `POST /api/style`. Le navigateur envoie seulement quel bloc,
+  quelle sélection, quelle couleur : **le calcul des portions reste en Kotlin**
+  (`TextStyles.cible`, `apply`, `clear`), partagé avec l'éditeur du téléphone et le widget. Le
+  refaire en JavaScript aurait donné deux implémentations d'une même algèbre, qui divergent au
+  premier cas limite — et un désaccord sur les bornes d'une portion se voit tout de suite : la
+  couleur tombe sur les mauvais caractères.
+- **Images** : `GET /api/image?note=…&bloc=…` pour les lire, `POST /api/image` pour en ajouter,
+  `POST /api/image-taille` pour la largeur d'affichage.
+
+### ⚠️ L'envoi passe par du base64 dans du JSON, pas par du multipart
+Analyser un corps `multipart/form-data` demanderait un découpeur de frontières dans un serveur
+écrit à la main — du code d'analyse nourri directement par le réseau, exactement la surface
+qu'on évite en n'embarquant pas de bibliothèque HTTP. Le base64 emprunte le chemin JSON déjà en
+place, celui qui exige `application/json` et referme la porte aux formulaires d'un site tiers.
+
+La page réduit l'image **avant** de l'envoyer (canevas, 2048 px, JPEG) : sans cela une photo de
+douze mégapixels dépasserait le plafond de corps de requête, et l'envoi échouerait sans que rien
+ne l'explique. Les octets reçus repassent malgré tout par `ImageStore`, qui vérifie leur
+signature puis les redécode et les réencode — ce qui arrive du réseau n'est pas une image tant
+qu'on ne l'a pas décodée.
+
+### ⚠️ Redimensionner modifie la note : il faut le dire à la page
+`/api/image-taille` renvoie la nouvelle date de modification, et la page met à jour sa
+référence. Sans cela, le contrôle de concurrence de `/api/note` refuse l'enregistrement suivant
+en **409** — « cette note a été modifiée sur le téléphone » — alors que c'est la page elle-même
+qui venait de la modifier. Le test navigateur a attrapé exactement cela.
+
+### ⚠️ Le suivi d'un glissement se fait sur `window`, pas sur la poignée
+`setPointerCapture` promet de continuer à livrer les mouvements une fois le doigt sorti de
+l'élément. Elle échoue silencieusement dans plusieurs situations, et le geste s'arrête alors au
+premier centimètre : la largeur ne bouge pas, et rien ne le signale. Écouter `pointermove` sur
+`window` le temps du geste fonctionne partout.
+
+### ⚠️ Une image ne se charge pas par `<img src>`
+Un `src` est une requête que le navigateur émet lui-même, **sans nos en-têtes** — donc sans le
+jeton, donc refusée par 401. La page récupère les octets par `fetch` (jeton dans l'en-tête) puis
+les affiche depuis un objet local, d'où `img-src 'self' blob:` dans la politique de sécurité.
+Mettre le jeton dans l'URL aurait été plus simple et l'aurait fait figurer dans les journaux et
+l'historique.
+
+### Le rendu et la saisie sont deux états
+Un `textarea` n'affiche ni couleur, ni taille, ni lien cliquable. Un bloc s'affiche donc rendu
+par défaut, et bascule en champ de saisie au clic. Trois pièges déjà rencontrés :
+
+- un clic sur une **ancre** ne doit pas basculer en édition, sinon le lien ne s'ouvre jamais ;
+- la barre de mise en forme neutralise `mousedown`, sinon cliquer dessus fait perdre le focus au
+  champ, ce qui déclenche son `blur`, l'enregistrement et le retour en lecture — la sélection a
+  disparu avant que le clic ne soit traité, et le bouton paraît sans effet ;
+- le retour en lecture arrive **après** une promesse d'enregistrement : la note a pu être
+  refermée entre-temps (on quitte un champ en cliquant sur un dossier), d'où une garde sur
+  `note` nul. Le test navigateur a attrapé exactement cela, en console.
+
+## Tableaux : la structure passe par le téléphone (1.7)
+
+`POST /api/tableau` — corps `{ id, bloc, operation, index }`, opérations `ajouterLigne`,
+`ajouterColonne`, `insererLigne`, `insererColonne` (index = position d'insertion, de 0 à la
+taille), `supprimerLigne`, `supprimerColonne`. Réponse : `ok`, `lignes`, `colonnes`, `modifie`.
+
+- Les mises en forme de cellules sont indexées « ligne:colonne ». Insérer ou supprimer sans
+  décaler ces clés déplace les couleurs sur la mauvaise cellule — les versions précédentes
+  laissaient ainsi des mises en forme orphelines. `TableData.insertRow` / `insertColumn` /
+  `removeRow` / `removeColumn` connaissent la règle ; la page demande, le téléphone applique.
+- On n'insère pas au-dessus de la ligne de titres (400).
+- Comme pour `/api/image-taille`, la réponse porte `modifie` : sans elle, l'enregistrement
+  suivant de la page serait refusé en 409.
+- La page enregistre la saisie en cours **avant** d'appeler la route.
+- **1.8 : des « + » sur les séparations** remplacent les boutons « Ligne ↑ / ↓ », « Colonne ← / → »
+  (jugés peu pratiques). Marge de gauche (`td.goutte`) : un « + » à cheval sur le bas de chaque
+  ligne, sauf la dernière. Bandeau `tr.outils` : un ✕ par colonne et un « + » sur chaque
+  séparation. Positionnés en absolu : le disque déborde et reste cliquable en entier — dans
+  l'application au contraire, ce qui déborde du parent ne reçoit pas le toucher, d'où des zones
+  de part et d'autre de la séparation qui insèrent au même endroit (`TableEditor.kt`).
+- Le test navigateur clique le « + » sous « Alice » (`data-ligne="2"`) puis celui entre les deux
+  colonnes (`data-colonne="1"`) et vérifie l'ordre affiché ; `TableauPlusTest` fait de même dans
+  le composant Compose et en écrit une capture dans `app/build/captures/`.
+
+## Cellules : couleurs, choix à la souris, collage (1.13)
+
+- **Rendu / saisie**, comme les paragraphes : une cellule s'affiche rendue (`.cellule-rendu`,
+  couleurs et liens) et devient un `<input>` au clic. Un `<input>` n'affiche qu'une couleur :
+  c'est pourquoi les couleurs posées sur le téléphone n'apparaissaient pas avant. L'`<input>`
+  reste dans le DOM (masqué) : le pilote du test navigateur lit toujours les valeurs par là.
+- **Choix de cellules** (`choixCellules`) : `mousedown` sur une cellule (neutralisé, pour ne pas
+  sélectionner de texte), `mouseenter` pendant le glissement, `mouseup` sur `document`. Un clic
+  sans glissement ouvre la cellule. Maj+clic étend le rectangle.
+- **`POST /api/style` accepte les tableaux** : `cellules: [{ligne, colonne}]`, `entiere`
+  (cellules entières) ou `debut`/`fin` (portion d'une seule cellule). Le calcul reste
+  `TextStyles`. La page **enregistre avant** d'envoyer la mise en forme : c'était la cause de
+  « Bloc introuvable » (bloc créé dans la page, pas encore connu du téléphone).
+- **`POST /api/coller`** : `{ id, bloc, ligne, colonne, cellules: [[{texte, couleur}]] }`. Le
+  téléphone agrandit le tableau et pose les couleurs ; une cellule source sans couleur efface
+  celle qui était là (format d'origine). Bornes : largeur, hauteur, taille de cellule.
+- **Lecture du presse-papiers** : HTML d'abord (`<table>`, couleurs : attribut `style`,
+  `<font color>`, classes Excel `.xl65 { color: … }`, cellules fusionnées), sinon texte tabulé
+  (guillemets gérés). Une seule cellule copiée = collage ordinaire.
+  ⚠️ Les styles sont retirés du HTML **avant** `DOMParser` (attributs renommés `data-36-style`,
+  feuille lue par expression régulière) : même inerte, le document tente d'appliquer ses styles
+  et la politique `style-src 'self'` remplit la console d'erreurs.
+- Couleur → teinte la plus proche de la palette (`indexPalette`, via un canevas pour lire
+  n'importe quelle couleur CSS) ; noir, blanc et gris extrêmes = couleur normale, sans teinte.
+
+## Gras, italique, souligné, barré (1.14)
+
+`StyleSpan` porte quatre drapeaux (`bold`, `italic`, `underline`, `strike`, faux par défaut :
+anciennes notes et anciennes versions compatibles grâce à `ignoreUnknownKeys`). `POST /api/style`
+accepte `basculer: "gras" | "italique" | "souligne" | "barre"`. La décision poser/retirer est
+prise par le téléphone (`TextStyles.entierementEn` / `basculer`) ; sur plusieurs cellules, **une
+seule** décision pour toutes — basculer cellule par cellule donnerait un damier. La page ajoute
+les boutons G/I/S/B et les raccourcis Ctrl+B/I/U (Ctrl+U ouvrirait sinon le code source).
+
+## Vue « Word » (1.15) — `word.js`, `word.css`
+
+Une deuxième présentation de **la même** note : page continue `contenteditable`, ruban, marge de
+numéros de ligne, barre d'état. Aucune conversion de données : la page est relue en blocs
+(`lirePage`) à chaque enregistrement.
+
+- Correspondance : `<p data-bloc>` = une ligne d'un bloc TEXT ; `<ul|ol data-bloc>` > `<li>` =
+  une liste ; `<figure contenteditable=false data-bloc>` = tableau ou image, avec les composants
+  de la vue blocs. Mise en forme : `<span class="f" data-c data-t data-g data-i data-s data-b>`,
+  à plat (les liens sont des `span.w-lien`, Ctrl+clic pour ouvrir). Tout est construit par le DOM.
+- `normaliser()` après chaque frappe : `<div>` → `<p>`, balises étrangères déballées.
+- **Portions** : la page les écrit elle-même et l'enregistrement envoie `portionsAJour: true` ;
+  le téléphone ne les recale plus (`reporterMiseEnForme` réservé aux pages anciennes). La vue
+  blocs recale aussi les siennes dans la page (`remapPortions`, copie de `TextStyles.remap`).
+- **Annuler/rétablir** maison (instantanés JSON), la pile du navigateur ignorant les
+  modifications faites par script. `beforeinput` refuse les `format*` natifs et toute
+  suppression qui engloberait une figure.
+- **Coller** : texte brut, ou tableau (`grilleDepuisPressePapiers`) inséré comme bloc TABLE.
+- Insérer (tableau, image) coupe le paragraphe sous la ligne du curseur. ⚠️ Pour l'image, la
+  page doit être redessinée après la découpe et AVANT l'enregistrement, sinon la relecture de la
+  page annule la découpe (piège vu au test : l'image tombait une ligne trop bas).
+- Mode nuit/jour : redéfinit `--fond`, `--panneau`… **dans** `#word`, pour que tableaux et champs
+  suivent la feuille et non le thème du site.
+- Vue par défaut : `vueEdition` de `/api/etat` (réglage du téléphone) ; le bouton de la note ne
+  change que la session. Côte à côte : chaque vue redessine l'autre (400 ms), jamais celle qui a
+  le focus.
+
+## Formats Word et poignées d'angle (1.16)
+
+- `StyleSpan` gagne `highlight` (surligneur, index de palette), `position` (1 exposant, -1
+  indice), `taillePt` (points ; prime sur `sizeStep`, et poser l'un retire l'autre) ; `Block`
+  gagne `alignement` (`CENTRE`/`DROITE`/`JUSTIFIE`, chaîne pour tolérer une valeur future).
+  ⚠️ Toute nouvelle propriété doit entrer dans `isEmpty` ET `memeStyleQue` (et `memeStyle` /
+  `portionVide` côté page).
+- `/api/style` : `surligneur`, `retirerSurligneur`, `taillePt`, `basculer: exposant|indice`.
+- Rendu commun à la vue blocs et à la vue Word : `appliquerApparence` (app.js).
+- Alignement en vue Word : `data-a` sur les `<p>`/listes ; aligner une partie d'un bloc le coupe
+  (comme les puces). Sur le téléphone : `PageWord.aligner`.
+- Images : `poigneesDAngle` (app.js) — quatre `span.coin` sur un `div.cadre-image` à la largeur de
+  l'image ; le coin bas-droit garde la classe `poignee-taille` pour le pilote du test. Suivi sur
+  `window`. Double-clic : pleine largeur.
+- ⚠️ Le gestionnaire `mousedown` qui oublie les cellules choisies doit exempter `#word .ruban`,
+  sinon la couleur du ruban ne trouve plus de cellule (panne de la 1.15).
+- Gouttière de la vue Word : `ResizeObserver` sur la page + `load` des images (capture), sinon
+  les numéros restent décalés quand une image se charge.
+
+## 1.17 — vue Word seule, images alignées et pivotées
+
+- **Vue blocs retirée** (téléphone et navigateur) : `dessinerBlocs()` ne dessine plus que la vue
+  Word ; plus de `#blocs`, `#barre-style`, `basculer-vue`, ni côte à côte ; plus de `vueEdition`
+  dans `/api/etat` ni dans les réglages. ⚠️ Le pilote du test navigateur
+  (`pilote-navigateur.js`) visait encore la vue blocs : il est à réécrire pour la vue Word le jour
+  où Node et Playwright seront réinstallés (le test s'abstient d'ici là).
+- **Numérotation continue** : `<ol start>` calculé en cumulant les lignes des listes numérotées
+  précédentes (téléphone : `PageWord.premiersNumeros`).
+- Liste alignée : `list-style-position: inside` sur `ul/ol[data-a]` ; téléphone : marqueur placé
+  à `getHorizontalPosition` du début de ligne.
+- Images : `Block.alignement` vaut aussi pour une image (marges auto) ; `POST /api/image-pivoter`
+  `{ id, bloc, sens }` → `ImageStore.pivoter` réécrit le fichier **sous le même identifiant et la
+  même clé** et incrémente `ImageRef.version` (clé de cache des écrans ; `&v=` dans l'URL).
+  Import : orientation EXIF appliquée dans `ImageStore.reduire`.
+- Téléphone, effacement en début de ligne : sentinelle `​` en tête de chaque champ (masquée
+  par `SansSentinelle`) ; sa disparition déclenche `PageWord.fusionnerAvecPrecedent`.
+
+## 1.24 — résolution d'origine conservée
+
+Plus de réduction à 2048 px (`COTE_MAX` supprimé, `reduireImage` ne réduit plus). Le fichier est
+gardé **tel quel** s'il est JPEG/PNG/WEBP/GIF, ≤ 16 Mo (`ImageStore.OCTETS_MAX`) et sans
+redressement EXIF ; un JPEG perd seulement ses segments APP1/APP13 (`sansMetadonnees`, sans
+réencodage). Sinon réencodage JPEG 92 à pleine résolution (garde-fou mémoire `COTE_SECURITE` =
+8192). `ImageRef.mime` = type réel ; `/api/image` GET renvoie ce type. Plafond de corps relevé à
+24 Mo pour `/api/image` seulement (`HttpServer.CORPS_MAX_IMAGE`). Téléphone : décodage
+sous-échantillonné au-delà de 4096 px (plafond du rendu).
+
+## 1.23 — jusqu'à la taille d'origine
+
+Automatique : `min(100%, 75vh × rapport, largeur d'origine)` — plus d'étirement d'une petite
+image. Taille choisie : de 48 px jusqu'à la largeur d'origine (`ImageRef.width` en px CSS ;
+téléphone : `width / densité` dp, `largeurOrigine`), même au-delà de la page : `.image-bloc`
+défile de côté (`overflow-x: auto`), la colonne Compose aussi (`horizontalScroll`). Double-clic
+sur un coin : origine ↔ automatique ; téléphone : menu de l'appui long.
+
+## 1.22 — une taille d'image par écran
+
+La 1.21 (taille commune en points) ne convenait toujours pas : un écran de PC et un téléphone
+n'ont ni la même taille ni les mêmes proportions. Désormais `ImageRef.largeurTelephone`
+(fraction de l'écran, téléphone) et `ImageRef.largeurPc` (px CSS, navigateur), 0 = automatique :
+l'image **entière**, aussi grande que possible — pleine largeur, plafonnée à 75 % de la hauteur
+de l'écran / de la fenêtre (`PART_HAUTEUR`, CSS `min(100%, Xvh[, Npx])`). `scale` et
+`largeurPoints` ne sont plus lus. `/api/image-taille` : `{ id, bloc, largeurPc }`.
+
+## 1.21 — même taille d'image des deux côtés (remplacé par la 1.22)
+
+`ImageRef.largeurPoints` : largeur d'affichage en **points** (dp sur le téléphone, px CSS dans le
+navigateur), plafonnée à la place disponible ; 0 = jamais réglée → carré de 480 points
+(`LARGEUR_DEFAUT`, une photo en hauteur est moins large), et une note plus ancienne garde sa
+fraction `scale` appliquée à cette largeur. Même calcul des deux côtés :
+`ImageRef.largeurAffichee` / `largeurVoulue` (app.js). `/api/image-taille` reçoit
+`largeurPoints` (la fraction reste envoyée pour mémoire).
+
+## 1.20 — coller une image
+
+Ctrl+V dans la page Word : un fichier `image/*` du presse-papiers (`imageDuPressePapiers`) passe
+par `insererImage`, comme le bouton « Image », **seulement si le texte collé est vide** — Excel
+et Word joignent une image de la sélection copiée, c'est alors le texte qui compte.
+
+## 1.19 — copier des cellules, déplacer tableaux et images
+
+- Copie : texte tabulé (guillemets à la façon d'Excel) + `<table>` HTML (couleur et
+  gras/italique/souligné/barré couvrant toute la cellule). Téléphone : `CopieTableau` +
+  `ClipData.newHtmlText` ; navigateur : `htmlDesCellules`/`texteTabule` (app.js).
+- ⚠️ Navigateur : Ctrl+C sur des cellules choisies est intercepté au `keydown` puis
+  `execCommand('copy')` — sans texte sélectionné, un Ctrl+C laissé au navigateur ne déclenche
+  pas toujours l'événement `copy`. Le bouton « ⧉ Copier » passe par `copieDemandee`.
+  Le `mousedown` qui oublie le choix exempte `.w-objet-outils`.
+- Téléphone : choix par double appui lu en passe `Initial` sur la grille (avant les champs),
+  cellule retrouvée par `boundsInRoot` ; un texte tabulé collé dans un paragraphe devient un
+  tableau (`onCollerTableau` → `insererSousLeCurseur`).
+- ▲ ▼ (word.js `deplacerObjet`) : échange avec le voisin en sautant les lignes vides.
+
+## 1.18 — correctif
+
+Téléphone : plantage en tapant dans une liste (`offset(n) is out of bounds`). Les puces se
+plaçaient avec la mise en page de l'image précédente, qui décrit l'ancien texte ; les positions
+sont désormais bornées à `layoutInput.text.length`. Test : `PageWordRenduTest` (taper puis effacer).
+
+## Tests
+
+`app/src/test/java/com/note36/app/web/` — 43 tests.
+
+- **`PontWebTest`** (42) : serveur réellement démarré sur une prise, requêtes HTTP réelles.
+  Autorisation, DNS rebinding, type de contenu, notes protégées dans les deux sens (y compris le
+  fait qu'un coffre fermé ne laisse **pas** lister ce qu'il contient), conflit 409, lecture seule,
+  bornes, injection d'en-tête, report de la mise en forme, connexions muettes, en-têtes de
+  sécurité, étiquetage des interfaces.
+- **`PontWebNavigateurTest`** (1) : un **vrai Chromium** piloté par Playwright, contre le vrai
+  serveur Kotlin. Appairage, ouverture d'une note, modification, enregistrement, et vérification
+  qu'un coffre fermé ne fuit nulle part dans la page. Depuis la 1.4, il vérifie aussi qu'une
+  adresse devient une **ancre** et qu'une image est réellement **décodée** par le navigateur
+  (`naturalWidth`) — seule preuve que le jeton a voyagé avec la requête, ce qu'un `<img src>` nu
+  n'aurait pas fait. Depuis la 1.5, il **envoie** aussi une image par le champ de fichier
+  (`setInputFiles`) et **fait glisser** la poignée de redimensionnement avec la souris, qui
+  produit de vrais événements de pointeur : c'est le geste qui est éprouvé, pas seulement la
+  fonction derrière.
+
+### Les deux leçons de méthode que ces tests appliquent
+
+1. **Un test d'interface doit interroger ce que le navigateur affiche, pas l'état que le code a
+   écrit.** Le pilote ne lit jamais `element.hidden` — c'est l'attribut que le code vient de poser
+   lui-même, donc une tautologie. Il mesure `getComputedStyle().display` et un rectangle non vide.
+   Vérifié dans les deux sens : en retirant le `!important` de `[hidden]` dans `app.css`, le test
+   échoue (`RESULTAT: REFUSE`, l'application ne devient jamais visible) ; en le remettant, il
+   passe.
+2. **Un test qui s'abstient est un test qui ment.** Vérifier `skipped="0"`, pas seulement
+   `failures="0"`. Les chemins de Node et Playwright sont cherchés par variables d'environnement
+   puis sur le PATH, jamais en supposant un système.
+
+Lancer les tests navigateur sur ce poste :
+
+```bash
+JAVA_HOME="/chemin/vers/jdk-21" \
+NODE_BIN="/chemin/vers/node" \
+PONTWEB_MODULES="/chemin/vers/node_modules" \
+./gradlew testDebugUnitTest
+```
+
+Node et Playwright ne font pas partie du projet : chacun les installe où il veut et indique
+leurs chemins. S'ils manquent, `PontWebNavigateurTest` s'abstient **en le disant**.
+
+---
+
+## Dépannage
+
+`http://<adresse-du-pont>:8037/diagnostic` — **sans une ligne de JavaScript**. Quand la page
+principale « ne fait rien », tout ce qu'on ajoute *dedans* est invisible : si le script est en
+cause, il ne peut pas se signaler lui-même. La page montre la version installée, les adresses du
+pont, **ce que le navigateur envoie réellement** (`Host`, `Origin`, `Referer`, `Content-Type`,
+`User-Agent`), le journal des vingt dernières requêtes servies avec statut et durée, et un
+formulaire HTML nu qui vérifie le code sans délivrer de jeton.
+
+Le journal répond à la question qui coupe le problème en deux : **la requête est-elle seulement
+arrivée jusqu'au téléphone ?**
+
+---
+
+## Pistes
+
+- Réorganisation par glisser-déposer depuis le navigateur (le modèle porte déjà `position`).
+- Édition des couleurs et des tailles de texte depuis le PC (le format les transporte déjà sans
+  perte, mais la page ne sait pas les modifier).
+- Import d'un `.csv` déposé dans la page, en réutilisant `CsvSupport`.

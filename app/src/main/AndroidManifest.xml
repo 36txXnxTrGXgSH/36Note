@@ -1,0 +1,200 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+
+    <!--
+      INTERNET est nécessaire pour ouvrir une prise d'écoute, même purement locale : Android ne
+      distingue pas « écouter sur le réseau local » de « appeler un serveur distant ». Le pont web
+      attend des connexions, il n'en établit aucune, et il ne tourne que lorsqu'on l'allume à la
+      main. Seule connexion sortante (1.7) : l'aperçu d'un lien partagé, désactivable, qui ne
+      contacte que le site du lien (voir partage/ApercuLien.kt).
+    -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- Sans quoi la consultation depuis le PC s'interrompt dès que le téléphone s'endort. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
+    <application
+        android:name=".Note36App"
+        android:allowBackup="false"
+        android:fullBackupContent="@xml/backup_rules"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:label="@string/app_name"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.Note36">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode"
+            android:windowSoftInputMode="adjustResize"
+            android:theme="@style/Theme.Note36">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+
+            <!--
+              Ouvrir un fichier .36note reçu (messagerie, gestionnaire de fichiers…).
+              Volontairement sans BROWSABLE ni schéma « file » : une page web ne doit pas
+              pouvoir pousser un fichier vers l'application, et les URI file:// sont interdites
+              entre applications depuis Android 7.
+            -->
+            <intent-filter android:label="@string/open_with_36note">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:host="*" />
+                <data android:mimeType="*/*" />
+                <data android:pathPattern=".*\\.36note" />
+                <data android:pathPattern=".*\\..*\\.36note" />
+                <data android:pathPattern=".*\\..*\\..*\\.36note" />
+            </intent-filter>
+
+            <!-- Certaines applications n'exposent pas le nom du fichier : on accepte aussi le type -->
+            <intent-filter android:label="@string/open_with_36note">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:mimeType="application/json" />
+                <data android:mimeType="application/octet-stream" />
+                <data android:mimeType="text/markdown" />
+                <data android:mimeType="text/x-markdown" />
+                <data android:mimeType="text/plain" />
+                <data android:mimeType="text/html" />
+                <data android:mimeType="multipart/related" />
+                <data android:mimeType="message/rfc822" />
+                <data android:mimeType="application/vnd.openxmlformats-officedocument.wordprocessingml.document" />
+            </intent-filter>
+
+            <!-- Cibles de partage directes (une note précise dans le menu de partage). -->
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
+        </activity>
+
+        <!--
+          Recevoir un partage : article, vidéo, tweet, image, texte, fichier .36note ou Markdown.
+
+          Un seul point d'entrée, pour une seule ligne « 36Note » dans le menu de partage. Il
+          demande dans quelle note ajouter ; les fichiers à importer (sauvegarde, Word…) sont
+          transmis à l'écran principal, qui sait les importer.
+
+          `excludeFromRecents` : c'est un passage, pas une page de l'application — et un aperçu
+          dans les applications récentes montrerait la liste des titres de notes.
+        -->
+        <activity
+            android:name=".partage.PartageActivity"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:windowSoftInputMode="adjustResize"
+            android:theme="@style/Theme.Note36">
+            <intent-filter android:label="@string/app_name">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="application/json" />
+                <data android:mimeType="application/octet-stream" />
+                <data android:mimeType="text/markdown" />
+                <data android:mimeType="text/x-markdown" />
+                <data android:mimeType="text/html" />
+                <data android:mimeType="multipart/related" />
+                <data android:mimeType="application/vnd.openxmlformats-officedocument.wordprocessingml.document" />
+            </intent-filter>
+        </activity>
+
+        <!--
+          Pont web : consultation depuis le navigateur d'un PC.
+          `exported="false"` — rien d'extérieur à l'application ne peut le démarrer, et il ne
+          démarre jamais de lui-même (voir la garde sur `intent` nul dans le service).
+        -->
+        <service
+            android:name=".web.WebBridgeService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <!--
+          Widget de bureau : afficher une note et la corriger sans ouvrir l'application.
+
+          `WidgetConfigActivity` est déclarée avec APPWIDGET_CONFIGURE : c'est elle que le
+          lanceur ouvre à la pose du widget pour demander quelle note afficher.
+
+          `QuickEditActivity` porte `excludeFromRecents` et `noHistory` : c'est une fenêtre
+          posée sur le bureau, pas une page de l'application. Sans cela elle resterait dans la
+          liste des applications récentes, où le contenu d'une note s'afficherait en aperçu.
+        -->
+        <receiver
+            android:name=".widget.NoteWidgetProvider"
+            android:label="@string/widget_nom"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/note_widget_info" />
+        </receiver>
+
+        <!--
+          Le service qui alimente la liste défilante. La permission BIND_REMOTEVIEWS est
+          obligatoire : sans elle, n'importe quelle application pourrait se lier à ce service et
+          lire le contenu des notes qu'il sert.
+        -->
+        <service
+            android:name=".widget.NoteWidgetService"
+            android:permission="android.permission.BIND_REMOTEVIEWS"
+            android:exported="false" />
+
+        <activity
+            android:name=".widget.WidgetConfigActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Note36">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".widget.QuickEditActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Note36.Fenetre"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:launchMode="singleTop"
+            android:windowSoftInputMode="adjustResize|stateVisible" />
+
+        <receiver
+            android:name=".util.ExpiryNotifier$ExpiryReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".util.ExpiryNotifier$BootReceiver"
+            android:exported="true"
+            android:enabled="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
+
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+    </application>
+
+</manifest>

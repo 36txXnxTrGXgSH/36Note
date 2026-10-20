@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Couleurs du widget.
+
+  Elles sont définies en dur plutôt que reprises du thème Material : un widget est dessiné par le
+  processus du lanceur, à travers des `RemoteViews`, et n'a donc accès ni au thème de 36Note ni à
+  ses attributs. Le jeu clair est ici, le jeu sombre dans `values-night`.
+-->
+<resources>
+    <color name="widget_fond">#FFFFFFFF</color>
+    <color name="widget_bordure">#22000000</color>
+    <color name="widget_texte">#FF1B1D21</color>
+    <color name="widget_discret">#FF6B7280</color>
+    <color name="widget_accent">#FF0B57D0</color>
+    <color name="widget_appui">#22000000</color>
+</resources>

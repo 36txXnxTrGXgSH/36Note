@@ -1,0 +1,274 @@
+/* ------------------------------------------------------------------ vue « Word » (1.15) */
+
+/* La vue Word occupe toute la largeur de la zone d'édition. */
+#editeur { max-width: none; }
+
+#word {
+  /* Couleurs de la feuille : suivent le thème de la page, sauf choix « Mode nuit » / jour. */
+  --w-ruban: var(--panneau);
+  --w-feuille: var(--panneau);
+  --w-gouttiere: color-mix(in srgb, var(--fond) 70%, var(--bord));
+  --w-numero: var(--discret);
+  --w-texte: var(--texte);
+  --w-courante: color-mix(in srgb, var(--accent) 9%, transparent);
+  --w-separateur: var(--bord);
+  color: var(--w-texte);
+}
+
+/*
+ * Mode nuit / jour forcé : les couleurs de base de la page sont redéfinies DANS la vue, pour que
+ * les tableaux, champs et images qu'elle contient suivent la feuille et non le thème du site.
+ */
+#word.nuit {
+  color-scheme: dark;
+  --fond: #14161a;
+  --panneau: #1c1f24;
+  --bord: #2c3037;
+  --texte: #e6e8eb;
+  --discret: #9aa0a6;
+  --accent: #8ab4f8;
+  --accent-doux: #1f2b3d;
+  --w-ruban: #1f2227;
+  --w-feuille: #1b1d21;
+  --w-gouttiere: #23262b;
+  --w-numero: #7b8088;
+  --w-texte: #e6e8eb;
+  --w-courante: rgba(138, 180, 248, .10);
+  --w-separateur: #343840;
+}
+
+#word.jour {
+  color-scheme: light;
+  --fond: #f6f7f9;
+  --panneau: #ffffff;
+  --bord: #dfe3e8;
+  --texte: #1b1d21;
+  --discret: #6b7280;
+  --accent: #0b57d0;
+  --accent-doux: #e8f0fe;
+  --w-ruban: #f3f3f3;
+  --w-feuille: #ffffff;
+  --w-gouttiere: #f0f0f0;
+  --w-numero: #8a8f98;
+  --w-texte: #1b1d21;
+  --w-courante: rgba(11, 87, 208, .07);
+  --w-separateur: #d8d8d8;
+}
+
+/* ------------------------------------------------------------------ ruban */
+
+#word .ruban {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  display: flex;
+  /* Sur une fenêtre étroite, les groupes passent à la ligne : un ruban qui défilerait couperait
+     les palettes déroulantes, qui débordent sous lui. */
+  flex-wrap: wrap;
+  align-items: stretch;
+  background: var(--w-ruban);
+  border: 1px solid var(--w-separateur);
+  border-radius: 10px 10px 0 0;
+  padding: 6px 4px 0;
+}
+
+#word .groupe {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 auto;
+  padding: 0 8px;
+  border-right: 1px solid var(--w-separateur);
+}
+#word .groupe:last-child { border-right: none; }
+
+#word .groupe-corps {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  flex: 1;
+}
+
+#word .groupe-titre {
+  text-align: center;
+  font-size: 11px;
+  color: var(--w-numero);
+  padding: 4px 0 5px;
+}
+
+#word .colonne { display: flex; flex-direction: column; gap: 3px; }
+#word .rangee { display: flex; gap: 3px; align-items: center; }
+
+#word .ruban button {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--w-texte);
+  border-radius: 6px;
+  cursor: pointer;
+  font: inherit;
+}
+#word .ruban button:hover { background: color-mix(in srgb, var(--accent) 14%, transparent); border-color: transparent; color: var(--w-texte); }
+#word .ruban button.actif { background: color-mix(in srgb, var(--accent) 24%, transparent); }
+
+#word .ruban button.grand {
+  white-space: pre-line;
+  font-size: 12px;
+  line-height: 1.3;
+  padding: 6px 8px;
+  min-width: 58px;
+  text-align: center;
+}
+#word .ruban button.petit {
+  font-size: 13px;
+  padding: 3px 7px;
+  text-align: left;
+  white-space: nowrap;
+}
+#word .ruban button.gras { font-weight: 700; min-width: 28px; text-align: center; }
+#word .ruban button.italique { font-style: italic; font-family: Georgia, serif; min-width: 28px; text-align: center; }
+#word .ruban button.souligne { text-decoration: underline; min-width: 28px; text-align: center; }
+#word .ruban button.barre { text-decoration: line-through; min-width: 28px; text-align: center; }
+
+#word .zone-couleur { position: relative; display: flex; align-items: center; }
+#word .ruban button.couleur { position: relative; font-weight: 700; padding-bottom: 6px; }
+#word .barre-couleur { position: absolute; left: 6px; right: 6px; bottom: 2px; height: 3px; border-radius: 2px; }
+#word .ruban button.fleche { padding: 3px 3px; font-size: 11px; }
+#word .ruban select.tailles {
+  font: inherit;
+  font-size: 13px;
+  padding: 2px 4px;
+  border-radius: 6px;
+  border: 1px solid var(--w-separateur);
+  background: var(--w-feuille);
+  color: var(--w-texte);
+  width: 66px;
+}
+#word .palette-word {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: 10;
+  display: grid;
+  grid-template-columns: repeat(8, 22px);
+  gap: 5px;
+  padding: 8px;
+  background: var(--w-ruban);
+  border: 1px solid var(--w-separateur);
+  border-radius: 8px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .25);
+}
+
+/* ------------------------------------------------------------------ rechercher */
+
+#word .recherche-word {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  padding: 6px 8px;
+  background: var(--w-ruban);
+  border-left: 1px solid var(--w-separateur);
+  border-right: 1px solid var(--w-separateur);
+  border-bottom: 1px solid var(--w-separateur);
+}
+#word .recherche-word input { padding: 5px 8px; border-radius: 6px; min-width: 160px; }
+#word .recherche-word button { padding: 4px 10px; font-size: 13px; }
+#word .recherche-word.sans-remplacement input:nth-of-type(2),
+#word .recherche-word.sans-remplacement button:nth-of-type(2),
+#word .recherche-word.sans-remplacement button:nth-of-type(3) { display: none; }
+
+/* ------------------------------------------------------------------ feuille façon Notepad */
+
+#word .feuille {
+  position: relative;
+  display: flex;
+  background: var(--w-feuille);
+  border: 1px solid var(--w-separateur);
+  border-top: none;
+  min-height: 60vh;
+}
+
+#word .gouttiere {
+  position: relative;
+  flex: 0 0 52px;
+  background: var(--w-gouttiere);
+  border-right: 1px solid var(--w-separateur);
+  user-select: none;
+}
+#word .numero {
+  position: absolute;
+  right: 8px;
+  font-family: Consolas, 'Cascadia Mono', 'Courier New', monospace;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--w-numero);
+}
+#word .numero.courant { color: var(--w-texte); font-weight: 700; }
+
+#word .page {
+  flex: 1;
+  min-width: 0;
+  padding: 10px 18px 40px 14px;
+  outline: none;
+  color: var(--w-texte);
+  font-family: Aptos, Calibri, 'Segoe UI', system-ui, sans-serif;
+  font-size: 15px;
+  line-height: 1.6;
+  /* Les espaces tapés restent des espaces (et non des espaces insécables) : la relecture en blocs est exacte. */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 4;
+  caret-color: var(--accent);
+}
+#word.mono .page,
+#word.mono .numero { font-family: Consolas, 'Cascadia Mono', 'Courier New', monospace; }
+#word.mono .page { font-size: 14px; }
+
+#word .page p { margin: 0; padding: 0 4px; min-height: 1.6em; }
+#word .page ul,
+#word .page ol { margin: 0; padding-left: 2.2em; }
+#word .page li { padding: 0 4px; }
+/* Liste centrée ou à droite : la puce suit le texte (1.17), au lieu de rester collée à gauche. */
+#word .page ul[data-a],
+#word .page ol[data-a] { list-style-position: inside; padding-left: 0; }
+#word .page .w-courante { background: var(--w-courante); }
+#word .page.marques p::after,
+#word .page.marques li::after { content: '¶'; color: var(--w-numero); margin-left: 2px; }
+
+#word .page .w-lien { color: var(--accent); text-decoration: underline; cursor: pointer; }
+
+#word .page figure.w-objet {
+  margin: 8px 0;
+  padding: 6px;
+  border: 1px dashed var(--w-separateur);
+  border-radius: 8px;
+  white-space: normal;
+  font-family: Aptos, Calibri, 'Segoe UI', system-ui, sans-serif;
+  font-size: 14px;
+  line-height: 1.4;
+}
+#word .w-objet-outils { display: flex; gap: 4px; justify-content: flex-end; margin-bottom: 4px; opacity: .55; }
+#word .page figure.w-objet:hover .w-objet-outils { opacity: 1; }
+#word .w-objet-outils button {
+  border: 1px solid var(--w-separateur);
+  background: var(--w-feuille);
+  color: var(--w-texte);
+  border-radius: 6px;
+  padding: 2px 8px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+#word .barre-etat {
+  padding: 4px 12px;
+  font-family: Consolas, 'Cascadia Mono', 'Courier New', monospace;
+  font-size: 12px;
+  color: var(--w-numero);
+  background: var(--w-ruban);
+  border: 1px solid var(--w-separateur);
+  border-top: none;
+  border-radius: 0 0 10px 10px;
+}
+
+@media (max-width: 760px) {
+  #word .gouttiere { flex-basis: 36px; }
+}

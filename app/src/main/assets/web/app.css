@@ -1,0 +1,449 @@
+/*
+ * Feuille de style du pont web de 36Note.
+ *
+ * Aucune ressource distante : ni police, ni feuille, ni image. Une page qui appelle Internet
+ * signalerait la consultation à un tiers, et ne fonctionnerait pas sur une liaison coupée du
+ * monde — précisément celle qu'on recommande (câble USB ou Bluetooth).
+ */
+
+/*
+ * ⚠️ LA règle la plus importante de ce fichier.
+ *
+ * L'attribut HTML `hidden` ne cache un élément que par une règle de la feuille de style de
+ * l'agent utilisateur : `[hidden] { display: none }`. Or TOUTE déclaration écrite par l'auteur
+ * de la page l'emporte sur l'agent utilisateur, quelle que soit sa spécificité. Sans le
+ * `!important` ci-dessous, `.centre { display: flex }` et `#application { display: flex }`
+ * annulent purement et simplement l'attribut : le bloc d'appairage reste plein écran,
+ * l'application s'empile hors de vue sous lui, et l'utilisateur voit « je mets le code et il ne
+ * se passe rien » alors que tout a fonctionné.
+ *
+ * Ce bogue est resté six versions dans 36Messages. Ne pas retirer cette ligne.
+ */
+[hidden] { display: none !important; }
+
+:root {
+  color-scheme: light dark;
+  --fond: #f6f7f9;
+  --panneau: #ffffff;
+  --bord: #dfe3e8;
+  --texte: #1b1d21;
+  --discret: #6b7280;
+  --accent: #0b57d0;
+  --accent-doux: #e8f0fe;
+  --danger: #b3261e;
+  --ombre: 0 1px 3px rgba(0, 0, 0, .08);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --fond: #14161a;
+    --panneau: #1c1f24;
+    --bord: #2c3037;
+    --texte: #e6e8eb;
+    --discret: #9aa0a6;
+    --accent: #8ab4f8;
+    --accent-doux: #1f2b3d;
+    --danger: #f2b8b5;
+    --ombre: none;
+  }
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  font: 15px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  background: var(--fond);
+  color: var(--texte);
+  height: 100vh;
+  overflow: hidden;
+}
+
+button {
+  font: inherit;
+  padding: 7px 14px;
+  border: 1px solid var(--bord);
+  border-radius: 999px;
+  background: var(--panneau);
+  color: var(--texte);
+  cursor: pointer;
+}
+button:hover { border-color: var(--accent); color: var(--accent); }
+button.danger:hover { border-color: var(--danger); color: var(--danger); }
+button:disabled { opacity: .45; cursor: default; }
+
+input, textarea {
+  font: inherit;
+  color: var(--texte);
+  background: var(--panneau);
+  border: 1px solid var(--bord);
+  border-radius: 10px;
+  padding: 9px 12px;
+}
+input:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+
+a { color: var(--accent); }
+
+.mention { color: var(--discret); font-size: 13px; }
+.erreur { color: var(--danger); font-size: 14px; min-height: 20px; margin: 8px 0 0; }
+
+/* ---------------------------------------------------------------- appairage */
+
+.centre {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100vh;
+  padding: 24px;
+}
+
+.carte {
+  background: var(--panneau);
+  border: 1px solid var(--bord);
+  border-radius: 18px;
+  box-shadow: var(--ombre);
+  padding: 36px;
+  max-width: 420px;
+  text-align: center;
+}
+.carte h1 { margin: 0 0 6px; font-size: 26px; }
+.sous-titre { color: var(--discret); margin: 0 0 22px; font-size: 14px; }
+
+#code {
+  width: 200px;
+  text-align: center;
+  letter-spacing: 10px;
+  font-size: 22px;
+  padding: 12px;
+}
+#connecter {
+  display: block;
+  width: 200px;
+  margin: 14px auto 0;
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+  padding: 11px;
+}
+#connecter:hover { color: #fff; opacity: .9; }
+
+/* ---------------------------------------------------------------- application */
+
+#application {
+  display: flex;
+  height: 100vh;
+}
+
+#lateral {
+  width: 330px;
+  flex: 0 0 330px;
+  border-right: 1px solid var(--bord);
+  background: var(--panneau);
+  display: flex;
+  flex-direction: column;
+  padding: 14px;
+  gap: 10px;
+  overflow: hidden;
+}
+
+#entete-lateral {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.marque { font-weight: 600; font-size: 17px; }
+
+.actions-entete { display: flex; gap: 6px; flex-wrap: wrap; }
+.actions-entete button { padding: 5px 10px; font-size: 13px; }
+
+#recherche { width: 100%; }
+
+#fil {
+  font-size: 13px;
+  color: var(--discret);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+  min-height: 20px;
+}
+#fil button {
+  border: none;
+  background: none;
+  padding: 2px 4px;
+  font-size: 13px;
+  color: var(--discret);
+}
+#fil button:hover { color: var(--accent); }
+#fil .separateur { color: var(--bord); }
+
+#liste {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  flex: 1;
+}
+
+.ligne {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  cursor: pointer;
+  border-left: 4px solid transparent;
+}
+.ligne:hover { background: var(--accent-doux); }
+.ligne.active { background: var(--accent-doux); }
+.ligne .titre { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ligne .detail { font-size: 12px; color: var(--discret); }
+.ligne .marqueur { font-size: 13px; }
+.ligne.verrouille .titre { color: var(--discret); font-style: italic; }
+
+#etat-lateral { margin: 0; }
+
+#zone { flex: 1; overflow-y: auto; }
+
+.vide { max-width: 460px; text-align: center; }
+.vide h2 { font-weight: 500; margin: 0 0 10px; }
+
+/* ---------------------------------------------------------------- éditeur */
+
+#editeur { padding: 22px 28px 80px; max-width: 940px; }
+
+#entete-note {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-bottom: 20px;
+}
+#titre { font-size: 22px; font-weight: 600; width: 100%; }
+
+.bloc {
+  position: relative;
+  margin-bottom: 14px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  padding: 6px 6px 6px 0;
+}
+.bloc:focus-within { border-color: var(--bord); }
+
+.bloc-barre {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+  opacity: 0;
+  transition: opacity .12s;
+}
+.bloc:hover .bloc-barre, .bloc:focus-within .bloc-barre { opacity: 1; }
+.bloc-barre button { padding: 3px 9px; font-size: 12px; }
+.bloc-barre .etiquette { font-size: 12px; color: var(--discret); margin-right: auto; }
+
+.bloc textarea {
+  width: 100%;
+  resize: none;
+  overflow: hidden;
+  min-height: 44px;
+  border-color: transparent;
+  background: transparent;
+}
+.bloc textarea:hover { border-color: var(--bord); }
+
+.tableau-boite { overflow-x: auto; }
+table.tableau { border-collapse: collapse; width: 100%; }
+table.tableau td { border: 1px solid var(--bord); padding: 0; }
+table.tableau input {
+  border: none;
+  border-radius: 0;
+  width: 100%;
+  min-width: 110px;
+  background: transparent;
+}
+table.tableau tr.entete input { font-weight: 600; background: var(--accent-doux); }
+table.tableau td.cellule { cursor: cell; user-select: none; }
+table.tableau .cellule-rendu {
+  min-width: 110px; min-height: 1.4em;
+  padding: 8px 10px; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+table.tableau tr.entete .cellule-rendu { font-weight: 600; background: var(--accent-doux); }
+table.tableau td.cellule input { cursor: text; user-select: text; }
+table.tableau td.choisie { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+table.tableau td.choisie .cellule-rendu { background: transparent; }
+table.tableau td.cellule:has(input:not([hidden])) { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+/* Insertion entre deux lignes ou colonnes : un « + » à cheval sur la séparation. */
+table.tableau td.goutte,
+table.tableau td.fin,
+table.tableau tr.outils td { border: none; position: relative; }
+table.tableau td.goutte { width: 26px; }
+table.tableau td.fin { width: 30px; text-align: center; }
+table.tableau tr.outils td { height: 28px; text-align: center; }
+table.tableau button.supprimer {
+  border: none; background: none; color: var(--discret);
+  cursor: pointer; padding: 2px 6px; font-size: 13px;
+}
+table.tableau button.supprimer:disabled { opacity: 0.3; cursor: default; }
+.plus-insertion {
+  position: absolute; z-index: 2;
+  width: 20px; height: 20px; padding: 0;
+  border: none; border-radius: 50%;
+  background: var(--accent); color: var(--panneau);
+  font-size: 15px; line-height: 20px; font-weight: 700;
+  cursor: pointer; opacity: 0.55;
+}
+.plus-insertion:hover, .plus-insertion:focus-visible { opacity: 1; transform: scale(1.15); color: var(--panneau); }
+table.tableau button.supprimer:hover { color: var(--danger); }
+.plus-insertion.bas { left: 3px; bottom: -10px; }
+.plus-insertion.haut { left: 3px; top: -10px; }
+.plus-insertion.droite { right: -10px; top: 4px; }
+.plus-insertion.gauche { right: -10px; top: 4px; }
+
+/* ---------------------------------------------------------------- rendu, liens, images */
+
+/*
+ * Le rendu d'un bloc et son champ de saisie occupent la même place : on bascule de l'un à
+ * l'autre au clic. Les mêmes marges des deux côtés, sinon la ligne saute au moment du clic et
+ * l'on perd le curseur des yeux.
+ */
+.rendu {
+  padding: 9px 12px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  min-height: 24px;
+  cursor: text;
+}
+.rendu:hover { border-color: var(--bord); }
+.rendu a { color: var(--accent); text-decoration: underline; }
+.vide-ligne { color: var(--discret); }
+
+.element-liste { display: flex; gap: 8px; align-items: baseline; }
+.element-liste .puce { color: var(--accent); font-weight: 600; flex: 0 0 auto; }
+.element-texte { flex: 1; }
+
+.image-bloc img {
+  display: block;
+  max-width: 100%;
+  border-radius: 12px;
+  background: var(--panneau);
+}
+
+/*
+ * Redimensionnement par les coins (1.16) : un carré blanc sur chaque angle, visible au survol
+ * et pendant le geste.
+ *
+ * `touch-action: none` est indispensable : sans elle, le navigateur prend le glissement pour un
+ * défilement et n'envoie jamais les événements de pointeur — la poignée paraît morte au doigt.
+ */
+/*
+ * Une image agrandie jusqu'à sa taille d'origine peut dépasser la page (1.23) : son bloc défile
+ * alors de côté. La marge laisse la place aux poignées, qui débordent des coins de 6 px.
+ */
+.image-bloc { overflow-x: auto; padding: 6px; }
+.cadre-image { position: relative; }
+.cadre-image .coin {
+  position: absolute;
+  width: 11px;
+  height: 11px;
+  background: #fff;
+  border: 1px solid #3a3f47;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, .6);
+  touch-action: none;
+  opacity: 0;
+  transition: opacity .12s;
+  z-index: 2;
+}
+.cadre-image:hover .coin,
+.cadre-image.redim .coin { opacity: 1; }
+.cadre-image:hover { outline: 1px solid var(--accent); outline-offset: 2px; }
+.coin-hg { top: -6px; left: -6px; cursor: nwse-resize; }
+.coin-hd { top: -6px; right: -6px; cursor: nesw-resize; }
+.coin-bg { bottom: -6px; left: -6px; cursor: nesw-resize; }
+.coin-bd { bottom: -6px; right: -6px; cursor: nwse-resize; }
+.cadre-image .taille-valeur {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: #fff;
+  background: rgba(0, 0, 0, .6);
+  opacity: 0;
+  pointer-events: none;
+}
+.cadre-image.redim .taille-valeur { opacity: 1; }
+.image-bloc .legende {
+  width: 100%;
+  margin-top: 6px;
+  border-color: transparent;
+  background: transparent;
+  font-size: 13px;
+  color: var(--discret);
+}
+.image-bloc .legende:hover { border-color: var(--bord); }
+
+/* ---------------------------------------------------------------- barre de mise en forme */
+
+#barre-style {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  margin-bottom: 12px;
+  background: var(--panneau);
+  border: 1px solid var(--bord);
+  border-radius: 12px;
+}
+#palette-couleurs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex: 1;
+  min-width: 200px;
+}
+.pastille {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--bord);
+  cursor: pointer;
+}
+.pastille:hover { outline: 2px solid var(--accent); }
+.style-actions { display: flex; gap: 6px; }
+.style-actions button { padding: 5px 10px; font-size: 13px; }
+.style-attributs button { min-width: 34px; padding: 5px 8px; font-size: 14px; }
+
+/* ---------------------------------------------------------------- bandeau */
+
+.bandeau {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  background: var(--texte);
+  color: var(--fond);
+  padding: 11px 20px;
+  border-radius: 999px;
+  font-size: 14px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, .2);
+  max-width: 80vw;
+  z-index: 10;
+}
+
+/* ---------------------------------------------------------------- étroit */
+
+@media (max-width: 760px) {
+  #application { flex-direction: column; }
+  #lateral { width: 100%; flex: 0 0 auto; max-height: 45vh; border-right: none; border-bottom: 1px solid var(--bord); }
+  #editeur { padding: 16px; }
+}

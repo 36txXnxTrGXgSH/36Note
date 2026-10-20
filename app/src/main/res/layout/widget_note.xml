@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Le widget lui-même : un en-tête, puis la note dans une liste défilante.
+
+  La liste est une `ListView` alimentée par un `RemoteViewsService` plutôt qu'un empilement de
+  TextView : c'est la seule façon d'obtenir un contenu **défilant** dans un widget, et la seule
+  qui tienne quand la note dépasse la hauteur posée sur le bureau. Sans elle, une note de trente
+  lignes dans un widget de trois cases serait tronquée sans recours.
+-->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:background="@drawable/widget_fond"
+    android:padding="10dp">
+
+    <LinearLayout
+        android:id="@+id/widget_entete"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:paddingStart="6dp"
+        android:paddingEnd="2dp"
+        android:paddingBottom="6dp">
+
+        <!--
+          Un liseré de la couleur de la note : le même repère que sur ses cartes dans
+          l'application.
+
+          ⚠️ `ImageView` et surtout **pas `View`**. `RemoteViews` n'inflate que les classes
+          annotées `@RemoteView` — LinearLayout, TextView, ImageView, ListView… — et
+          `android.view.View` n'en fait pas partie. Un simple `<View>` ici suffit à faire
+          échouer l'inflation entière : le lanceur n'affiche alors pas un widget de travers,
+          mais un rectangle noir « Impossible de charger le widget », sans autre explication.
+        -->
+        <ImageView
+            android:id="@+id/widget_couleur"
+            android:layout_width="4dp"
+            android:layout_height="20dp"
+            android:layout_marginEnd="8dp"
+            android:contentDescription="@null" />
+
+        <TextView
+            android:id="@+id/widget_titre"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:maxLines="1"
+            android:ellipsize="end"
+            android:textSize="15sp"
+            android:textStyle="bold"
+            android:textColor="@color/widget_texte" />
+
+        <ImageView
+            android:id="@+id/widget_ajouter"
+            android:layout_width="34dp"
+            android:layout_height="34dp"
+            android:padding="6dp"
+            android:background="@drawable/widget_ligne_fond"
+            android:src="@drawable/ic_widget_ajouter"
+            android:contentDescription="@string/widget_ajouter" />
+
+        <ImageView
+            android:id="@+id/widget_ouvrir"
+            android:layout_width="34dp"
+            android:layout_height="34dp"
+            android:padding="7dp"
+            android:background="@drawable/widget_ligne_fond"
+            android:src="@drawable/ic_widget_ouvrir"
+            android:contentDescription="@string/widget_ouvrir" />
+    </LinearLayout>
+
+    <ListView
+        android:id="@+id/widget_liste"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:divider="@null"
+        android:dividerHeight="0dp"
+        android:scrollbars="none" />
+
+    <!--
+      Vue affichée quand la liste est vide. `setEmptyView` est indispensable : sans elle, une note
+      vide donne un widget entièrement blanc, indiscernable d'un widget en panne.
+    -->
+    <TextView
+        android:id="@+id/widget_vide"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:gravity="center"
+        android:padding="12dp"
+        android:textSize="13sp"
+        android:textColor="@color/widget_discret" />
+</LinearLayout>

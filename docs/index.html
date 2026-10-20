@@ -1,0 +1,326 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>36Note — le bloc-notes chiffré, sur Android et sur votre PC</title>
+<meta name="description" content="36Note : un bloc-notes Android en français. Dossiers en couleurs, éditeur façon Word, tableaux, images, notes protégées par mot de passe (AES-256) et consultation depuis le navigateur d'un PC. Sans compte, sans publicité.">
+<style>
+  :root {
+    --fond: #111318;
+    --fond-2: #171a21;
+    --carte: #1d212a;
+    --trait: #2b303b;
+    --texte: #e8eaf0;
+    --texte-2: #a7adbb;
+    --accent: #aab8ff;
+    --accent-2: #6f82e8;
+    --chaud: #f2c96b;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background: var(--fond);
+    color: var(--texte);
+    font: 17px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, sans-serif;
+  }
+  a { color: var(--accent); }
+  .page { max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+
+  /* ---- en-tête */
+  header.hero {
+    background:
+      radial-gradient(900px 500px at 75% 10%, rgba(170, 184, 255, .16), transparent 70%),
+      radial-gradient(700px 400px at 10% 90%, rgba(242, 201, 107, .08), transparent 70%),
+      var(--fond);
+    border-bottom: 1px solid var(--trait);
+  }
+  .hero .page {
+    display: grid;
+    grid-template-columns: 1.15fr .85fr;
+    gap: 48px;
+    align-items: center;
+    padding-top: 72px;
+    padding-bottom: 64px;
+  }
+  .marque { font-size: 15px; letter-spacing: .12em; text-transform: uppercase; color: var(--accent); font-weight: 700; }
+  h1 { font-size: clamp(36px, 5vw, 56px); line-height: 1.08; margin: 12px 0 18px; letter-spacing: -.02em; }
+  .accroche { font-size: 20px; color: var(--texte-2); max-width: 34em; margin: 0 0 22px; }
+  .boutons { display: flex; flex-wrap: wrap; gap: 12px; margin: 6px 0 28px; }
+  .bouton {
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 13px 22px; border-radius: 999px;
+    font-weight: 650; text-decoration: none; font-size: 16px;
+  }
+  .bouton.plein { background: var(--accent); color: #141a3a; }
+  .bouton.plein:hover { background: #c3cdff; }
+  .bouton.contour { border: 1px solid var(--trait); color: var(--texte); }
+  .bouton.contour:hover { border-color: var(--accent); }
+  .pastilles { display: flex; flex-wrap: wrap; gap: 8px; padding: 0; margin: 0; list-style: none; }
+  .pastilles li {
+    font-size: 14px; color: var(--texte-2);
+    border: 1px solid var(--trait); border-radius: 999px; padding: 5px 12px;
+  }
+
+  /* ---- un téléphone, un écran de PC */
+  .telephone {
+    width: 100%; max-width: 300px; margin: 0 auto;
+    border-radius: 34px; padding: 10px;
+    background: linear-gradient(145deg, #2c313c, #12151b);
+    box-shadow: 0 30px 60px rgba(0, 0, 0, .45), inset 0 0 0 1px #3b4250;
+  }
+  .telephone img { display: block; width: 100%; height: auto; border-radius: 26px; }
+  .ecran {
+    margin: 36px auto 0; max-width: 980px;
+    border-radius: 14px; overflow: hidden;
+    border: 1px solid #3b4250;
+    box-shadow: 0 30px 60px rgba(0, 0, 0, .45);
+    background: #2c313c;
+  }
+  .ecran .barre { display: flex; gap: 7px; padding: 10px 14px; background: #262b35; }
+  .ecran .barre i { width: 11px; height: 11px; border-radius: 50%; background: #4a5263; }
+  .ecran .barre span { margin-left: 12px; font-size: 13px; color: var(--texte-2); }
+  .ecran img { display: block; width: 100%; height: auto; }
+
+  /* ---- sections */
+  section { padding: 72px 0; border-bottom: 1px solid var(--trait); }
+  section:nth-of-type(even) { background: var(--fond-2); }
+  h2 { font-size: clamp(26px, 3.4vw, 36px); line-height: 1.2; margin: 0 0 14px; letter-spacing: -.01em; }
+  h3 { font-size: 19px; margin: 0 0 6px; }
+  .chapeau { color: var(--texte-2); font-size: 18px; max-width: 40em; margin: 0 0 8px; }
+
+  .fonction { display: grid; grid-template-columns: 300px 1fr; gap: 56px; align-items: center; }
+  .fonction.inverse { grid-template-columns: 1fr 300px; }
+  .fonction.inverse .telephone { order: 2; }
+  .points { margin: 18px 0 0; padding: 0; list-style: none; }
+  .points li { padding: 9px 0 9px 28px; position: relative; color: var(--texte); }
+  .points li::before {
+    content: ""; position: absolute; left: 4px; top: 18px;
+    width: 9px; height: 9px; border-radius: 50%; background: var(--accent);
+  }
+  .points li span { color: var(--texte-2); }
+  kbd, code {
+    font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-size: .9em;
+    background: #0c0e12; border: 1px solid var(--trait); border-radius: 6px; padding: 1px 6px;
+    color: var(--chaud);
+  }
+
+  .duo { display: grid; grid-template-columns: repeat(2, minmax(0, 300px)); gap: 32px; justify-content: center; margin-top: 36px; }
+  .legende { text-align: center; color: var(--texte-2); font-size: 14px; margin-top: 12px; }
+
+  .grille { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; margin-top: 32px; }
+  .grille.deux { grid-template-columns: repeat(2, 1fr); }
+  .carte { background: var(--carte); border: 1px solid var(--trait); border-radius: 16px; padding: 22px; }
+  .carte p { margin: 0; color: var(--texte-2); font-size: 16px; }
+
+  table { width: 100%; border-collapse: collapse; margin-top: 24px; font-size: 16px; }
+  th, td { text-align: left; padding: 12px 14px; border-bottom: 1px solid var(--trait); vertical-align: top; }
+  th { color: var(--texte-2); font-weight: 600; width: 34%; }
+
+  ol.etapes { padding-left: 22px; margin: 18px 0 0; }
+  ol.etapes li { padding: 6px 0; }
+
+  footer { padding: 40px 0 56px; color: var(--texte-2); font-size: 15px; }
+  footer .page { display: flex; flex-wrap: wrap; gap: 12px 28px; justify-content: space-between; }
+
+  @media (max-width: 820px) {
+    .hero .page, .fonction, .fonction.inverse { grid-template-columns: 1fr; gap: 36px; }
+    .fonction.inverse .telephone { order: 0; }
+    .grille, .grille.deux { grid-template-columns: 1fr; }
+    .duo { grid-template-columns: 1fr; }
+    section { padding: 56px 0; }
+  }
+</style>
+</head>
+<body>
+
+<header class="hero">
+  <div class="page">
+    <div>
+      <div class="marque">36Note · Android</div>
+      <h1>Vos notes, chiffrées, sur le téléphone et sur le PC.</h1>
+      <p class="accroche">Un bloc-notes complet pour Android : dossiers en couleurs, éditeur façon Word, tableaux, images, notes protégées par mot de passe — et vos notes ouvertes dans le navigateur de votre PC, sans rien installer dessus.</p>
+      <div class="boutons">
+        <a class="bouton plein" href="https://github.com/36txXnxTrGXgSH/36Note/releases/latest">Télécharger l'APK</a>
+        <a class="bouton contour" href="https://github.com/36txXnxTrGXgSH/36Note">Voir le code source</a>
+      </div>
+      <ul class="pastilles">
+        <li>Sans compte</li>
+        <li>Sans publicité</li>
+        <li>Chiffrement AES-256</li>
+        <li>Aucune sauvegarde dans le cloud</li>
+        <li>Android 8 et plus</li>
+        <li>En français uniquement</li>
+        <li>Réalisé avec Claude</li>
+      </ul>
+    </div>
+    <div class="telephone"><img src="images/01-accueil.png" alt="L'accueil de 36Note : dossiers Travail, Maison, Voyages et Coffre en couleurs, et des notes" width="600" height="1290"></div>
+  </div>
+</header>
+
+<main>
+
+<section id="organisation">
+  <div class="page">
+    <h2>Rangez tout, à votre façon</h2>
+    <p class="chapeau">Dossiers et notes cohabitent à chaque niveau, et chaque carte montre d'un coup d'œil ce qu'elle contient : nombre de notes, cadenas, épingle, temps restant.</p>
+    <div class="grille">
+      <div class="carte"><h3>Dossiers imbriqués</h3><p>Autant de niveaux que vous voulez, avec un fil d'Ariane pour remonter. Déplacer une note la rechiffre si besoin.</p></div>
+      <div class="carte"><h3>29 couleurs</h3><p>Pour chaque dossier, chaque note et chaque morceau de texte — teintes douces, néons, et du blanc pour le thème sombre.</p></div>
+      <div class="carte"><h3>Épingler, trier, réorganiser</h3><p>Récent, ancien, alphabétique ou ordre manuel au doigt ; les dossiers restent toujours en tête.</p></div>
+      <div class="carte"><h3>Recherche</h3><p>Dans les titres et le contenu des notes (hors notes protégées, qui restent illisibles tant qu'elles sont verrouillées).</p></div>
+      <div class="carte"><h3>Notes temporaires</h3><p>Elles s'effacent toutes seules après la durée choisie — heures, jours ou mois — avec un rappel une heure avant si vous le souhaitez.</p></div>
+      <div class="carte"><h3>Widget de bureau</h3><p>Une note sur l'écran d'accueil, mise à jour en direct et modifiable sans ouvrir l'application.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="editeur">
+  <div class="page">
+    <h2>Un vrai traitement de texte dans votre poche</h2>
+    <p class="chapeau">L'éditeur fonctionne comme Word : une page continue et un ruban d'outils. Ce que vous mettez en forme sur le téléphone se retrouve à l'identique sur le PC, et inversement.</p>
+    <div class="duo">
+      <div><div class="telephone"><img src="images/02-note.png" alt="Une note mise en forme, en lecture : titre en couleur, liste numérotée, surligneur, puces" width="600" height="1290" loading="lazy"></div><p class="legende">En lecture</p></div>
+      <div><div class="telephone"><img src="images/03-edition.png" alt="La même note en édition, avec le ruban : gras, italique, souligné, barré, indice, exposant, couleur, surligneur, taille" width="600" height="1290" loading="lazy"></div><p class="legende">En édition, avec le ruban</p></div>
+    </div>
+    <div class="grille">
+      <div class="carte"><h3>Mise en forme</h3><p>Gras, italique, souligné, barré, exposant, indice, couleur du texte, surligneur et taille en points.</p></div>
+      <div class="carte"><h3>Listes et paragraphes</h3><p>Listes à puces ou numérotées — la numérotation continue d'une liste à l'autre — et paragraphes alignés à gauche, au centre, à droite ou justifiés.</p></div>
+      <div class="carte"><h3>Liens reconnus</h3><p>Adresses web, e-mails et numéros de téléphone deviennent cliquables d'eux-mêmes en lecture.</p></div>
+      <div class="carte"><h3>Annuler, rétablir</h3><p>Un historique par note : les frappes rapprochées forment une seule étape.</p></div>
+      <div class="carte"><h3>Rechercher, remplacer</h3><p>Dans toute la note, avec tri des lignes et effacement de la mise en forme.</p></div>
+      <div class="carte"><h3>Comme dans Word</h3><p>Effacer au début d'une ligne la recolle à celle du dessus ; tableaux et images s'insèrent sous la ligne du curseur.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="tableaux">
+  <div class="page fonction">
+    <div class="telephone"><img src="images/04-tableau.png" alt="Un tableau de suivi des commandes, statuts en couleur, trois cellules choisies et le bandeau Copier, Coller, Tout" width="600" height="1290" loading="lazy"></div>
+    <div>
+      <h2>Des tableaux faciles à manier</h2>
+      <p class="chapeau">Toucher une cellule l'ouvre ; un « + » posé sur chaque séparation insère une ligne ou une colonne exactement à cet endroit.</p>
+      <ul class="points">
+        <li><strong>Trier</strong> <span>— un appui sur un titre de colonne : ordre alphabétique à la française ou numérique</span></li>
+        <li><strong>Copier des cellules</strong> <span>— deux appuis sur une cellule, glissez le doigt sur les autres, puis Copier ; ou Tout, pour le tableau entier</span></li>
+        <li><strong>Coller ailleurs</strong> <span>— dans une autre note (il redevient un tableau), dans Excel ou dans Word, couleurs et gras compris</span></li>
+        <li><strong>Depuis Excel</strong> <span>— un tableau copié dans Excel ou sur une page web garde sa forme et ses couleurs</span></li>
+        <li><strong>CSV</strong> <span>— importez un <code>.csv</code>, exportez un tableau ; plusieurs centaines de lignes restent fluides</span></li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section id="images">
+  <div class="page fonction inverse">
+    <div>
+      <h2>Des images en pleine qualité</h2>
+      <p class="chapeau">Ajoutez des photos depuis le téléphone ou le PC : elles gardent leur résolution d'origine.</p>
+      <ul class="points">
+        <li><strong>Aucune perte</strong> <span>— le fichier est conservé tel quel (JPEG, PNG, WEBP, GIF), seules les informations cachées d'une photo (position GPS, appareil) en sont retirées</span></li>
+        <li><strong>Toujours entière</strong> <span>— adaptée à l'écran par défaut, agrandissable jusqu'à sa taille d'origine</span></li>
+        <li><strong>Une taille par écran</strong> <span>— réduire une image sur le PC ne la rapetisse pas sur le téléphone</span></li>
+        <li><strong>Tourner et aligner</strong> <span>— appui long sur l'image : rotation d'un quart de tour, à gauche, au centre ou à droite</span></li>
+        <li><strong>Chiffrées</strong> <span>— chaque image a sa propre clé, et suit sa note dans les sauvegardes</span></li>
+      </ul>
+    </div>
+    <div class="telephone"><img src="images/05-image.png" alt="Un carnet de voyage avec une photo de coucher de soleil centrée dans la note" width="600" height="1290" loading="lazy"></div>
+  </div>
+</section>
+
+<section id="protection">
+  <div class="page fonction">
+    <div class="telephone"><img src="images/07-protection.png" alt="La fenêtre « Déverrouiller Coffre » qui demande le mot de passe" width="600" height="1290" loading="lazy"></div>
+    <div>
+      <h2>Ce qui est secret le reste</h2>
+      <p class="chapeau">Protégez une note ou un dossier entier par un mot de passe : son contenu est réellement chiffré, pas simplement caché.</p>
+      <ul class="points">
+        <li><strong>AES-256-GCM</strong> <span>— clé dérivée de votre mot de passe (PBKDF2, 120 000 itérations)</span></li>
+        <li><strong>Le mot de passe n'est jamais enregistré</strong> <span>— sans lui, personne ne peut lire la note, pas même l'application</span></li>
+        <li><strong>Empreinte digitale</strong> <span>— déverrouillage biométrique en option, adossé au Keystore matériel du téléphone</span></li>
+        <li><strong>Reverrouillage</strong> <span>— à la fermeture de l'application, en quittant la note, ou d'un seul bouton</span></li>
+        <li><strong>Aucune sauvegarde automatique</strong> <span>— vos notes ne partent ni vers le cloud ni vers un autre appareil</span></li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section id="pc">
+  <div class="page">
+    <h2>Vos notes sur le PC, sans rien y installer</h2>
+    <p class="chapeau">Activez « Consulter depuis un PC » : le téléphone affiche une adresse et un code à six chiffres. Tapez-les dans le navigateur du PC, et retrouvez toutes vos notes — à lire, modifier, créer ou supprimer, avec le même ruban que sur le téléphone.</p>
+    <div class="ecran">
+      <div class="barre"><i></i><i></i><i></i><span>Navigateur du PC — interface de 36Note</span></div>
+      <img src="images/08-navigateur-pc.png" alt="L'interface web de 36Note dans le navigateur d'un PC : liste des notes, ruban façon Word, note avec liste numérotée, surligneur, tableau et image" width="1440" height="960" loading="lazy">
+    </div>
+    <div class="grille">
+      <div class="carte"><h3>Wi-Fi, câble ou Bluetooth</h3><p>Le PC se connecte au téléphone par le Wi-Fi, par un câble USB ou en Bluetooth : aucun serveur sur internet, aucun compte.</p></div>
+      <div class="carte"><h3>Un code à chaque fois</h3><p>Appairage par code à six chiffres, jeton de session, coupure automatique après trente minutes sans activité.</p></div>
+      <div class="carte"><h3>Comme sur le bureau</h3><p>Ctrl+C sur des cellules, Ctrl+V d'une capture d'écran, raccourcis Ctrl+B/I/U, déplacement des tableaux et des images.</p></div>
+    </div>
+    <div class="fonction inverse" style="margin-top:56px">
+      <div>
+        <h3>Une seule bascule à activer</h3>
+        <p class="chapeau">Le serveur tourne sur le téléphone, ne démarre jamais tout seul, et les notes protégées n'apparaissent en clair sur le PC que si vous les avez ouvertes sur le téléphone. Le mot de passe ne circule jamais sur le réseau.</p>
+      </div>
+      <div class="telephone"><img src="images/06-reglages-pc.png" alt="Les réglages : la bascule Ouvrir l'accès depuis un PC et l'option d'aperçu des liens partagés" width="600" height="1290" loading="lazy"></div>
+    </div>
+  </div>
+</section>
+
+<section id="partage">
+  <div class="page">
+    <h2>Tout le reste</h2>
+    <div class="grille">
+      <div class="carte"><h3>Partager vers 36Note</h3><p>Un article, une vidéo, une image ou un texte depuis n'importe quelle application : 36Note demande dans quelle note l'ajouter, à la suite, sans rien effacer — même dans une note protégée.</p></div>
+      <div class="carte"><h3>Aperçu des liens</h3><p>L'image d'un article ou la vignette d'une vidéo, si vous le voulez : c'est la seule connexion que 36Note établit vers internet, et elle se désactive.</p></div>
+      <div class="carte"><h3>Sauvegarde complète</h3><p>Exportez toutes vos notes, ou une sélection, dans un fichier <code>.36note</code> : dossiers, couleurs, tableaux, images et notes chiffrées compris.</p></div>
+      <div class="carte"><h3>Markdown, Keep, OneNote, Word</h3><p>Export en Markdown, texte pour Google Keep ou HTML pour OneNote ; import des fichiers <code>.md</code>, <code>.docx</code>, <code>.mht</code> et <code>.html</code>.</p></div>
+      <div class="carte"><h3>Thème clair ou sombre</h3><p>Clair, sombre ou selon le système, avec les couleurs dynamiques d'Android 12 et plus.</p></div>
+      <div class="carte"><h3>Nouveautés</h3><p>À chaque mise à jour, une fenêtre récapitule ce qui a changé ; tout l'historique reste consultable depuis les réglages.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="a-savoir">
+  <div class="page">
+    <h2>À savoir</h2>
+    <div class="grille deux">
+      <div class="carte"><h3>Entièrement réalisé avec Claude</h3><p>36Note a été conçu, écrit et testé de bout en bout avec Claude, l'intelligence artificielle d'Anthropic : le code, les tests, les captures de cette page et cette page elle-même.</p></div>
+      <div class="carte"><h3>En français uniquement</h3><p>L'application, ses menus, ses messages et sa documentation n'existent qu'en français. Aucune autre langue n'est proposée.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="installer">
+  <div class="page">
+    <h2>Installer 36Note</h2>
+    <ol class="etapes">
+      <li>Téléchargez l'APK depuis la <a href="https://github.com/36txXnxTrGXgSH/36Note/releases/latest">dernière version publiée</a>.</li>
+      <li>Ouvrez-le sur votre téléphone ; Android demande d'autoriser l'installation depuis cette source.</li>
+      <li>Pour mettre à jour, installez simplement la nouvelle version par-dessus : vos notes sont conservées.</li>
+    </ol>
+    <table>
+      <tr><th>Android</th><td>8.0 ou plus récent</td></tr>
+      <tr><th>Compte</th><td>Aucun — vos notes restent sur votre téléphone</td></tr>
+      <tr><th>Internet</th><td>Uniquement pour l'aperçu des liens partagés, désactivable ; la consultation depuis le PC reste sur votre réseau local</td></tr>
+      <tr><th>Langue</th><td>Français uniquement</td></tr>
+      <tr><th>Réalisation</th><td>Entièrement avec Claude (IA d'Anthropic)</td></tr>
+      <tr><th>Technologies</th><td>Kotlin, Jetpack Compose, Material 3</td></tr>
+      <tr><th>Code source</th><td><a href="https://github.com/36txXnxTrGXgSH/36Note">https://github.com/36txXnxTrGXgSH/36Note</a></td></tr>
+    </table>
+  </div>
+</section>
+
+</main>
+
+<footer>
+  <div class="page">
+    <span>36Note — par 36txXnxTrGXgSH, réalisé entièrement avec Claude</span>
+    <span>Les notes, dossiers et images des captures sont fictifs.</span>
+  </div>
+</footer>
+
+</body>
+</html>

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Cibles de partage directes : chaque note où l'on a déjà partagé peut apparaître dans la rangée
+  du haut du menu de partage (Android 10 et plus). Les cibles elles-mêmes sont publiées à
+  l'usage par `RaccourcisPartage` ; ce fichier dit seulement au système quels contenus elles
+  acceptent et quelle activité les reçoit.
+-->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <share-target android:targetClass="com.note36.app.partage.PartageActivity">
+        <data android:mimeType="text/plain" />
+        <data android:mimeType="image/*" />
+        <category android:name="com.note36.app.category.AJOUTER_A_UNE_NOTE" />
+    </share-target>
+</shortcuts>

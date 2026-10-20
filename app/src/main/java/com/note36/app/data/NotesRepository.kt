@@ -1,0 +1,210 @@
+package com.note36.app.data
+
+import android.content.Context
+import android.util.Log
+import java.io.File
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.Json
+
+/**
+ * Stockage local de 36Note.
+ *
+ * Les données sont conservées dans un unique fichier JSON du stockage privé de l'application
+ * (inaccessible aux autres applications). Le contenu des notes protégées y est déjà chiffré.
+ */
+class NotesRepository(context: Context) {
+
+    private val appContext = context.applicationContext
+    private val file = File(appContext.filesDir, FILE_NAME)
+    private val backupFile = File(appContext.filesDir, "$FILE_NAME.bak")
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var saveJob: Job? = null
+    private val writeMutex = Mutex()
+
+    /** Sérialise les mutations : l'interface et le pont web écrivent depuis des fils différents. */
+    private val verrouEcriture = Any()
+
+    val json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+        prettyPrint = false
+    }
+
+    private val _items = MutableStateFlow<List<Item>>(emptyList())
+    val items: StateFlow<List<Item>> = _items.asStateFlow()
+
+    init {
+        _items.value = load()
+        purgeExpired()
+    }
+
+    // ---------------------------------------------------------------- persistance
+
+    private fun load(): List<Item> = decode(file, backupFile)
+
+    private suspend fun writeNow(items: List<Item>) = writeMutex.withLock {
+        try {
+            val payload = json.encodeToString(
+                Note36Document.serializer(),
+                Note36Document(exportedAt = System.currentTimeMillis(), items = items)
+            )
+            val tmp = File.createTempFile("36note", ".tmp", appContext.filesDir)
+            tmp.writeText(payload)
+            if (file.exists()) file.copyTo(backupFile, overwrite = true)
+            if (!tmp.renameTo(file)) {
+                file.writeText(payload)
+                tmp.delete()
+            }
+        } catch (t: Throwable) {
+            Log.e(TAG, "Écriture impossible", t)
+        }
+    }
+
+    /** Efface réellement toutes les données, y compris la copie de secours. */
+    fun wipe() {
+        saveJob?.cancel()
+        _items.value = emptyList()
+        scope.launch {
+            writeMutex.withLock {
+                runCatching {
+                    file.delete()
+                    backupFile.delete()
+                    appContext.filesDir.listFiles()
+                        ?.filter { it.name.startsWith("36note") && it.name.endsWith(".tmp") }
+                        ?.forEach { it.delete() }
+                }
+            }
+        }
+    }
+
+    private fun scheduleSave() {
+        val snapshot = _items.value
+        saveJob?.cancel()
+        saveJob = scope.launch {
+            delay(400)
+            writeNow(snapshot)
+        }
+    }
+
+    /** Force l'écriture immédiate (appelée quand l'application passe en arrière-plan). */
+    fun flush() {
+        saveJob?.cancel()
+        val snapshot = _items.value
+        scope.launch { writeNow(snapshot) }
+    }
+
+    // ---------------------------------------------------------------- mutations
+
+    /**
+     * Applique une transformation à la liste complète.
+     *
+     * **Synchronisé** : lire `_items.value`, transformer, puis réécrire n'est pas une opération
+     * atomique. Depuis que le pont web écrit depuis ses propres fils pendant que l'interface
+     * écrit depuis le sien, deux mutations simultanées partiraient du même état et la seconde
+     * effacerait la première — une note modifiée sur le PC disparaîtrait au profit d'une frappe
+     * faite sur le téléphone au même instant, sans le moindre message.
+     */
+    fun update(transform: (List<Item>) -> List<Item>) = synchronized(verrouEcriture) {
+        _items.value = transform(_items.value)
+        scheduleSave()
+    }
+
+    fun upsert(item: Item) = update { list ->
+        val index = list.indexOfFirst { it.id == item.id }
+        if (index >= 0) list.toMutableList().also { it[index] = item }
+        else list + item
+    }
+
+    fun updateItem(id: String, transform: (Item) -> Item) = update { list ->
+        list.map { if (it.id == id) transform(it).copy(updatedAt = System.currentTimeMillis()) else it }
+    }
+
+    fun find(id: String?): Item? = id?.let { key -> _items.value.firstOrNull { it.id == key } }
+
+    fun children(parentId: String?): List<Item> = _items.value.filter { it.parentId == parentId }
+
+    /** Tous les descendants (dossiers et notes) d'un dossier. */
+    fun descendants(id: String): List<Item> {
+        val all = _items.value
+        val result = mutableListOf<Item>()
+        val queue = ArrayDeque<String>()
+        // Un fichier .36note bricolé à la main pourrait contenir un cycle : on garde une trace
+        // des dossiers déjà visités pour ne jamais boucler indéfiniment.
+        val visited = mutableSetOf(id)
+        queue.add(id)
+        while (queue.isNotEmpty()) {
+            val current = queue.removeFirst()
+            all.filter { it.parentId == current }.forEach {
+                if (visited.add(it.id)) {
+                    result += it
+                    if (it.isFolder) queue.add(it.id)
+                }
+            }
+        }
+        return result
+    }
+
+    fun delete(id: String) {
+        val toRemove = descendants(id).map { it.id }.toMutableSet()
+        toRemove += id
+        update { list -> list.filterNot { it.id in toRemove } }
+    }
+
+    /** Supprime les notes temporaires arrivées à expiration. Retourne le nombre supprimé. */
+    fun purgeExpired(): Int {
+        val now = System.currentTimeMillis()
+        val expired = _items.value.filter { it.expiresAt != null && it.expiresAt <= now }
+        if (expired.isEmpty()) return 0
+        val ids = mutableSetOf<String>()
+        expired.forEach { item ->
+            ids += item.id
+            if (item.isFolder) ids += descendants(item.id).map { it.id }
+        }
+        update { list -> list.filterNot { it.id in ids } }
+        return expired.size
+    }
+
+    companion object {
+        private const val TAG = "NotesRepository"
+        private const val FILE_NAME = "36note.json"
+
+        private val readerJson = Json { ignoreUnknownKeys = true }
+
+        /** On tente le fichier principal puis, en cas de corruption, la copie de secours. */
+        private fun decode(vararg sources: File): List<Item> {
+            sources.filter { it.exists() }.forEach { source ->
+                try {
+                    return readerJson.decodeFromString(
+                        Note36Document.serializer(),
+                        source.readText()
+                    ).items
+                } catch (t: Throwable) {
+                    Log.e(TAG, "Lecture impossible depuis ${source.name}", t)
+                }
+            }
+            return emptyList()
+        }
+
+        /**
+         * Lecture seule des éléments enregistrés, sans créer de dépôt.
+         *
+         * Instancier un [NotesRepository] déclenche une purge et une écriture différée :
+         * inutile et risqué depuis un receveur de diffusion, dont le processus peut être
+         * arrêté avant la fin de l'écriture.
+         */
+        fun readItems(context: Context): List<Item> {
+            val dir = context.applicationContext.filesDir
+            return decode(File(dir, FILE_NAME), File(dir, "$FILE_NAME.bak"))
+        }
+    }
+}

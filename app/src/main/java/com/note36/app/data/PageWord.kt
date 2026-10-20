@@ -1,0 +1,233 @@
+package com.note36.app.data
+
+import java.text.Collator
+import java.util.Locale
+
+/**
+ * Les opérations de la vue « Word » sur les blocs d'une note : insérer sous la ligne du curseur,
+ * convertir des lignes en liste, trier, remplacer.
+ *
+ * Pures, et identiques en esprit à celles de `word.js` dans le navigateur : la vue Word ne
+ * change rien aux données, elle découpe et recolle des blocs. Tout est vérifiable ici, sans
+ * écran.
+ */
+object PageWord {
+
+    /** Une ligne d'un bloc de texte ou de liste, avec ses portions dans son propre repère. */
+    data class Ligne(val texte: String, val portions: List<StyleSpan>)
+
+    fun lignes(bloc: Block): List<Ligne> {
+        var debut = 0
+        return bloc.text.split("\n").map { texte ->
+            val ligne = Ligne(texte, portionsEntre(bloc.spans, debut, debut + texte.length))
+            debut += texte.length + 1
+            ligne
+        }
+    }
+
+    /** Portions comprises entre [debut] et [fin], ramenées au repère de cet intervalle. */
+    fun portionsEntre(spans: List<StyleSpan>, debut: Int, fin: Int): List<StyleSpan> = spans.mapNotNull { s ->
+        val de = maxOf(s.start, debut)
+        val a = minOf(s.end, fin)
+        if (a > de) s.copy(start = de - debut, end = a - debut) else null
+    }
+
+    /** Recolle des lignes en un bloc. */
+    fun assembler(modele: Block, lignes: List<Ligne>): Block {
+        val texte = StringBuilder()
+        val portions = mutableListOf<StyleSpan>()
+        lignes.forEachIndexed { i, ligne ->
+            if (i > 0) texte.append('\n')
+            val decalage = texte.length
+            ligne.portions.forEach { portions += it.copy(start = it.start + decalage, end = it.end + decalage) }
+            texte.append(ligne.texte)
+        }
+        return modele.copy(text = texte.toString(), spans = TextStyles.normalize(portions))
+    }
+
+    /** Numéro (0…) de la ligne qui contient la position [curseur] du texte. */
+    fun ligneDe(texte: String, curseur: Int): Int =
+        texte.substring(0, curseur.coerceIn(0, texte.length)).count { it == '\n' }
+
+    /**
+     * Coupe un bloc avant la ligne [k] : lignes [0, k) et [k, fin). Une moitié vide est `null`.
+     * La seconde moitié reçoit un nouvel identifiant.
+     */
+    fun couper(bloc: Block, k: Int): Pair<Block?, Block?> {
+        val toutes = lignes(bloc)
+        if (k <= 0) return null to bloc
+        if (k >= toutes.size) return bloc to null
+        return assembler(bloc, toutes.take(k)) to assembler(Block(type = bloc.type, alignement = bloc.alignement), toutes.drop(k))
+    }
+
+    /**
+     * Insère [nouveau] juste sous la ligne du curseur : le paragraphe est coupé en deux s'il le
+     * faut. Sans curseur connu, le bloc va en fin de note — comme dans la vue blocs.
+     */
+    fun insererSousLeCurseur(blocs: List<Block>, blocId: String?, curseur: Int, nouveau: Block): List<Block> {
+        val i = blocs.indexOfFirst { it.id == blocId }
+        if (i < 0) return blocs + nouveau
+        val bloc = blocs[i]
+        if (bloc.type == BlockType.TABLE || bloc.type == BlockType.IMAGE) {
+            return blocs.toMutableList().apply { add(i + 1, nouveau) }
+        }
+        if (bloc.type != BlockType.TEXT) return blocs.toMutableList().apply { add(i + 1, nouveau) }
+        val (avant, apres) = couper(bloc, ligneDe(bloc.text, curseur) + 1)
+        return blocs.subList(0, i) + listOfNotNull(avant, nouveau, apres) + blocs.subList(i + 1, blocs.size)
+    }
+
+    /**
+     * Puces ou numérotation sur les lignes sélectionnées, comme dans Word : du texte devient une
+     * liste, une liste du même genre redevient du texte, une liste de l'autre genre change de genre.
+     */
+    fun basculerListe(blocs: List<Block>, blocId: String?, debut: Int, fin: Int, type: BlockType): List<Block> {
+        val i = blocs.indexOfFirst { it.id == blocId }
+        if (i < 0) return blocs
+        val bloc = blocs[i]
+        if (bloc.type == BlockType.TABLE || bloc.type == BlockType.IMAGE) return blocs
+        if (bloc.type != BlockType.TEXT && bloc.type != type) {
+            return blocs.toMutableList().apply { set(i, bloc.copy(type = type)) }
+        }
+        val versType = if (bloc.type == type) BlockType.TEXT else type
+        val premiere = ligneDe(bloc.text, minOf(debut, fin))
+        val derniere = ligneDe(bloc.text, maxOf(debut, fin))
+        val (avant, reste) = couper(bloc, premiere)
+        val (milieu, apres) = if (reste == null) null to null else couper(reste, derniere - premiere + 1)
+        // Le milieu garde l'identifiant du bloc s'il en est le début : le curseur y reste.
+        val converti = milieu?.copy(type = versType, id = if (avant == null) bloc.id else milieu.id)
+        return blocs.subList(0, i) + listOfNotNull(avant, converti, apres) + blocs.subList(i + 1, blocs.size)
+    }
+
+    /**
+     * Aligne les lignes sélectionnées, comme on aligne un paragraphe dans Word : si le reste du
+     * bloc garde son alignement, les lignes visées deviennent un bloc à part.
+     */
+    fun aligner(blocs: List<Block>, blocId: String?, debut: Int, fin: Int, alignement: Alignement?): List<Block> {
+        val i = blocs.indexOfFirst { it.id == blocId }
+        if (i < 0) return blocs
+        val bloc = blocs[i]
+        val valeur = alignement?.name
+        if (bloc.type == BlockType.IMAGE) return blocs.toMutableList().apply { set(i, bloc.copy(alignement = valeur)) }
+        if (bloc.type == BlockType.TABLE) return blocs
+        val premiere = ligneDe(bloc.text, minOf(debut, fin))
+        val derniere = ligneDe(bloc.text, maxOf(debut, fin))
+        val toutes = bloc.text.count { it == '\n' } + 1
+        if (premiere == 0 && derniere >= toutes - 1) {
+            return blocs.toMutableList().apply { set(i, bloc.copy(alignement = valeur)) }
+        }
+        val (avant, reste) = couper(bloc, premiere)
+        val (milieu, apres) = if (reste == null) null to null else couper(reste, derniere - premiere + 1)
+        val aligne = milieu?.copy(alignement = valeur, id = if (avant == null) bloc.id else milieu.id)
+        return blocs.subList(0, i) + listOfNotNull(avant, aligne, apres?.copy(alignement = bloc.alignement)) +
+            blocs.subList(i + 1, blocs.size)
+    }
+
+    /**
+     * Où se trouve le curseur après une conversion qui a coupé un bloc (puces, alignement) ?
+     *
+     * Les morceaux d'un bloc coupé se suivent et, recollés par des retours à la ligne, redonnent
+     * le texte d'origine : il suffit de parcourir les morceaux en décomptant leur longueur.
+     * Sans ce suivi, le curseur restait sur la ligne du dessus après avoir retiré une puce.
+     */
+    fun suivreCurseur(avant: List<Block>, apres: List<Block>, blocId: String, curseur: Int): Pair<String, Int>? {
+        val i = avant.indexOfFirst { it.id == blocId }
+        if (i < 0) return null
+        val morceaux = apres.size - avant.size + 1
+        if (morceaux < 1 || i + morceaux > apres.size) return null
+        var reste = curseur
+        for (k in 0 until morceaux) {
+            val morceau = apres[i + k]
+            if (reste <= morceau.text.length) return morceau.id to reste
+            reste -= morceau.text.length + 1
+        }
+        return apres[i + morceaux - 1].let { it.id to it.text.length }
+    }
+
+    /**
+     * Premier numéro de chaque liste numérotée : la numérotation **continue** d'une liste à la
+     * suivante dans la note, comme dans Word quand on reprend une liste plus bas (1.17). Une
+     * ligne compte pour un élément, même vide — Word lui donne aussi son numéro.
+     */
+    fun premiersNumeros(blocs: List<Block>): List<Int> {
+        var compteur = 0
+        return blocs.map { bloc ->
+            if (bloc.type == BlockType.NUMBERED) {
+                val premier = compteur + 1
+                compteur += bloc.text.count { it == '\n' } + 1
+                premier
+            } else 1
+        }
+    }
+
+    /**
+     * Efface en début de paragraphe, comme dans Word : le paragraphe rejoint la fin de celui du
+     * dessus. Un paragraphe vide sous un tableau ou une image disparaît simplement.
+     * Retourne les blocs et l'endroit où placer le curseur.
+     */
+    fun fusionnerAvecPrecedent(blocs: List<Block>, blocId: String): Pair<List<Block>, Pair<String, Int>?> {
+        val i = blocs.indexOfFirst { it.id == blocId }
+        if (i <= 0) return blocs to null
+        val bloc = blocs[i]
+        val precedent = blocs[i - 1]
+        if (precedent.type == BlockType.TABLE || precedent.type == BlockType.IMAGE) {
+            return if (bloc.text.isEmpty()) blocs.filterIndexed { k, _ -> k != i } to null else blocs to null
+        }
+        val decalage = precedent.text.length
+        val fusion = precedent.copy(
+            text = precedent.text + bloc.text,
+            spans = TextStyles.normalize(precedent.spans + bloc.spans.map { it.copy(start = it.start + decalage, end = it.end + decalage) })
+        )
+        val resultat = blocs.toMutableList().apply {
+            set(i - 1, fusion)
+            removeAt(i)
+        }
+        return resultat to (precedent.id to decalage)
+    }
+
+    /** Trie les lignes d'un bloc, ordre alphabétique français, nombres compris (« 2 » avant « 10 »). */
+    fun trier(bloc: Block): Block {
+        val ordre = Collator.getInstance(Locale.FRENCH).apply { strength = Collator.PRIMARY }
+        val cle = Regex("\\d+")
+        val triees = lignes(bloc).sortedWith { a, b ->
+            // Les nombres sont comparés comme des nombres : on les complète à gauche avant de comparer.
+            fun normal(t: String) = cle.replace(t) { it.value.padStart(12, '0') }
+            ordre.compare(normal(a.texte), normal(b.texte))
+        }
+        return assembler(bloc, triees)
+    }
+
+    /** Remplace toutes les occurrences (sans tenir compte de la casse). Retourne les blocs et le nombre. */
+    fun remplacerTout(blocs: List<Block>, cherche: String, par: String): Pair<List<Block>, Int> {
+        if (cherche.isEmpty()) return blocs to 0
+        var total = 0
+        val nouveaux = blocs.map { bloc ->
+            if (bloc.type == BlockType.TABLE || bloc.type == BlockType.IMAGE) return@map bloc
+            var texte = bloc.text
+            var portions = bloc.spans
+            var i = texte.indexOf(cherche, ignoreCase = true)
+            while (i >= 0) {
+                val nouveau = texte.substring(0, i) + par + texte.substring(i + cherche.length)
+                portions = TextStyles.remap(portions, texte, nouveau)
+                texte = nouveau
+                total++
+                i = texte.indexOf(cherche, i + par.length, ignoreCase = true)
+            }
+            if (texte == bloc.text) bloc else bloc.copy(text = texte, spans = portions)
+        }
+        return nouveaux to total
+    }
+
+    /** Nombre d'occurrences dans les blocs de texte et de liste. */
+    fun compter(blocs: List<Block>, cherche: String): Int {
+        if (cherche.isEmpty()) return 0
+        return blocs.filter { it.type != BlockType.TABLE && it.type != BlockType.IMAGE }.sumOf { bloc ->
+            var n = 0
+            var i = bloc.text.indexOf(cherche, ignoreCase = true)
+            while (i >= 0) {
+                n++
+                i = bloc.text.indexOf(cherche, i + cherche.length, ignoreCase = true)
+            }
+            n
+        }
+    }
+}

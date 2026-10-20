@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Retour visuel à l'appui sur une ligne. `?android:attr/selectableItemBackground` n'est pas
+  utilisable ici : il se résout dans le thème du lanceur, qui n'est pas le nôtre, et donne un
+  résultat imprévisible d'un lanceur à l'autre.
+-->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_pressed="true">
+        <shape android:shape="rectangle">
+            <solid android:color="@color/widget_appui" />
+            <corners android:radius="10dp" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="@android:color/transparent" />
+        </shape>
+    </item>
+</selector>

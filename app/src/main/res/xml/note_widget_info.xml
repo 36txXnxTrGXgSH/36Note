@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Tailles du widget.
+
+  ## Pourquoi « redimensionnable » plutôt qu'une liste de formats
+  Android ne permet pas de déclarer un choix de tailles ; il déclare une taille par défaut, des
+  bornes, et laisse l'utilisateur étirer le widget entre les deux. Un format redimensionnable
+  couvre donc d'un coup 3×3, 3×4 … 5×8 et tout ce qu'il y a entre — et s'adapte aux lanceurs
+  dont la grille ne fait pas le même nombre de colonnes.
+
+  ## D'où viennent ces dp
+  La formule `70 × cases − 30` donne la taille **minimale** d'une case : 3 cases = 180dp.
+  Elle fixe donc correctement le plancher — on ne peut pas rétrécir sous 3×3.
+
+  ## ⚠️ Pourquoi il n'y a pas de plafond
+  La même formule avait servi à poser `maxResizeWidth="320dp"` pour « 5 cases ». C'est faux :
+  70dp est la largeur minimale d'une case, pas sa largeur réelle. Sur un téléphone dont les
+  colonnes font 78dp, cinq colonnes occupent près de 400dp, et le plafond de 320dp empêchait
+  le widget d'atteindre le bord de l'écran — il restait court d'une colonne, quoi qu'on fasse.
+
+  Aucun maximum n'est donc déclaré : le widget s'étire jusqu'à ce que le lanceur autorise, ce
+  qui couvre 3×3 à 5×8 sur toutes les grilles et s'adapte aux tablettes comme aux lanceurs
+  personnalisés. `targetCell*` (Android 12+) ne fixe que la taille posée par défaut.
+-->
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:minWidth="180dp"
+    android:minHeight="180dp"
+    android:minResizeWidth="180dp"
+    android:minResizeHeight="180dp"
+    android:targetCellWidth="4"
+    android:targetCellHeight="4"
+    android:resizeMode="horizontal|vertical"
+    android:widgetCategory="home_screen"
+    android:initialLayout="@layout/widget_note"
+    android:previewLayout="@layout/widget_note"
+    android:configure="com.note36.app.widget.WidgetConfigActivity"
+    android:description="@string/widget_description"
+    android:updatePeriodMillis="0" />

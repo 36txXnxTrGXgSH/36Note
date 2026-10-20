@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">36Note</string>
+    <string name="open_with_36note">Ouvrir dans 36Note</string>
+    <string name="import_to_36note">Importer dans 36Note</string>
+
+    <!-- Widget de bureau -->
+    <string name="widget_nom">Note 36Note</string>
+    <string name="widget_description">Affiche une note sur le bureau et permet de la corriger sans quitter le bureau.</string>
+    <string name="widget_ajouter">Ajouter une ligne</string>
+    <string name="widget_ouvrir">Ouvrir dans 36Note</string>
+    <string name="widget_note_absente">Note introuvable — touchez pour en choisir une autre.</string>
+    <string name="widget_note_vide">Note vide. Touchez + pour écrire une première ligne.</string>
+    <string name="widget_protege">🔒 Note protégée. Ouvrez-la dans 36Note pour la lire ici.</string>
+</resources>

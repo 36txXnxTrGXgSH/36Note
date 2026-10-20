@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>36Note</title>
+<link rel="stylesheet" href="/app.css">
+<link rel="stylesheet" href="/word.css">
+</head>
+<body>
+
+<!-- Écran d'appairage. Aucune note n'a encore traversé le réseau à ce stade. -->
+<section id="appairage" class="centre">
+  <div class="carte">
+    <h1>36Note</h1>
+    <p class="sous-titre">Entrez le code affiché sur le téléphone,<br>dans Réglages → Consulter depuis un PC.</p>
+    <input id="code" inputmode="numeric" maxlength="6" placeholder="000000" autocomplete="off" aria-label="Code à six chiffres">
+    <button id="connecter" type="button">Connecter</button>
+    <p id="erreur-appairage" class="erreur" role="alert"></p>
+    <p class="mention">
+      Le code change à chaque ouverture du pont. En cas de problème,
+      <a href="/diagnostic">la page de diagnostic</a> dit ce que le téléphone reçoit.
+    </p>
+  </div>
+</section>
+
+<!-- Application. `hidden` tant que le jeton n'est pas validé. -->
+<div id="application" hidden>
+
+  <aside id="lateral">
+    <header id="entete-lateral">
+      <span class="marque">36Note</span>
+      <div class="actions-entete">
+        <button id="nouveau-dossier" type="button" title="Nouveau dossier" aria-label="Nouveau dossier">Dossier +</button>
+        <button id="nouvelle-note" type="button" title="Nouvelle note" aria-label="Nouvelle note">Note +</button>
+        <button id="quitter" type="button" title="Se déconnecter" aria-label="Se déconnecter">Quitter</button>
+      </div>
+    </header>
+
+    <input id="recherche" type="search" placeholder="Rechercher un titre…" autocomplete="off" aria-label="Rechercher">
+
+    <nav id="fil" aria-label="Fil d'Ariane"></nav>
+
+    <ul id="liste" aria-label="Dossiers et notes"></ul>
+
+    <p id="etat-lateral" class="mention"></p>
+  </aside>
+
+  <main id="zone">
+
+    <section id="accueil" class="centre">
+      <div class="vide">
+        <h2>Choisissez une note</h2>
+        <p class="mention">
+          Les notes protégées par un mot de passe n'apparaissent en clair ici que si vous les
+          avez ouvertes sur le téléphone. Le mot de passe, lui, ne circule jamais sur le réseau.
+        </p>
+      </div>
+    </section>
+
+    <section id="editeur" hidden>
+      <header id="entete-note">
+        <input id="titre" placeholder="Titre de la note" autocomplete="off" aria-label="Titre de la note">
+        <div class="actions-entete">
+          <span id="sauvegarde" class="mention" role="status"></span>
+          <button id="copier-markdown" type="button">Copier en Markdown</button>
+          <button id="supprimer-note" type="button" class="danger">Supprimer</button>
+        </div>
+      </header>
+      <!-- L'éditeur : la vue « Word », construite par word.js (seule vue depuis la 1.17). -->
+      <div id="word"></div>
+    </section>
+
+  </main>
+</div>
+
+<div id="message" class="bandeau" hidden role="status"></div>
+
+<script src="/app.js"></script>
+<script src="/word.js"></script>
+</body>
+</html>

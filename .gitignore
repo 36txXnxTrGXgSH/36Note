@@ -1,0 +1,39 @@
+# Sorties de compilation, à tous les niveaux
+build/
+.gradle/
+.kotlin/
+.cxx/
+.externalNativeBuild
+/captures
+*.hprof
+
+# Outils et réglages locaux
+*.iml
+.idea/
+.DS_Store
+local.properties
+.claude/
+
+# Signature de release : la clé et ses mots de passe ne quittent jamais le poste.
+# Une clé publiée permettrait à n'importe qui de signer une « mise à jour » qu'Android
+# accepterait par-dessus l'application installée.
+keystore.properties
+keystore/
+*.jks
+*.keystore
+*.p12
+*.pfx
+*mot-de-passe*
+*MOT-DE-PASSE*
+*password*
+
+# Livrables : publiés comme « release », jamais dans l'historique
+*.apk
+*.aab
+*.zip
+
+# Données réelles : une sauvegarde .36note, un journal ou une base n'ont rien à faire ici
+*.36note
+*.log
+*.db
+*.sqlite

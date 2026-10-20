@@ -1,0 +1,1640 @@
+'use strict';
+
+/*
+ * Vue « Word » de l'éditeur (1.15).
+ *
+ * ## Le même contenu, une autre présentation
+ * La note reste une liste de blocs (`note.blocs`) : paragraphes, listes, tableaux, images. Cette
+ * vue les affiche comme UNE page continue et modifiable — un ruban d'outils façon Word, une marge
+ * de numéros de ligne façon Notepad — puis relit la page en blocs à l'enregistrement. On passe
+ * d'une vue à l'autre sans rien convertir : c'est ce qui permet aussi de les afficher côte à côte.
+ *
+ * ## Correspondance page ↔ blocs
+ * - un paragraphe (bloc TEXT) = une suite de `<p data-bloc>` — une ligne du bloc par `<p>` ;
+ * - une liste = un `<ul>` ou `<ol data-bloc>`, une ligne par `<li>` ;
+ * - un tableau ou une image = une `<figure contenteditable="false">`, qui reprend tels quels les
+ *   composants de la vue blocs (insertions « + », redimensionnement…).
+ * La mise en forme vit sur des `<span class="f">` portant des attributs `data-*` (couleur, taille,
+ * gras…), relus en portions à l'enregistrement. Rien n'est jamais inséré par `innerHTML`.
+ *
+ * ## Ce que le navigateur ne fait pas tout seul, et que cette vue reprend
+ * - **Annuler / Rétablir** : la pile du navigateur ignore les modifications faites par script ;
+ *   une pile propre prend des instantanés de la note.
+ * - **Coller** : le collage natif apporterait du HTML étranger. On colle du texte, ou un tableau
+ *   (Excel, page web) qui devient un vrai tableau.
+ * - **Tableaux et images** : une sélection qui les engloberait les effacerait d'une frappe. C'est
+ *   refusé ; ils se suppriment par leur ✕.
+ */
+const Word = (() => {
+  let construit = false;
+  let page = null;
+  let gouttiere = null;
+  let etat = null;
+  let noteAffichee = null;
+
+  // Pile d'annulation : instantanés { blocs (JSON), curseur }.
+  let historique = [];
+  let refaire = [];
+  let stable = null;
+  let saisieEnCours = false;
+  let minuterieSaisie = null;
+
+  const TAILLES_POINTS = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 36, 48, 72];
+  const PREF_NUIT = '36note-word-nuit';
+  const PREF_MONO = '36note-word-mono';
+
+  function lirePref(cle, defaut) {
+    try {
+      const v = localStorage.getItem(cle);
+      return v === null ? defaut : v;
+    } catch (e) {
+      return defaut;
+    }
+  }
+
+  function ecrirePref(cle, valeur) {
+    try {
+      localStorage.setItem(cle, valeur);
+    } catch (e) {
+    }
+  }
+
+  // ---------------------------------------------------------------- mode
+
+  /** Seule vue d'édition depuis la 1.17 : la vue par blocs a été retirée. */
+  function mode() {
+    return 'WORD';
+  }
+
+  // ---------------------------------------------------------------- construction
+
+  function construire() {
+    if (construit) return;
+    construit = true;
+    const racine = $('word');
+    racine.appendChild(construireRuban());
+    racine.appendChild(construireRecherche());
+
+    const feuille = element('div', 'feuille');
+    gouttiere = element('div', 'gouttiere');
+    gouttiere.setAttribute('aria-hidden', 'true');
+    page = element('div', 'page');
+    page.setAttribute('role', 'textbox');
+    page.setAttribute('aria-multiline', 'true');
+    page.setAttribute('aria-label', 'Contenu de la note');
+    page.spellcheck = true;
+    feuille.appendChild(gouttiere);
+    feuille.appendChild(page);
+    racine.appendChild(feuille);
+
+    etat = element('div', 'barre-etat');
+    racine.appendChild(etat);
+
+    racine.classList.toggle('nuit', lirePref(PREF_NUIT, '') === '1');
+    racine.classList.toggle('jour', lirePref(PREF_NUIT, '') === '0');
+    racine.classList.toggle('mono', lirePref(PREF_MONO, '1') === '1');
+    majBoutonsAffichage();
+
+    page.addEventListener('beforeinput', avantSaisie);
+    page.addEventListener('input', apresSaisie);
+    page.addEventListener('keydown', touche);
+    page.addEventListener('paste', coller);
+    page.addEventListener('click', clicLien);
+    document.addEventListener('selectionchange', majLigneCourante);
+    window.addEventListener('resize', () => planifierGouttiere());
+    // Une image qui finit de se charger, ou qu'on redimensionne, change la hauteur de la page :
+    // les numéros de ligne doivent suivre (ils restaient décalés en 1.15).
+    if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => planifierGouttiere()).observe(page);
+    page.addEventListener('load', () => planifierGouttiere(), true);
+
+    // Entrée crée des paragraphes `<p>`, pas des `<div>` : ce sont eux qu'on relit en lignes.
+    try {
+      document.execCommand('defaultParagraphSeparator', false, 'p');
+    } catch (e) {
+    }
+  }
+
+  function bouton_(classe, libelle, titre, action) {
+    const b = element('button', classe, libelle);
+    b.type = 'button';
+    b.title = titre;
+    b.setAttribute('aria-label', titre);
+    // Cliquer dans le ruban ne doit pas retirer la sélection de la page : c'est sur elle qu'on agit.
+    b.addEventListener('mousedown', (e) => e.preventDefault());
+    b.addEventListener('click', action);
+    return b;
+  }
+
+  function groupe(titre, contenu) {
+    const g = element('div', 'groupe');
+    const corps = element('div', 'groupe-corps');
+    contenu.forEach((c) => corps.appendChild(c));
+    g.appendChild(corps);
+    g.appendChild(element('div', 'groupe-titre', titre));
+    return g;
+  }
+
+  function colonne(enfants, classe) {
+    const c = element('div', 'colonne' + (classe ? ' ' + classe : ''));
+    enfants.forEach((e) => c.appendChild(e));
+    return c;
+  }
+
+  function rangee(enfants) {
+    const r = element('div', 'rangee');
+    enfants.forEach((e) => r.appendChild(e));
+    return r;
+  }
+
+  function construireRuban() {
+    const ruban = element('div', 'ruban');
+    ruban.setAttribute('role', 'toolbar');
+    ruban.setAttribute('aria-label', 'Ruban de mise en forme');
+
+    ruban.appendChild(groupe('Presse-papiers', [
+      bouton_('grand', '📋\nColler', 'Coller (Ctrl+V)', () => signaler(
+        'Pour coller, utilisez Ctrl+V : le navigateur interdit à une page de lire le presse-papiers.')),
+      colonne([
+        bouton_('petit', '✂ Couper', 'Couper (Ctrl+X)', () => commandeNative('cut')),
+        bouton_('petit', '⧉ Copier', 'Copier (Ctrl+C)', () => commandeNative('copy')),
+        rangee([
+          bouton_('petit', '↶', 'Annuler (Ctrl+Z)', annuler),
+          bouton_('petit', '↷', 'Rétablir (Ctrl+Y)', retablir)
+        ])
+      ])
+    ]));
+
+    // Couleur du texte : un bouton et sa palette déroulante.
+    const palette = element('div', 'palette-word');
+    palette.hidden = true;
+    TEINTES.forEach((teinte, index) => {
+      const p = element('button', 'pastille');
+      p.type = 'button';
+      p.style.background = teinte;
+      p.title = 'Couleur ' + (index + 1);
+      p.addEventListener('mousedown', (e) => e.preventDefault());
+      p.addEventListener('click', () => {
+        palette.hidden = true;
+        derniereCouleur = index;
+        barreCouleur.style.background = teinte;
+        mettreEnForme({ couleur: index });
+      });
+      palette.appendChild(p);
+    });
+    let derniereCouleur = 14;
+    const boutonCouleur = bouton_('petit couleur', 'A', 'Couleur du texte', () => mettreEnForme({ couleur: derniereCouleur }));
+    const barreCouleur = element('span', 'barre-couleur');
+    barreCouleur.style.background = TEINTES[derniereCouleur];
+    boutonCouleur.appendChild(barreCouleur);
+    const deroulerCouleur = bouton_('petit fleche', '▾', 'Choisir la couleur', () => {
+      palette.hidden = !palette.hidden;
+    });
+    const zoneCouleur = element('div', 'zone-couleur');
+    zoneCouleur.appendChild(boutonCouleur);
+    zoneCouleur.appendChild(deroulerCouleur);
+    zoneCouleur.appendChild(palette);
+    document.addEventListener('mousedown', (e) => {
+      if (!palette.hidden && !zoneCouleur.contains(e.target)) palette.hidden = true;
+    });
+
+    // Taille en points, comme la liste de Word.
+    const tailles = document.createElement('select');
+    tailles.className = 'tailles';
+    tailles.title = 'Taille du texte (points)';
+    tailles.setAttribute('aria-label', 'Taille du texte en points');
+    const vide = document.createElement('option');
+    vide.value = '';
+    vide.textContent = 'Taille';
+    tailles.appendChild(vide);
+    TAILLES_POINTS.forEach((pt) => {
+      const o = document.createElement('option');
+      o.value = String(pt);
+      o.textContent = String(pt);
+      tailles.appendChild(o);
+    });
+    // La liste prend le focus : on mémorise la sélection de la page avant, pour la lui rendre.
+    let selectionAvantListe = null;
+    tailles.addEventListener('mousedown', () => {
+      const r = selectionDansPage();
+      selectionAvantListe = r ? r.cloneRange() : null;
+    });
+    tailles.addEventListener('change', () => {
+      const pt = Number(tailles.value);
+      tailles.value = '';
+      if (!pt) return;
+      if (selectionAvantListe) {
+        page.focus();
+        const sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(selectionAvantListe);
+      }
+      mettreEnForme({ taillePt: pt });
+    });
+
+    // Surligneur : un bouton et sa palette, comme la couleur du texte.
+    const paletteSurligneur = element('div', 'palette-word');
+    paletteSurligneur.hidden = true;
+    let dernierSurligneur = 24;
+    const boutonSurligneur = bouton_('petit couleur', '🖍', 'Surligneur', () => mettreEnForme({ surligneur: dernierSurligneur }));
+    const barreSurligneur = element('span', 'barre-couleur');
+    barreSurligneur.style.background = TEINTES[dernierSurligneur];
+    boutonSurligneur.appendChild(barreSurligneur);
+    const aucun = bouton_('petit', 'Aucun', 'Retirer le surligneur', () => {
+      paletteSurligneur.hidden = true;
+      mettreEnForme({ retirerSurligneur: true });
+    });
+    aucun.style.gridColumn = '1 / -1';
+    paletteSurligneur.appendChild(aucun);
+    TEINTES.forEach((teinte, index) => {
+      const p = element('button', 'pastille');
+      p.type = 'button';
+      p.style.background = teinte;
+      p.title = 'Surligneur ' + (index + 1);
+      p.addEventListener('mousedown', (e) => e.preventDefault());
+      p.addEventListener('click', () => {
+        paletteSurligneur.hidden = true;
+        dernierSurligneur = index;
+        barreSurligneur.style.background = teinte;
+        mettreEnForme({ surligneur: index });
+      });
+      paletteSurligneur.appendChild(p);
+    });
+    const zoneSurligneur = element('div', 'zone-couleur');
+    zoneSurligneur.appendChild(boutonSurligneur);
+    zoneSurligneur.appendChild(bouton_('petit fleche', '▾', 'Choisir le surligneur', () => {
+      paletteSurligneur.hidden = !paletteSurligneur.hidden;
+    }));
+    zoneSurligneur.appendChild(paletteSurligneur);
+    document.addEventListener('mousedown', (e) => {
+      if (!paletteSurligneur.hidden && !zoneSurligneur.contains(e.target)) paletteSurligneur.hidden = true;
+    });
+
+    ruban.appendChild(groupe('Police', [
+      colonne([
+        rangee([
+          tailles,
+          bouton_('petit', 'A⁺', 'Agrandir le texte', () => mettreEnForme({ taille: 1 })),
+          bouton_('petit', 'A⁻', 'Réduire le texte', () => mettreEnForme({ taille: -1 })),
+          bouton_('petit', 'A⌫', 'Effacer toute la mise en forme', () => mettreEnForme({ effacer: true }))
+        ]),
+        rangee([
+          bouton_('petit gras', 'G', 'Gras (Ctrl+B)', () => mettreEnForme({ basculer: 'gras' })),
+          bouton_('petit italique', 'I', 'Italique (Ctrl+I)', () => mettreEnForme({ basculer: 'italique' })),
+          bouton_('petit souligne', 'S', 'Souligné (Ctrl+U)', () => mettreEnForme({ basculer: 'souligne' })),
+          bouton_('petit barre', 'ab', 'Barré', () => mettreEnForme({ basculer: 'barre' })),
+          bouton_('petit', 'x₂', 'Indice', () => mettreEnForme({ basculer: 'indice' })),
+          bouton_('petit', 'x²', 'Exposant', () => mettreEnForme({ basculer: 'exposant' })),
+          zoneSurligneur,
+          zoneCouleur
+        ])
+      ])
+    ]));
+
+    const marques = bouton_('petit', '¶', 'Afficher les marques de paragraphe', () => {
+      page.classList.toggle('marques');
+      marques.classList.toggle('actif', page.classList.contains('marques'));
+    });
+    ruban.appendChild(groupe('Paragraphe', [
+      colonne([
+        rangee([
+          bouton_('petit', '• ≡', 'Liste à puces', () => basculerListe('BULLET')),
+          bouton_('petit', '1. ≡', 'Liste numérotée', () => basculerListe('NUMBERED')),
+          bouton_('petit', 'A↓Z', 'Trier les lignes du paragraphe', trierLignes),
+          marques
+        ]),
+        rangee([
+          bouton_('petit', '⯇≡', 'Aligner à gauche', () => aligner(null)),
+          bouton_('petit', '≡', 'Centrer', () => aligner('CENTRE')),
+          bouton_('petit', '≡⯈', 'Aligner à droite', () => aligner('DROITE')),
+          bouton_('petit', '☰', 'Justifier', () => aligner('JUSTIFIE'))
+        ])
+      ])
+    ]));
+
+    ruban.appendChild(groupe('Édition', [
+      colonne([
+        bouton_('petit', '🔍 Rechercher', 'Rechercher (Ctrl+F)', () => ouvrirRecherche(false)),
+        bouton_('petit', '⇄ Remplacer', 'Remplacer (Ctrl+H)', () => ouvrirRecherche(true)),
+        bouton_('petit', '⬚ Sélectionner tout', 'Sélectionner tout (Ctrl+A)', toutSelectionner)
+      ])
+    ]));
+
+    const fichier = document.createElement('input');
+    fichier.type = 'file';
+    fichier.accept = 'image/*';
+    fichier.hidden = true;
+    fichier.addEventListener('change', () => {
+      const f = fichier.files && fichier.files[0];
+      fichier.value = '';
+      if (f) insererImage(f);
+    });
+    ruban.appendChild(groupe('Insertion', [
+      bouton_('grand', '▦\nTableau', 'Insérer un tableau', () => insererBloc({
+        id: identifiant(), type: 'TABLE', text: '', spans: [],
+        table: { rows: [['', ''], ['', '']], headerRow: true, cellSpans: {} }
+      })),
+      bouton_('grand', '🖼\nImage', 'Insérer une image', () => fichier.click()),
+      bouton_('grand', '🔗\nLien', 'Insérer un lien', insererLien),
+      fichier
+    ]));
+
+    ruban.appendChild(groupe('Affichage', [
+      colonne([
+        bouton_('petit', '☾ Mode nuit', 'Mode nuit de la page', basculerNuit),
+        bouton_('petit', '⌨ Chasse fixe', 'Police à chasse fixe (Notepad) ou proportionnelle (Word)', basculerMono)
+      ])
+    ]));
+    return ruban;
+  }
+
+  function majBoutonsAffichage() {
+    const racine = $('word');
+    racine.querySelectorAll('.ruban button').forEach((b) => {
+      if (b.textContent.indexOf('Mode nuit') >= 0) b.classList.toggle('actif', racine.classList.contains('nuit'));
+      if (b.textContent.indexOf('Chasse fixe') >= 0) b.classList.toggle('actif', racine.classList.contains('mono'));
+    });
+  }
+
+  function basculerNuit() {
+    const racine = $('word');
+    // Trois états effectifs : forcé nuit, forcé jour, ou comme le système. Le bouton alterne
+    // entre nuit et jour à partir de ce qui est affiché.
+    const sombre = racine.classList.contains('nuit') ||
+      (!racine.classList.contains('jour') && window.matchMedia('(prefers-color-scheme: dark)').matches);
+    racine.classList.toggle('nuit', !sombre);
+    racine.classList.toggle('jour', sombre);
+    ecrirePref(PREF_NUIT, sombre ? '0' : '1');
+    majBoutonsAffichage();
+  }
+
+  function basculerMono() {
+    const racine = $('word');
+    racine.classList.toggle('mono');
+    ecrirePref(PREF_MONO, racine.classList.contains('mono') ? '1' : '0');
+    majBoutonsAffichage();
+    planifierGouttiere();
+  }
+
+  // ---------------------------------------------------------------- rendu
+
+  function ecrireDonnees(span, style) {
+    if (style.colorIndex !== null && style.colorIndex !== undefined) span.dataset.c = String(style.colorIndex);
+    if (style.sizeStep) span.dataset.t = String(style.sizeStep);
+    if (style.bold) span.dataset.g = '1';
+    if (style.italic) span.dataset.i = '1';
+    if (style.underline) span.dataset.s = '1';
+    if (style.strike) span.dataset.b = '1';
+    if (style.highlight !== null && style.highlight !== undefined) span.dataset.h = String(style.highlight);
+    if (style.position) span.dataset.p = String(style.position);
+    if (style.taillePt) span.dataset.pt = String(style.taillePt);
+  }
+
+  function lireDonnees(span) {
+    const d = span.dataset;
+    return {
+      colorIndex: d.c !== undefined ? Number(d.c) : null,
+      sizeStep: d.t ? Number(d.t) : 0,
+      bold: d.g === '1',
+      italic: d.i === '1',
+      underline: d.s === '1',
+      strike: d.b === '1',
+      highlight: d.h !== undefined ? Number(d.h) : null,
+      position: d.p ? Number(d.p) : 0,
+      taillePt: d.pt ? Number(d.pt) : null
+    };
+  }
+
+  /** Apparence d'un morceau mis en forme, d'après ses attributs `data-*` (même rendu que la vue blocs). */
+  function habiller(span) {
+    appliquerApparence(span, lireDonnees(span));
+  }
+
+  function morceauxAvecLiens(texte) {
+    const sortie = [];
+    LIENS.lastIndex = 0;
+    let position = 0;
+    let trouve;
+    while ((trouve = LIENS.exec(texte)) !== null) {
+      if (trouve.index > position) sortie.push({ texte: texte.slice(position, trouve.index) });
+      sortie.push({ texte: trouve[0], lien: normaliserLien(trouve[0]) });
+      position = trouve.index + trouve[0].length;
+      if (trouve[0].length === 0) break;
+    }
+    if (position < texte.length) sortie.push({ texte: texte.slice(position) });
+    return sortie;
+  }
+
+  /** Une ligne mise en forme, en `<span class="f">` à plat (aucune ancre imbriquée). */
+  function rendreLigne(conteneur, texte, portions) {
+    if (!texte) {
+      conteneur.appendChild(document.createElement('br'));
+      return;
+    }
+    morceaux(texte, portions).forEach((morceau) => {
+      morceauxAvecLiens(morceau.texte).forEach((partie) => {
+        const span = element('span', partie.lien ? 'f w-lien' : 'f', partie.texte);
+        if (partie.lien) {
+          span.dataset.href = partie.lien;
+          span.title = 'Ctrl+clic pour ouvrir';
+        }
+        if (morceau.style) ecrireDonnees(span, morceau.style);
+        habiller(span);
+        conteneur.appendChild(span);
+      });
+    });
+  }
+
+  function portionsDeLigne(spans, debut, fin) {
+    return (spans || []).map((s) => {
+      const de = Math.max(s.start, debut);
+      const a = Math.min(s.end, fin);
+      return a > de ? Object.assign({}, s, { start: de - debut, end: a - debut }) : null;
+    }).filter(Boolean);
+  }
+
+  /** Les lignes d'un bloc de texte ou d'une liste, chacune avec ses portions. */
+  function lignesDuBloc(bloc) {
+    const texte = bloc.text || '';
+    const sortie = [];
+    let debut = 0;
+    texte.split('\n').forEach((ligne) => {
+      sortie.push({ texte: ligne, portions: portionsDeLigne(bloc.spans, debut, debut + ligne.length) });
+      debut += ligne.length + 1;
+    });
+    return sortie;
+  }
+
+  function espace() {
+    const p = element('p', 'w-espace');
+    p.appendChild(document.createElement('br'));
+    return p;
+  }
+
+  function dessinerFigure(bloc) {
+    const figure = element('figure', 'w-objet');
+    figure.contentEditable = 'false';
+    figure.dataset.bloc = bloc.id;
+    figure.dataset.type = bloc.type;
+    if (note.modifiable) {
+      const outils = element('div', 'w-objet-outils');
+      // Monter ou descendre l'objet par-dessus le tableau, l'image ou le paragraphe voisin (1.19).
+      outils.appendChild(bouton_('petit', '▲', 'Monter', () => deplacerObjet(bloc.id, -1)));
+      outils.appendChild(bouton_('petit', '▼', 'Descendre', () => deplacerObjet(bloc.id, 1)));
+      if (bloc.type === 'TABLE') {
+        outils.appendChild(bouton_('petit', '⧉ Copier', 'Copier les cellules choisies, ou tout le tableau (Ctrl+C)', () => copierTableau(bloc)));
+        outils.appendChild(bouton_('petit', '+ ligne', 'Ajouter une ligne', () => operationTableau(bloc, 'ajouterLigne', -1)));
+        outils.appendChild(bouton_('petit', '+ colonne', 'Ajouter une colonne', () => operationTableau(bloc, 'ajouterColonne', -1)));
+      }
+      if (bloc.type === 'IMAGE') {
+        [['⯇', 'Aligner l’image à gauche', null], ['≡', 'Centrer l’image', 'CENTRE'], ['⯈', 'Aligner l’image à droite', 'DROITE']]
+          .forEach(([libelle, titre, valeur]) => outils.appendChild(bouton_('petit', libelle, titre, () => alignerObjet(bloc.id, valeur))));
+        outils.appendChild(bouton_('petit', '↺', 'Pivoter à gauche', () => pivoterImage(bloc.id, -1)));
+        outils.appendChild(bouton_('petit', '↻', 'Pivoter à droite', () => pivoterImage(bloc.id, 1)));
+      }
+      outils.appendChild(bouton_('petit', '✕', bloc.type === 'TABLE' ? 'Supprimer le tableau' : 'Supprimer l’image', () => supprimerObjet(bloc.id)));
+      figure.appendChild(outils);
+    }
+    figure.appendChild(bloc.type === 'TABLE' ? dessinerTableau(bloc) : dessinerImage(bloc));
+    return figure;
+  }
+
+  function dessiner() {
+    if (!note) return;
+    construire();
+    const nouvelleNote = noteAffichee !== note.id;
+    const curseur = nouvelleNote ? null : positionCurseur();
+    page.textContent = '';
+    page.contentEditable = note.modifiable ? 'true' : 'false';
+
+    const blocs = note.blocs.length ? note.blocs : [{ id: identifiant(), type: 'TEXT', text: '', spans: [] }];
+    // La numérotation continue d'une liste numérotée à la suivante, comme dans Word (1.17).
+    let numero = 0;
+    blocs.forEach((bloc, index) => {
+      if (bloc.type === 'TABLE' || bloc.type === 'IMAGE') {
+        if (index === 0) page.appendChild(espace());
+        page.appendChild(dessinerFigure(bloc));
+        const suivant = blocs[index + 1];
+        // Une ligne où écrire après un tableau ou une image, s'il n'y a pas déjà du texte.
+        if (!suivant || suivant.type === 'TABLE' || suivant.type === 'IMAGE') page.appendChild(espace());
+        return;
+      }
+      const lignes = lignesDuBloc(bloc);
+      const aligne = alignementCss(bloc);
+      if (bloc.type === 'BULLET' || bloc.type === 'NUMBERED') {
+        const liste = element(bloc.type === 'NUMBERED' ? 'ol' : 'ul', 'w-liste');
+        liste.dataset.bloc = bloc.id;
+        if (bloc.type === 'NUMBERED') {
+          liste.start = numero + 1;
+          numero += lignes.length;
+        }
+        if (bloc.alignement) liste.dataset.a = bloc.alignement;
+        liste.style.textAlign = aligne;
+        lignes.forEach((l) => {
+          const li = document.createElement('li');
+          rendreLigne(li, l.texte, l.portions);
+          liste.appendChild(li);
+        });
+        page.appendChild(liste);
+        return;
+      }
+      lignes.forEach((l) => {
+        const p = document.createElement('p');
+        p.dataset.bloc = bloc.id;
+        if (bloc.alignement) p.dataset.a = bloc.alignement;
+        p.style.textAlign = aligne;
+        rendreLigne(p, l.texte, l.portions);
+        page.appendChild(p);
+      });
+    });
+
+    if (nouvelleNote) {
+      noteAffichee = note.id;
+      historique = [];
+      refaire = [];
+      saisieEnCours = false;
+    }
+    stable = instantane();
+    if (curseur) placerCurseur(curseur);
+    planifierGouttiere();
+    majEtat();
+  }
+
+  // ---------------------------------------------------------------- relecture
+
+  function styleVide(s) {
+    return s.colorIndex === null && !s.sizeStep && !s.bold && !s.italic && !s.underline && !s.strike &&
+      s.highlight === null && !s.position && !s.taillePt;
+  }
+
+  /** Texte et portions d'une ligne (`<p>` ou `<li>`). */
+  function lireLigne(el) {
+    let texte = '';
+    const portions = [];
+    const marcheur = document.createTreeWalker(el, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, {
+      acceptNode: (n) => (n !== el && n.nodeType === 1 && (n.tagName === 'UL' || n.tagName === 'OL'))
+        ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT
+    });
+    let n;
+    let brFinal = false;
+    while ((n = marcheur.nextNode())) {
+      if (n.nodeType === 1) {
+        if (n.tagName === 'BR') {
+          texte += '\n';
+          brFinal = true;
+        }
+        continue;
+      }
+      const t = n.nodeValue.replace(/ /g, ' ').replace(/[​﻿]/g, '');
+      if (!t) continue;
+      brFinal = false;
+      const span = n.parentElement && n.parentElement.closest('span.f');
+      const style = span && el.contains(span) ? lireDonnees(span) : null;
+      if (style && !styleVide(style)) {
+        portions.push(Object.assign({ start: texte.length, end: texte.length + t.length }, style));
+      }
+      texte += t;
+    }
+    // Le `<br>` qui termine une ligne n'est là que pour lui donner une hauteur.
+    if (brFinal && texte.endsWith('\n')) texte = texte.slice(0, -1);
+    return { texte: texte, portions: portions };
+  }
+
+  function assembler(type, id, lignes, alignement) {
+    let texte = '';
+    let spans = [];
+    lignes.forEach((l, i) => {
+      if (i) texte += '\n';
+      const decalage = texte.length;
+      spans = spans.concat(l.portions.map((p) => Object.assign({}, p, { start: p.start + decalage, end: p.end + decalage })));
+      texte += l.texte;
+    });
+    const bloc = { id: id, type: type, text: texte, spans: fusionnerPortions(spans) };
+    if (alignement) bloc.alignement = alignement;
+    return bloc;
+  }
+
+  /** La page relue en blocs. Les tableaux et images sont repris tels quels, par identifiant. */
+  function lirePage() {
+    const anciens = {};
+    note.blocs.forEach((b) => { anciens[b.id] = b; });
+    const blocs = [];
+    const vus = new Set();
+    let courant = null;   // { type, id, lignes, alignement }
+    const pousser = () => {
+      if (courant) blocs.push(assembler(courant.type, courant.id, courant.lignes, courant.alignement));
+      courant = null;
+    };
+
+    Array.from(page.children).forEach((enfant) => {
+      const nom = enfant.tagName;
+      if (nom === 'FIGURE') {
+        pousser();
+        const bloc = anciens[enfant.dataset.bloc];
+        if (bloc && !vus.has(bloc.id)) {
+          blocs.push(bloc);
+          vus.add(bloc.id);
+        }
+        return;
+      }
+      if (nom === 'UL' || nom === 'OL') {
+        const type = nom === 'OL' ? 'NUMBERED' : 'BULLET';
+        const lignes = Array.from(enfant.querySelectorAll('li')).map(lireLigne);
+        let id = enfant.dataset.bloc;
+        if (courant && courant.type === type && courant.id === id) {
+          courant.lignes = courant.lignes.concat(lignes);
+          return;
+        }
+        pousser();
+        if (!id || vus.has(id)) {
+          id = identifiant();
+          enfant.dataset.bloc = id;
+        }
+        vus.add(id);
+        courant = { type: type, id: id, lignes: lignes, alignement: enfant.dataset.a };
+        return;
+      }
+      // Paragraphe (ou tout autre élément, relu comme tel).
+      const ligne = lireLigne(enfant);
+      let id = enfant.dataset.bloc;
+      if (courant && courant.type === 'TEXT' && (!id || id === courant.id)) {
+        courant.lignes.push(ligne);
+        if (!id) enfant.dataset.bloc = courant.id;
+        enfant.classList.remove('w-espace');
+        return;
+      }
+      // Ligne d'appoint laissée vide après un tableau : ce n'est pas un paragraphe de la note.
+      if (!id && enfant.classList.contains('w-espace') && !ligne.texte) {
+        pousser();
+        return;
+      }
+      pousser();
+      if (!id || vus.has(id)) {
+        id = identifiant();
+        enfant.dataset.bloc = id;
+      }
+      enfant.classList.remove('w-espace');
+      vus.add(id);
+      courant = { type: 'TEXT', id: id, lignes: [ligne], alignement: enfant.dataset.a };
+    });
+    pousser();
+    if (!blocs.length) blocs.push({ id: identifiant(), type: 'TEXT', text: '', spans: [] });
+    return blocs;
+  }
+
+  /** Recopie la page dans `note.blocs`. Sans effet si la vue Word n'est pas affichée. */
+  function synchroniser() {
+    if (!page || !note || noteAffichee !== note.id || !note.modifiable) return;
+    note.blocs = lirePage();
+  }
+
+  // ---------------------------------------------------------------- nettoyage
+
+  function deballer(el) {
+    while (el.firstChild) el.parentNode.insertBefore(el.firstChild, el);
+    el.remove();
+  }
+
+  /**
+   * Remet la page en forme après une frappe : le navigateur crée parfois des `<div>`, des `<b>`
+   * ou des `<span style>` de son cru. Ce qui n'est ni ligne, ni liste, ni figure, ni morceau
+   * mis en forme est déballé — son texte reste, à sa place.
+   */
+  function normaliser() {
+    Array.from(page.childNodes).forEach((n) => {
+      if (n.nodeType === 3) {
+        if (!n.nodeValue) {
+          n.remove();
+          return;
+        }
+        const p = document.createElement('p');
+        page.insertBefore(p, n);
+        p.appendChild(n);
+      } else if (n.nodeType === 1 && n.tagName === 'DIV') {
+        const p = document.createElement('p');
+        Object.keys(n.dataset).forEach((k) => { p.dataset[k] = n.dataset[k]; });
+        page.insertBefore(p, n);
+        while (n.firstChild) p.appendChild(n.firstChild);
+        n.remove();
+      } else if (n.nodeType === 1 && ['P', 'UL', 'OL', 'FIGURE'].indexOf(n.tagName) < 0) {
+        const p = document.createElement('p');
+        page.insertBefore(p, n);
+        p.appendChild(n);
+      }
+    });
+    page.querySelectorAll(':scope > p, :scope > ul li, :scope > ol li').forEach((ligne) => {
+      ligne.querySelectorAll('*').forEach((e) => {
+        if (!e.isConnected || !ligne.contains(e)) return;
+        if (e.tagName === 'BR' || e.tagName === 'UL' || e.tagName === 'OL' || e.tagName === 'LI') return;
+        if (e.tagName === 'SPAN' && e.classList.contains('f')) {
+          // Un morceau mis en forme dans un autre : on le remonte à plat.
+          const parent = e.parentElement && e.parentElement.closest('span.f');
+          if (parent && ligne.contains(parent)) deballer(parent);
+          return;
+        }
+        deballer(e);
+      });
+    });
+    if (!page.firstChild) page.appendChild(espace());
+    // Entrée recopie la classe de la ligne d'origine sur la nouvelle : un seul surlignage à la fois.
+    page.querySelectorAll('.w-courante').forEach((l) => {
+      if (l !== ligneCourante) l.classList.remove('w-courante');
+    });
+  }
+
+  // ---------------------------------------------------------------- curseur
+
+  function lignesDeLaPage() {
+    return Array.from(page.querySelectorAll(':scope > p, :scope > ul > li, :scope > ol > li, :scope > figure'));
+  }
+
+  function ligneDe(noeud) {
+    let n = noeud && (noeud.nodeType === 3 ? noeud.parentElement : noeud);
+    while (n && n !== page) {
+      if (n.parentElement === page && (n.tagName === 'P' || n.tagName === 'FIGURE' || n.tagName === 'DIV')) return n;
+      if (n.tagName === 'LI' && n.parentElement && n.parentElement.parentElement === page) return n;
+      n = n.parentElement;
+    }
+    return null;
+  }
+
+  function selectionDansPage() {
+    const sel = window.getSelection();
+    if (!sel || !sel.rangeCount || !page) return null;
+    const r = sel.getRangeAt(0);
+    return page.contains(r.startContainer) && page.contains(r.endContainer) ? r : null;
+  }
+
+  function decalageDans(ligne, noeud, decalage) {
+    const r = document.createRange();
+    r.selectNodeContents(ligne);
+    try {
+      r.setEnd(noeud, decalage);
+    } catch (e) {
+      return 0;
+    }
+    return r.toString().length;
+  }
+
+  function positionCurseur() {
+    const r = selectionDansPage();
+    if (!r) return null;
+    const lignes = lignesDeLaPage();
+    const debut = ligneDe(r.startContainer);
+    const fin = ligneDe(r.endContainer);
+    if (!debut) return null;
+    return {
+      ligne: lignes.indexOf(debut),
+      decalage: decalageDans(debut, r.startContainer, r.startOffset),
+      ligneFin: fin ? lignes.indexOf(fin) : lignes.indexOf(debut),
+      decalageFin: fin ? decalageDans(fin, r.endContainer, r.endOffset) : 0
+    };
+  }
+
+  function pointDans(ligne, decalage) {
+    const marcheur = document.createTreeWalker(ligne, NodeFilter.SHOW_TEXT);
+    let reste = decalage;
+    let n;
+    let dernier = null;
+    while ((n = marcheur.nextNode())) {
+      dernier = n;
+      if (reste <= n.nodeValue.length) return { noeud: n, decalage: reste };
+      reste -= n.nodeValue.length;
+    }
+    if (dernier) return { noeud: dernier, decalage: dernier.nodeValue.length };
+    return { noeud: ligne, decalage: 0 };
+  }
+
+  function placerCurseur(pos) {
+    if (!pos) return;
+    const lignes = lignesDeLaPage();
+    const a = lignes[Math.min(pos.ligne, lignes.length - 1)];
+    const b = lignes[Math.min(pos.ligneFin, lignes.length - 1)] || a;
+    if (!a || a.tagName === 'FIGURE') return;
+    const debut = pointDans(a, pos.decalage);
+    const fin = b && b.tagName !== 'FIGURE' ? pointDans(b, pos.decalageFin) : debut;
+    const sel = window.getSelection();
+    try {
+      sel.setBaseAndExtent(debut.noeud, debut.decalage, fin.noeud, fin.decalage);
+    } catch (e) {
+    }
+  }
+
+  // ---------------------------------------------------------------- annuler / rétablir
+
+  function instantane() {
+    return { blocs: JSON.stringify(note.blocs), curseur: page ? positionCurseur() : null };
+  }
+
+  /** À appeler AVANT une commande : la note telle qu'elle était revient avec Ctrl+Z. */
+  function avantCommande() {
+    terminerSaisie();
+    synchroniser();
+    historique.push(instantane());
+    if (historique.length > 200) historique.shift();
+    refaire = [];
+  }
+
+  function apresCommande() {
+    toucher();
+    stable = instantane();
+  }
+
+  function terminerSaisie() {
+    if (minuterieSaisie) clearTimeout(minuterieSaisie);
+    minuterieSaisie = null;
+    if (saisieEnCours) {
+      saisieEnCours = false;
+      synchroniser();
+      stable = instantane();
+    }
+  }
+
+  function restaurer(etatNote) {
+    note.blocs = JSON.parse(etatNote.blocs);
+    dessiner();
+    placerCurseur(etatNote.curseur);
+    toucher();
+    stable = instantane();
+  }
+
+  function annuler() {
+    terminerSaisie();
+    const precedent = historique.pop();
+    if (!precedent) {
+      signaler('Rien à annuler.');
+      return;
+    }
+    synchroniser();
+    refaire.push(instantane());
+    restaurer(precedent);
+  }
+
+  function retablir() {
+    terminerSaisie();
+    const suivant = refaire.pop();
+    if (!suivant) return;
+    synchroniser();
+    historique.push(instantane());
+    restaurer(suivant);
+  }
+
+  // ---------------------------------------------------------------- saisie
+
+  function plageTouche(r, selecteur) {
+    return Array.from(page.querySelectorAll(selecteur)).some((el) => r.intersectsNode(el));
+  }
+
+  function avantSaisie(e) {
+    const type = e.inputType || '';
+    if (type === 'historyUndo') { e.preventDefault(); annuler(); return; }
+    if (type === 'historyRedo') { e.preventDefault(); retablir(); return; }
+    // Les mises en forme du navigateur (Ctrl+B natif…) produiraient du HTML étranger.
+    if (type.indexOf('format') === 0) { e.preventDefault(); return; }
+
+    const r = selectionDansPage();
+    if (r && (type.indexOf('delete') === 0 || type.indexOf('insert') === 0)) {
+      // Une sélection qui englobe un tableau ou une image l'effacerait d'une frappe.
+      if (!r.collapsed && plageTouche(r, ':scope > figure')) {
+        e.preventDefault();
+        signaler('La sélection contient un tableau ou une image : supprimez-les avec leur ✕.');
+        return;
+      }
+      if (r.collapsed) {
+        const ligne = ligneDe(r.startContainer);
+        const d = ligne ? decalageDans(ligne, r.startContainer, r.startOffset) : -1;
+        const voisinAvant = ligne && ligne.previousElementSibling;
+        const voisinApres = ligne && ligne.nextElementSibling;
+        if (type === 'deleteContentBackward' && d === 0 && voisinAvant && voisinAvant.tagName === 'FIGURE') {
+          e.preventDefault();
+          return;
+        }
+        if (type === 'deleteContentForward' && ligne && d === ligne.textContent.length &&
+          voisinApres && voisinApres.tagName === 'FIGURE') {
+          e.preventDefault();
+          return;
+        }
+      }
+    }
+
+    // Début d'une rafale de frappe : l'état d'avant rejoint la pile d'annulation.
+    if (!saisieEnCours) {
+      if (stable) {
+        historique.push(stable);
+        if (historique.length > 200) historique.shift();
+      }
+      refaire = [];
+      saisieEnCours = true;
+    }
+    if (minuterieSaisie) clearTimeout(minuterieSaisie);
+    minuterieSaisie = setTimeout(terminerSaisie, 900);
+  }
+
+  function apresSaisie() {
+    normaliser();
+    toucher();
+    planifierGouttiere();
+    majEtat();
+  }
+
+  function touche(e) {
+    const ctrl = e.ctrlKey || e.metaKey;
+    const t = e.key.toLowerCase();
+    if (ctrl && !e.altKey) {
+      if (t === 'z' && !e.shiftKey) { e.preventDefault(); annuler(); e.stopPropagation(); return; }
+      if (t === 'y' || (t === 'z' && e.shiftKey)) { e.preventDefault(); retablir(); e.stopPropagation(); return; }
+      const attribut = { b: 'gras', i: 'italique', u: 'souligne' }[t];
+      if (attribut && !e.shiftKey) { e.preventDefault(); e.stopPropagation(); mettreEnForme({ basculer: attribut }); return; }
+      if (t === 'f') { e.preventDefault(); ouvrirRecherche(false); return; }
+      if (t === 'h') { e.preventDefault(); ouvrirRecherche(true); return; }
+    }
+    if (e.key === 'Tab' && !ctrl) {
+      // Comme Notepad : une tabulation dans le texte, pas un saut vers le bouton suivant.
+      e.preventDefault();
+      document.execCommand('insertText', false, '\t');
+    }
+  }
+
+  function clicLien(e) {
+    const lien = e.target && e.target.closest && e.target.closest('.w-lien');
+    if (!lien || !(e.ctrlKey || e.metaKey)) return;
+    e.preventDefault();
+    window.open(lien.dataset.href, '_blank', 'noopener,noreferrer');
+  }
+
+  // ---------------------------------------------------------------- coller
+
+  function coller(e) {
+    e.preventDefault();
+    if (!note || !note.modifiable || !e.clipboardData) return;
+    const grille = grilleDepuisPressePapiers(e.clipboardData);
+    if (grille && grille.length && !(grille.length === 1 && grille[0].length <= 1)) {
+      // Un tableau copié dans Excel ou sur une page web devient un vrai tableau, forme et couleurs
+      // comprises, inséré sous la ligne du curseur.
+      const largeurMax = grille.reduce((m, l) => Math.max(m, l.length), 0);
+      const cellSpans = {};
+      const rows = grille.map((ligne, r) => {
+        const cellules = [];
+        for (let c = 0; c < largeurMax; c++) {
+          const cellule = ligne[c] || { texte: '', couleur: null };
+          cellules.push(cellule.texte);
+          if (cellule.couleur !== null && cellule.couleur !== undefined && cellule.texte) {
+            cellSpans[r + ':' + c] = [{ start: 0, end: cellule.texte.length, colorIndex: cellule.couleur, sizeStep: 0 }];
+          }
+        }
+        return cellules;
+      });
+      insererBloc({ id: identifiant(), type: 'TABLE', text: '', spans: [], table: { rows: rows, headerRow: false, cellSpans: cellSpans } });
+      signaler('Tableau collé : ' + rows.length + ' ligne(s) × ' + largeurMax + ' colonne(s).');
+      return;
+    }
+    const texte = (e.clipboardData.getData('text/plain') || '').replace(/\r\n?/g, '\n');
+    /*
+     * Une image dans le presse-papiers (capture d'écran, « Copier l'image ») : insérée sous la
+     * ligne du curseur, comme avec le bouton « Image » (1.20). Seulement s'il n'y a pas de texte :
+     * Excel et Word joignent une image de ce qu'on copie, c'est alors le texte qu'on veut.
+     */
+    if (!texte.trim()) {
+      const image = imageDuPressePapiers(e.clipboardData);
+      if (image) {
+        insererImage(image);
+        return;
+      }
+    }
+    if (!texte) return;
+    texte.split('\n').forEach((ligne, i) => {
+      if (i) document.execCommand('insertParagraph');
+      if (ligne) document.execCommand('insertText', false, ligne);
+    });
+  }
+
+  function imageDuPressePapiers(donnees) {
+    const elements = Array.from(donnees.items || []);
+    for (const element of elements) {
+      if (element.kind === 'file' && /^image\//.test(element.type)) {
+        const fichier = element.getAsFile();
+        if (fichier) return fichier;
+      }
+    }
+    return Array.from(donnees.files || []).find((f) => /^image\//.test(f.type)) || null;
+  }
+
+  function commandeNative(nom) {
+    try {
+      if (!document.execCommand(nom)) throw new Error();
+    } catch (e) {
+      signaler('Le navigateur a refusé : utilisez ' + (nom === 'cut' ? 'Ctrl+X' : 'Ctrl+C') + '.');
+    }
+  }
+
+  // ---------------------------------------------------------------- mise en forme
+
+  /** Les nœuds de texte de la plage, coupés à ses bornes. */
+  function noeudsDeLaPlage(r) {
+    if (r.startContainer.nodeType === 3 && r.startOffset > 0 && r.startOffset < r.startContainer.length) {
+      const suite = r.startContainer.splitText(r.startOffset);
+      r.setStart(suite, 0);
+    }
+    if (r.endContainer.nodeType === 3 && r.endOffset > 0 && r.endOffset < r.endContainer.length) {
+      r.endContainer.splitText(r.endOffset);
+    }
+    const noeuds = [];
+    const marcheur = document.createTreeWalker(page, NodeFilter.SHOW_TEXT);
+    let n;
+    while ((n = marcheur.nextNode())) {
+      if (!n.nodeValue || !r.intersectsNode(n)) continue;
+      if (n.parentElement.closest('figure')) continue;
+      if (n === r.startContainer && r.startOffset >= n.length) continue;
+      if (n === r.endContainer && r.endOffset === 0) continue;
+      noeuds.push(n);
+    }
+    return noeuds;
+  }
+
+  /** Isole un nœud de texte dans son propre `<span class="f">` (en découpant son parent). */
+  function isoler(noeud) {
+    const parent = noeud.parentElement;
+    if (!parent.classList.contains('f')) {
+      const span = element('span', 'f');
+      parent.insertBefore(span, noeud);
+      span.appendChild(noeud);
+      return span;
+    }
+    if (parent.childNodes.length === 1) return parent;
+    if (noeud.previousSibling) {
+      const avant = parent.cloneNode(false);
+      while (parent.firstChild !== noeud) avant.appendChild(parent.firstChild);
+      parent.parentNode.insertBefore(avant, parent);
+    }
+    if (noeud.nextSibling) {
+      const apres = parent.cloneNode(false);
+      while (noeud.nextSibling) apres.appendChild(noeud.nextSibling);
+      parent.parentNode.insertBefore(apres, parent.nextSibling);
+    }
+    return parent;
+  }
+
+  const CLES = { gras: 'g', italique: 'i', souligne: 's', barre: 'b' };
+  const POSITIONS = { exposant: '1', indice: '-1' };
+
+  /**
+   * Gras, couleur, taille… sur la sélection de la page, ou sur la ligne du curseur s'il n'y a
+   * pas de sélection (comme dans la vue blocs, où l'on colore le paragraphe d'un geste).
+   *
+   * Sur des cellules de tableau, la mise en forme passe par le téléphone, comme dans la vue
+   * blocs : c'est lui qui tient les portions des cellules.
+   */
+  function mettreEnForme(action) {
+    if (!note || !note.modifiable) return;
+    const actif = document.activeElement;
+    const dansTableau = actif && actif.closest && actif.closest('figure');
+    if (dansTableau || (typeof choixCellules !== 'undefined' && choixCellules)) {
+      if (!selection) {
+        signaler('Choisissez d’abord des cellules ou du texte.');
+        return;
+      }
+      if (action.basculer) appliquerStyle(undefined, undefined, false, action.basculer);
+      else if (action.surligneur !== undefined) appliquerStyle(undefined, undefined, false, undefined, { surligneur: action.surligneur });
+      else if (action.retirerSurligneur) appliquerStyle(undefined, undefined, false, undefined, { retirerSurligneur: true });
+      else if (action.taillePt !== undefined) appliquerStyle(undefined, undefined, false, undefined, { taillePt: action.taillePt });
+      else if (action.couleur !== undefined) appliquerStyle(action.couleur, undefined, false);
+      else if (action.taille) appliquerStyle(undefined, action.taille, false);
+      else if (action.effacer) appliquerStyle(undefined, undefined, true);
+      return;
+    }
+
+    let r = selectionDansPage();
+    if (!r) {
+      signaler('Placez le curseur dans le texte ou sélectionnez-en une partie.');
+      return;
+    }
+    r = r.cloneRange();
+    if (r.collapsed) {
+      const ligne = ligneDe(r.startContainer);
+      if (!ligne || ligne.tagName === 'FIGURE') return;
+      r.selectNodeContents(ligne);
+    }
+    avantCommande();
+    const noeuds = noeudsDeLaPlage(r);
+    if (!noeuds.length) return;
+    const spans = noeuds.map(isoler);
+
+    if (action.basculer && POSITIONS[action.basculer]) {
+      // Exposant / indice : une seule position à la fois, comme dans Word.
+      const valeur = POSITIONS[action.basculer];
+      const tous = spans.every((s) => s.dataset.p === valeur);
+      spans.forEach((s) => {
+        if (tous) delete s.dataset.p;
+        else s.dataset.p = valeur;
+      });
+    } else if (action.basculer) {
+      const cle = CLES[action.basculer];
+      const tous = spans.every((s) => s.dataset[cle] === '1');
+      spans.forEach((s) => {
+        if (tous) delete s.dataset[cle];
+        else s.dataset[cle] = '1';
+      });
+    } else if (action.surligneur !== undefined) {
+      spans.forEach((s) => { s.dataset.h = String(action.surligneur); });
+    } else if (action.retirerSurligneur) {
+      spans.forEach((s) => { delete s.dataset.h; });
+    } else if (action.taillePt !== undefined) {
+      // Une taille en points remplace le cran A+/A− (comme sur le téléphone).
+      spans.forEach((s) => {
+        delete s.dataset.t;
+        if (action.taillePt) s.dataset.pt = String(action.taillePt);
+        else delete s.dataset.pt;
+      });
+    } else if (action.couleur !== undefined) {
+      spans.forEach((s) => { s.dataset.c = String(action.couleur); });
+    } else if (action.taille) {
+      // A+ / A− : de taille en taille dans la liste des points si une taille en points est posée,
+      // sinon de cran en cran.
+      const pt = Number(spans[0].dataset.pt || 0);
+      if (pt) {
+        const i = TAILLES_POINTS.indexOf(pt);
+        const suivante = TAILLES_POINTS[Math.max(0, Math.min(TAILLES_POINTS.length - 1, (i < 0 ? 4 : i) + action.taille))];
+        spans.forEach((s) => { s.dataset.pt = String(suivante); });
+      } else {
+        const actuel = Number(spans[0].dataset.t || 0);
+        const cran = Math.max(-2, Math.min(3, actuel + action.taille));
+        spans.forEach((s) => {
+          if (cran) s.dataset.t = String(cran);
+          else delete s.dataset.t;
+        });
+      }
+    } else if (action.effacer) {
+      spans.forEach((s) => ['c', 't', 'g', 'i', 's', 'b', 'h', 'p', 'pt'].forEach((k) => { delete s.dataset[k]; }));
+    }
+    spans.forEach(habiller);
+
+    const sel = window.getSelection();
+    const premier = noeuds[0];
+    const dernier = noeuds[noeuds.length - 1];
+    sel.setBaseAndExtent(premier, 0, dernier, dernier.nodeValue.length);
+    apresCommande();
+    planifierGouttiere();
+  }
+
+  // ---------------------------------------------------------------- blocs : insérer, convertir
+
+  /** Le bloc et la ligne (dans ce bloc) où se trouve le curseur. */
+  function blocDuCurseur() {
+    const r = selectionDansPage();
+    const ligne = r ? ligneDe(r.startContainer) : null;
+    if (!ligne) return null;
+    const conteneur = ligne.tagName === 'LI' ? ligne.parentElement : ligne;
+    const id = conteneur.dataset.bloc;
+    let indexLigne = 0;
+    if (ligne.tagName === 'LI') {
+      indexLigne = Array.from(conteneur.querySelectorAll('li')).indexOf(ligne);
+    } else if (id) {
+      indexLigne = Array.from(page.querySelectorAll(':scope > p')).filter((p) => p.dataset.bloc === id).indexOf(ligne);
+    }
+    let indexLigneFin = indexLigne;
+    const fin = ligneDe(r.endContainer);
+    if (fin && fin !== ligne) {
+      const conteneurFin = fin.tagName === 'LI' ? fin.parentElement : fin;
+      if (conteneurFin.dataset.bloc === id) {
+        indexLigneFin = fin.tagName === 'LI'
+          ? Array.from(conteneur.querySelectorAll('li')).indexOf(fin)
+          : Array.from(page.querySelectorAll(':scope > p')).filter((p) => p.dataset.bloc === id).indexOf(fin);
+      }
+    }
+    return { id: id, ligne: Math.max(0, indexLigne), ligneFin: Math.max(indexLigne, indexLigneFin), figure: ligne.tagName === 'FIGURE' };
+  }
+
+  /** Découpe un bloc de texte en lignes [0, k) et [k, fin). */
+  function couper(bloc, k) {
+    const lignes = (bloc.text || '').split('\n');
+    if (k <= 0 || k >= lignes.length) return k <= 0 ? [null, bloc] : [bloc, null];
+    const texteAvant = lignes.slice(0, k).join('\n');
+    const debutApres = texteAvant.length + 1;
+    const avant = Object.assign({}, bloc, { text: texteAvant, spans: portionsDeLigne(bloc.spans, 0, texteAvant.length) });
+    const apres = {
+      id: identifiant(), type: bloc.type,
+      text: (bloc.text || '').slice(debutApres),
+      spans: portionsDeLigne(bloc.spans, debutApres, (bloc.text || '').length)
+    };
+    return [avant, apres];
+  }
+
+  /** Index de `note.blocs` juste après la ligne du curseur, en coupant le paragraphe si besoin. */
+  function emplacementApresCurseur() {
+    const ici = blocDuCurseur();
+    if (!ici || !ici.id) return note.blocs.length;
+    const i = note.blocs.findIndex((b) => b.id === ici.id);
+    if (i < 0) return note.blocs.length;
+    const bloc = note.blocs[i];
+    if (bloc.type !== 'TEXT') return i + 1;
+    const [avant, apres] = couper(bloc, ici.ligne + 1);
+    note.blocs.splice(i, 1, ...[avant, apres].filter(Boolean));
+    return i + 1;
+  }
+
+  function insererBloc(nouveau) {
+    if (!note || !note.modifiable) return;
+    avantCommande();
+    const index = emplacementApresCurseur();
+    note.blocs.splice(index, 0, nouveau);
+    dessiner();
+    apresCommande();
+  }
+
+  async function insererImage(fichier) {
+    if (!note || !note.modifiable) return;
+    avantCommande();
+    const index = emplacementApresCurseur();
+    // La découpe du paragraphe doit être visible dans la page AVANT l'enregistrement : celui-ci
+    // relit la page, et une page restée d'un seul tenant annulerait la découpe.
+    dessiner();
+    toucher();
+    try {
+      await enregistrer();
+      signaler('Préparation de l’image…');
+      const donnees = await reduireImage(fichier);
+      const reponse = await api('/api/image', { corps: { id: note.id, donnees: donnees } });
+      await rechargerNote();
+      // Le téléphone a posé l'image en fin de note : on la ramène sous la ligne du curseur.
+      const i = note.blocs.findIndex((b) => b.id === reponse.bloc);
+      if (i >= 0 && i !== index) {
+        const [image] = note.blocs.splice(i, 1);
+        note.blocs.splice(Math.min(index, note.blocs.length), 0, image);
+        dessiner();
+        toucher();
+      }
+      stable = instantane();
+      signaler('Image ajoutée.');
+    } catch (e) {
+      signaler(e.message);
+    }
+  }
+
+  function insererLien() {
+    if (!note || !note.modifiable) return;
+    const r = selectionDansPage();
+    if (!r) {
+      signaler('Placez d’abord le curseur dans le texte.');
+      return;
+    }
+    const adresse = window.prompt('Adresse du lien', 'https://');
+    if (!adresse || adresse === 'https://') return;
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(r);
+    document.execCommand('insertText', false, adresse.trim());
+  }
+
+  function alignerObjet(id, valeur) {
+    avantCommande();
+    note.blocs = note.blocs.map((b) => {
+      if (b.id !== id) return b;
+      const copie = Object.assign({}, b);
+      if (valeur) copie.alignement = valeur;
+      else delete copie.alignement;
+      return copie;
+    });
+    dessiner();
+    apresCommande();
+  }
+
+  /** Rotation d'un quart de tour : le fichier est réécrit sur le téléphone, puis la note relue. */
+  async function pivoterImage(id, sens) {
+    if (!note || !note.modifiable) return;
+    try {
+      await enregistrerSiBesoin();
+      const reponse = await api('/api/image-pivoter', { corps: { id: note.id, bloc: id, sens: sens } });
+      if (reponse && reponse.modifie) note.base = reponse.modifie;
+      await rechargerNote();
+    } catch (e) {
+      signaler(e.message);
+    }
+  }
+
+  /*
+   * Échange un tableau ou une image avec son voisin du dessus ou du dessous. Les lignes vides
+   * sont sautées : elles séparent souvent deux objets, et l'échange avec une ligne vide ne
+   * ferait rien de visible.
+   */
+  function deplacerObjet(id, sens) {
+    if (!note || !note.modifiable) return;
+    const i = note.blocs.findIndex((b) => b.id === id);
+    if (i < 0) return;
+    const vide = (b) => b.type === 'TEXT' && !(b.text || '').trim();
+    let j = i + sens;
+    while (j >= 0 && j < note.blocs.length && vide(note.blocs[j])) j += sens;
+    if (j < 0 || j >= note.blocs.length) {
+      signaler(sens < 0 ? 'Déjà en haut de la note.' : 'Déjà en bas de la note.');
+      return;
+    }
+    avantCommande();
+    const blocs = note.blocs.slice();
+    const objet = blocs.splice(i, 1)[0];
+    // Après le retrait, le voisin du dessous a reculé d'une place.
+    const voisin = sens < 0 ? j : j - 1;
+    blocs.splice(sens < 0 ? voisin : voisin + 1, 0, objet);
+    note.blocs = blocs;
+    dessiner();
+    apresCommande();
+    const figure = document.querySelector('#word figure[data-bloc="' + id + '"]');
+    if (figure) figure.scrollIntoView({ block: 'nearest' });
+  }
+
+  function supprimerObjet(id) {
+    avantCommande();
+    note.blocs = note.blocs.filter((b) => b.id !== id);
+    if (!note.blocs.length) note.blocs.push({ id: identifiant(), type: 'TEXT', text: '', spans: [] });
+    dessiner();
+    apresCommande();
+  }
+
+  /**
+   * Puces ou numérotation sur les lignes du curseur. Comme dans Word : les lignes deviennent une
+   * liste, ou redeviennent du texte si elles en étaient déjà une du même genre.
+   */
+  function basculerListe(type) {
+    if (!note || !note.modifiable) return;
+    const ici = blocDuCurseur();
+    if (!ici || ici.figure) {
+      signaler('Placez le curseur sur la ou les lignes à convertir.');
+      return;
+    }
+    const curseur = positionCurseur();
+    avantCommande();
+    const i = note.blocs.findIndex((b) => b.id === ici.id);
+    if (i < 0) return;
+    const bloc = note.blocs[i];
+    if (bloc.type !== 'TEXT' && bloc.type !== type) {
+      note.blocs[i] = Object.assign({}, bloc, { type: type });
+    } else {
+      const versType = bloc.type === type ? 'TEXT' : type;
+      const [avant, reste] = couper(bloc, ici.ligne);
+      const [milieu, apres] = couper(reste, ici.ligneFin - ici.ligne + 1);
+      if (milieu) {
+        milieu.type = versType;
+        if (avant) milieu.id = identifiant();
+      }
+      note.blocs.splice(i, 1, ...[avant, milieu, apres].filter(Boolean));
+    }
+    dessiner();
+    placerCurseur(curseur);
+    apresCommande();
+  }
+
+  /**
+   * Aligne les lignes du curseur. Comme dans Word, c'est le paragraphe qui s'aligne : les lignes
+   * visées deviennent un bloc à part si le reste du bloc garde son alignement.
+   */
+  function aligner(valeur) {
+    if (!note || !note.modifiable) return;
+    const ici = blocDuCurseur();
+    if (!ici || ici.figure) {
+      signaler('Placez le curseur dans le paragraphe à aligner.');
+      return;
+    }
+    const curseur = positionCurseur();
+    avantCommande();
+    const i = note.blocs.findIndex((b) => b.id === ici.id);
+    if (i < 0) return;
+    const bloc = note.blocs[i];
+    const toutes = (bloc.text || '').split('\n').length;
+    const appliquer = (b) => {
+      const copie = Object.assign({}, b);
+      if (valeur) copie.alignement = valeur;
+      else delete copie.alignement;
+      return copie;
+    };
+    if (ici.ligne === 0 && ici.ligneFin >= toutes - 1) {
+      note.blocs[i] = appliquer(bloc);
+    } else {
+      const [avant, reste] = couper(bloc, ici.ligne);
+      const [milieu, apres] = couper(reste, ici.ligneFin - ici.ligne + 1);
+      note.blocs.splice(i, 1, ...[avant, milieu && appliquer(milieu), apres].filter(Boolean));
+    }
+    dessiner();
+    placerCurseur(curseur);
+    apresCommande();
+  }
+
+  function trierLignes() {
+    if (!note || !note.modifiable) return;
+    const ici = blocDuCurseur();
+    if (!ici || ici.figure) {
+      signaler('Placez le curseur dans le paragraphe ou la liste à trier.');
+      return;
+    }
+    avantCommande();
+    const i = note.blocs.findIndex((b) => b.id === ici.id);
+    if (i < 0) return;
+    const bloc = note.blocs[i];
+    const lignes = lignesDuBloc(bloc).sort((a, b) => a.texte.localeCompare(b.texte, 'fr', { numeric: true, sensitivity: 'base' }));
+    note.blocs[i] = Object.assign({}, bloc, assembler(bloc.type, bloc.id, lignes, bloc.alignement));
+    dessiner();
+    apresCommande();
+    signaler('Lignes triées (' + lignes.length + ').');
+  }
+
+  function toutSelectionner() {
+    page.focus();
+    const r = document.createRange();
+    r.selectNodeContents(page);
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(r);
+  }
+
+  // ---------------------------------------------------------------- rechercher / remplacer
+
+  let champRecherche = null;
+  let champRemplacement = null;
+  let panneauRecherche = null;
+  let compteur = null;
+
+  function construireRecherche() {
+    panneauRecherche = element('div', 'recherche-word');
+    panneauRecherche.hidden = true;
+    champRecherche = document.createElement('input');
+    champRecherche.placeholder = 'Rechercher';
+    champRecherche.setAttribute('aria-label', 'Texte à rechercher');
+    champRemplacement = document.createElement('input');
+    champRemplacement.placeholder = 'Remplacer par';
+    champRemplacement.setAttribute('aria-label', 'Texte de remplacement');
+    compteur = element('span', 'mention');
+    const fermer = bouton('✕', () => { panneauRecherche.hidden = true; });
+    fermer.title = 'Fermer';
+    champRecherche.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); chercher(); }
+      if (e.key === 'Escape') panneauRecherche.hidden = true;
+    });
+    champRecherche.addEventListener('input', compter);
+    [champRecherche, bouton('Suivant', chercher), champRemplacement, bouton('Remplacer', remplacer),
+      bouton('Tout remplacer', toutRemplacer), compteur, fermer].forEach((e) => panneauRecherche.appendChild(e));
+    return panneauRecherche;
+  }
+
+  function ouvrirRecherche(avecRemplacement) {
+    panneauRecherche.hidden = false;
+    panneauRecherche.classList.toggle('sans-remplacement', !avecRemplacement);
+    const r = selectionDansPage();
+    if (r && !r.collapsed && r.toString().length < 80) champRecherche.value = r.toString();
+    champRecherche.focus();
+    champRecherche.select();
+    compter();
+  }
+
+  function lignesDeTexte() {
+    return lignesDeLaPage().filter((l) => l.tagName !== 'FIGURE');
+  }
+
+  function compter() {
+    const q = champRecherche.value.toLowerCase();
+    if (!q) {
+      compteur.textContent = '';
+      return;
+    }
+    let total = 0;
+    lignesDeTexte().forEach((l) => {
+      const t = l.textContent.toLowerCase();
+      let i = t.indexOf(q);
+      while (i >= 0) {
+        total++;
+        i = t.indexOf(q, i + q.length);
+      }
+    });
+    compteur.textContent = total ? total + ' résultat(s)' : 'Aucun résultat';
+  }
+
+  function chercher() {
+    const q = champRecherche.value.toLowerCase();
+    if (!q) return false;
+    const lignes = lignesDeTexte();
+    const pos = positionCurseur();
+    const toutes = lignesDeLaPage();
+    let depart = 0;
+    let decalage = 0;
+    if (pos) {
+      const ligneCourante = toutes[pos.ligneFin];
+      depart = Math.max(0, lignes.indexOf(ligneCourante));
+      decalage = pos.decalageFin;
+    }
+    for (let tour = 0; tour <= lignes.length; tour++) {
+      const index = (depart + tour) % lignes.length;
+      const ligne = lignes[index];
+      const i = ligne.textContent.toLowerCase().indexOf(q, tour === 0 ? decalage : 0);
+      if (i >= 0) {
+        const a = pointDans(ligne, i);
+        const b = pointDans(ligne, i + q.length);
+        window.getSelection().setBaseAndExtent(a.noeud, a.decalage, b.noeud, b.decalage);
+        ligne.scrollIntoView({ block: 'center' });
+        return true;
+      }
+    }
+    signaler('Aucun résultat.');
+    return false;
+  }
+
+  function remplacer() {
+    const q = champRecherche.value;
+    const r = selectionDansPage();
+    if (q && r && r.toString().toLowerCase() === q.toLowerCase()) {
+      page.focus();
+      const sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(r);
+      document.execCommand('insertText', false, champRemplacement.value);
+      champRecherche.focus();
+    }
+    chercher();
+    compter();
+  }
+
+  function toutRemplacer() {
+    const q = champRecherche.value;
+    if (!q || !note || !note.modifiable) return;
+    avantCommande();
+    const bas = q.toLowerCase();
+    const par = champRemplacement.value;
+    let total = 0;
+    note.blocs = note.blocs.map((bloc) => {
+      if (bloc.type === 'TABLE' || bloc.type === 'IMAGE') return bloc;
+      let texte = bloc.text || '';
+      let spans = bloc.spans || [];
+      let i = texte.toLowerCase().indexOf(bas);
+      while (i >= 0) {
+        const nouveau = texte.slice(0, i) + par + texte.slice(i + q.length);
+        spans = remapPortions(spans, texte, nouveau);
+        texte = nouveau;
+        total++;
+        i = texte.toLowerCase().indexOf(bas, i + par.length);
+      }
+      return Object.assign({}, bloc, { text: texte, spans: spans });
+    });
+    dessiner();
+    apresCommande();
+    compter();
+    signaler(total ? total + ' remplacement(s).' : 'Aucun résultat.');
+  }
+
+  // ---------------------------------------------------------------- gouttière, ligne courante, état
+
+  let gouttierePlanifiee = false;
+
+  function planifierGouttiere() {
+    if (gouttierePlanifiee) return;
+    gouttierePlanifiee = true;
+    requestAnimationFrame(() => {
+      gouttierePlanifiee = false;
+      dessinerGouttiere();
+    });
+  }
+
+  /** Numéros de ligne, alignés sur chaque ligne de la page, comme dans Notepad. */
+  function dessinerGouttiere() {
+    if (!page || !gouttiere || $('word').hidden) return;
+    gouttiere.textContent = '';
+    const base = gouttiere.getBoundingClientRect().top;
+    lignesDeLaPage().forEach((ligne, i) => {
+      const n = element('div', 'numero', String(i + 1));
+      n.style.top = (ligne.getBoundingClientRect().top - base) + 'px';
+      if (ligne.classList.contains('w-courante')) n.classList.add('courant');
+      gouttiere.appendChild(n);
+    });
+  }
+
+  let ligneCourante = null;
+
+  function majLigneCourante() {
+    if (!page || $('word').hidden) return;
+    const r = selectionDansPage();
+    const ligne = r ? ligneDe(r.startContainer) : null;
+    if (ligne === ligneCourante) {
+      majEtat();
+      return;
+    }
+    if (ligneCourante) ligneCourante.classList.remove('w-courante');
+    ligneCourante = ligne;
+    if (ligne) ligne.classList.add('w-courante');
+    planifierGouttiere();
+    majEtat();
+  }
+
+  /** Barre d'état façon Notepad : position du curseur et nombre de caractères. */
+  function majEtat() {
+    if (!etat || !page) return;
+    const pos = positionCurseur();
+    const caracteres = lignesDeTexte().reduce((n, l) => n + l.textContent.length, 0);
+    const morceaux_ = [];
+    if (pos) morceaux_.push('Ligne ' + (pos.ligne + 1) + ', colonne ' + (pos.decalage + 1));
+    morceaux_.push(caracteres + ' caractère(s)');
+    morceaux_.push(lignesDeLaPage().length + ' ligne(s)');
+    if (note && !note.modifiable) morceaux_.push('Lecture seule');
+    etat.textContent = morceaux_.join('   ·   ');
+  }
+
+  // ---------------------------------------------------------------- branchement
+
+  return {
+    mode: mode,
+    dessiner: dessiner,
+    synchroniser: synchroniser
+  };
+})();
