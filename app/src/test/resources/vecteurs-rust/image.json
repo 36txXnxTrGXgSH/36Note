@@ -1,0 +1,25 @@
+{
+    "format": 1,
+    "producteur": "36Note Windows",
+    "versionWindows": "0.1.0",
+    "description": "Image enregistrée par Rust : clé de 32 octets aléatoire (ImageRef.key), fichier images/<id>.img = texte base64 de iv ‖ chiffré ‖ étiquette.",
+    "bibliotheques": {
+        "pbkdf2": "pbkdf2 0.12 + sha2 0.10 (RustCrypto)",
+        "aesGcm": "aes-gcm 0.10 (RustCrypto)"
+    },
+    "png": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR42mN4ZummNbef4cuiRDW3YAAowgVyZneB9QAAAABJRU5ErkJggg==",
+    "imageRef": {
+        "id": "f4882ca1-0029-4c45-8116-d1e4f3b32d15",
+        "key": "MmQBGbHaJorNsC+Toj709xlqeT2oFvj/USWPzlAjbmM=",
+        "mime": "image/png",
+        "width": 2,
+        "height": 2,
+        "scale": 1.0,
+        "version": 0,
+        "largeurTelephone": 0.0,
+        "largeurPc": 0
+    },
+    "imageRefTexte": "{\"id\":\"f4882ca1-0029-4c45-8116-d1e4f3b32d15\",\"key\":\"MmQBGbHaJorNsC+Toj709xlqeT2oFvj/USWPzlAjbmM=\",\"mime\":\"image/png\",\"width\":2,\"height\":2,\"scale\":1.0,\"version\":0,\"largeurTelephone\":0.0,\"largeurPc\":0}",
+    "nomFichier": "f4882ca1-0029-4c45-8116-d1e4f3b32d15.img",
+    "contenuFichierImg": "v/noSgQ60I7nV0gOYrafyfGVKAbrmMeHDw3VkCi0EFBv1XDZiu9FcCbJzq4CBISuzpiXq1Sh2OQH3uCw2R5oSqnpG/EZ9lq8b8eMVgltNL4Ug7KJ8loKfKNKPI/SwHEnPT37dv6lJ/K4rXs="
+}

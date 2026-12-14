@@ -1,0 +1,154 @@
+{
+    "format": 1,
+    "producteur": "36Note Windows",
+    "versionWindows": "0.1.0",
+    "description": "Item protégé par son propre verrou ; encrypted = chiffré du JSON compact de la liste de blocs (tous les champs écrits, comme le json de NotesRepository).",
+    "bibliotheques": {
+        "pbkdf2": "pbkdf2 0.12 + sha2 0.10 (RustCrypto)",
+        "aesGcm": "aes-gcm 0.10 (RustCrypto)"
+    },
+    "motDePasse": "note-protegee-pc-fictive-🔐",
+    "cleDerivee": "+AR28mxkRoX4/KcBzMbBDP4A/TogHVuyVT4aySHbngc=",
+    "item": {
+        "id": "a1000000-0000-4000-8000-0000000000a1",
+        "parentId": null,
+        "type": "NOTE",
+        "title": "Note protégée inventée sur le PC",
+        "colorIndex": 4,
+        "createdAt": 1767225600000,
+        "updatedAt": 1767312000000,
+        "expiresAt": null,
+        "blocks": [],
+        "encrypted": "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",
+        "lockOwnerId": "a1000000-0000-4000-8000-0000000000a1",
+        "lock": {
+            "salt": "2jYjUhl5+P6qor64bWvopg==",
+            "check": "qo5M5zql3uZ4bGehMaGzAnikv950FASwDqBeLzbCAEebqxnCqSc36rmamdffGf/UXBg=",
+            "biometric": null,
+            "autoRelock": false,
+            "iterations": 210000
+        },
+        "pinned": false,
+        "openedAt": 0,
+        "position": 0,
+        "imageIds": [
+            "f1000000-0000-4000-8000-000000000001"
+        ]
+    },
+    "itemTexte": "{\"id\":\"a1000000-0000-4000-8000-0000000000a1\",\"parentId\":null,\"type\":\"NOTE\",\"title\":\"Note protégée inventée sur le PC\",\"colorIndex\":4,\"createdAt\":1767225600000,\"updatedAt\":1767312000000,\"expiresAt\":null,\"blocks\":[],\"encrypted\":\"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\",\"lockOwnerId\":\"a1000000-0000-4000-8000-0000000000a1\",\"lock\":{\"salt\":\"2jYjUhl5+P6qor64bWvopg==\",\"check\":\"qo5M5zql3uZ4bGehMaGzAnikv950FASwDqBeLzbCAEebqxnCqSc36rmamdffGf/UXBg=\",\"biometric\":null,\"autoRelock\":false,\"iterations\":210000},\"pinned\":false,\"openedAt\":0,\"position\":0,\"imageIds\":[\"f1000000-0000-4000-8000-000000000001\"]}",
+    "blocsEnClair": [
+        {
+            "id": "b1000000-0000-4000-8000-000000000001",
+            "type": "TEXT",
+            "text": "😀 Coffre du PC : code inventé 4321",
+            "table": null,
+            "spans": [
+                {
+                    "start": 3,
+                    "end": 9,
+                    "colorIndex": null,
+                    "sizeStep": 0,
+                    "bold": true,
+                    "italic": false,
+                    "underline": false,
+                    "strike": false,
+                    "highlight": null,
+                    "position": 0,
+                    "taillePt": null
+                }
+            ],
+            "image": null,
+            "alignement": "CENTRE"
+        },
+        {
+            "id": "b1000000-0000-4000-8000-000000000002",
+            "type": "BULLET",
+            "text": "Été : arroser les plantes",
+            "table": null,
+            "spans": [
+                {
+                    "start": 0,
+                    "end": 2,
+                    "colorIndex": 5,
+                    "sizeStep": 0,
+                    "bold": false,
+                    "italic": false,
+                    "underline": false,
+                    "strike": false,
+                    "highlight": null,
+                    "position": 0,
+                    "taillePt": 14
+                }
+            ],
+            "image": null,
+            "alignement": null
+        },
+        {
+            "id": "b1000000-0000-4000-8000-000000000003",
+            "type": "NUMBERED",
+            "text": "Deuxième étape",
+            "table": null,
+            "spans": [],
+            "image": null,
+            "alignement": null
+        },
+        {
+            "id": "b1000000-0000-4000-8000-000000000004",
+            "type": "TABLE",
+            "text": "",
+            "table": {
+                "rows": [
+                    [
+                        "Pièce",
+                        "Code"
+                    ],
+                    [
+                        "Grenier 🔑",
+                        "0000"
+                    ]
+                ],
+                "headerRow": true,
+                "cellSpans": {
+                    "1:0": [
+                        {
+                            "start": 0,
+                            "end": 7,
+                            "colorIndex": null,
+                            "sizeStep": 0,
+                            "bold": false,
+                            "italic": true,
+                            "underline": false,
+                            "strike": false,
+                            "highlight": null,
+                            "position": 0,
+                            "taillePt": null
+                        }
+                    ]
+                }
+            },
+            "spans": [],
+            "image": null,
+            "alignement": null
+        },
+        {
+            "id": "b1000000-0000-4000-8000-000000000005",
+            "type": "IMAGE",
+            "text": "Légende inventée",
+            "table": null,
+            "spans": [],
+            "image": {
+                "id": "f1000000-0000-4000-8000-000000000001",
+                "key": "ZKogLhUWNvOpEKGyC6NfDhNuf0a6+NwIEScH5ftcb68=",
+                "mime": "image/png",
+                "width": 2,
+                "height": 2,
+                "scale": 1.0,
+                "version": 0,
+                "largeurTelephone": 0.0,
+                "largeurPc": 0
+            },
+            "alignement": null
+        }
+    ],
+    "blocsEnClairTexte": "[{\"id\":\"b1000000-0000-4000-8000-000000000001\",\"type\":\"TEXT\",\"text\":\"😀 Coffre du PC : code inventé 4321\",\"table\":null,\"spans\":[{\"start\":3,\"end\":9,\"colorIndex\":null,\"sizeStep\":0,\"bold\":true,\"italic\":false,\"underline\":false,\"strike\":false,\"highlight\":null,\"position\":0,\"taillePt\":null}],\"image\":null,\"alignement\":\"CENTRE\"},{\"id\":\"b1000000-0000-4000-8000-000000000002\",\"type\":\"BULLET\",\"text\":\"Été : arroser les plantes\",\"table\":null,\"spans\":[{\"start\":0,\"end\":2,\"colorIndex\":5,\"sizeStep\":0,\"bold\":false,\"italic\":false,\"underline\":false,\"strike\":false,\"highlight\":null,\"position\":0,\"taillePt\":14}],\"image\":null,\"alignement\":null},{\"id\":\"b1000000-0000-4000-8000-000000000003\",\"type\":\"NUMBERED\",\"text\":\"Deuxième étape\",\"table\":null,\"spans\":[],\"image\":null,\"alignement\":null},{\"id\":\"b1000000-0000-4000-8000-000000000004\",\"type\":\"TABLE\",\"text\":\"\",\"table\":{\"rows\":[[\"Pièce\",\"Code\"],[\"Grenier 🔑\",\"0000\"]],\"headerRow\":true,\"cellSpans\":{\"1:0\":[{\"start\":0,\"end\":7,\"colorIndex\":null,\"sizeStep\":0,\"bold\":false,\"italic\":true,\"underline\":false,\"strike\":false,\"highlight\":null,\"position\":0,\"taillePt\":null}]}},\"spans\":[],\"image\":null,\"alignement\":null},{\"id\":\"b1000000-0000-4000-8000-000000000005\",\"type\":\"IMAGE\",\"text\":\"Légende inventée\",\"table\":null,\"spans\":[],\"image\":{\"id\":\"f1000000-0000-4000-8000-000000000001\",\"key\":\"ZKogLhUWNvOpEKGyC6NfDhNuf0a6+NwIEScH5ftcb68=\",\"mime\":\"image/png\",\"width\":2,\"height\":2,\"scale\":1.0,\"version\":0,\"largeurTelephone\":0.0,\"largeurPc\":0},\"alignement\":null}]"
+}

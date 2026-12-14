@@ -1,0 +1,68 @@
+{
+    "format": 1,
+    "producteur": "36Note Windows",
+    "versionWindows": "0.1.0",
+    "description": "chiffrement::creer_verrou : sel aléatoire, 210000 itérations, check = chiffré de « 36note-unlock-check-v1 » ; le dernier verrou, ancien, n'écrit pas ses itérations (120 000).",
+    "bibliotheques": {
+        "pbkdf2": "pbkdf2 0.12 + sha2 0.10 (RustCrypto)",
+        "aesGcm": "aes-gcm 0.10 (RustCrypto)"
+    },
+    "jetonControle": "36note-unlock-check-v1",
+    "verrous": [
+        {
+            "nom": "verrou-ascii",
+            "motDePasse": "coffre-pc-fictif-2026",
+            "mauvaisMotDePasse": "coffre-pc-fictif-2025",
+            "cleDerivee": "1p5211wuj1eA+rsuPKm1Gd3MW+gXh3Zu/09f1HqsMV4=",
+            "lockTexte": "{\"salt\":\"xaLcl+pK4+mEJTnUW8mWCQ==\",\"check\":\"1ME0l6BsRkOfYHRAluPJCSlO21+NFc6HxWg+rQR/fpxrlGQjYejYPmOk4va7l7ZA2yc=\",\"biometric\":null,\"autoRelock\":false,\"iterations\":210000}",
+            "lock": {
+                "salt": "xaLcl+pK4+mEJTnUW8mWCQ==",
+                "check": "1ME0l6BsRkOfYHRAluPJCSlO21+NFc6HxWg+rQR/fpxrlGQjYejYPmOk4va7l7ZA2yc=",
+                "biometric": null,
+                "autoRelock": false,
+                "iterations": 210000
+            }
+        },
+        {
+            "nom": "verrou-accentue",
+            "motDePasse": "Clé du grenier à l'été",
+            "mauvaisMotDePasse": "Cle du grenier a l'ete",
+            "cleDerivee": "0VEBne6wx5sEEuKlRHU8lTSbVkFMybZBoyLYgG5tpI8=",
+            "lockTexte": "{\"salt\":\"MO+Xd+9tgLCMt3O9Fe0VaQ==\",\"check\":\"cxyoo6SRvEwqSedWOWL3kGWWWdQEoJKpIMDoyM/GCJ6ik5F9TCIrEeE4LpirOaHmX2A=\",\"biometric\":null,\"autoRelock\":false,\"iterations\":210000}",
+            "lock": {
+                "salt": "MO+Xd+9tgLCMt3O9Fe0VaQ==",
+                "check": "cxyoo6SRvEwqSedWOWL3kGWWWdQEoJKpIMDoyM/GCJ6ik5F9TCIrEeE4LpirOaHmX2A=",
+                "biometric": null,
+                "autoRelock": false,
+                "iterations": 210000
+            }
+        },
+        {
+            "nom": "verrou-emoji",
+            "motDePasse": "🔐 coffre du PC 😀",
+            "mauvaisMotDePasse": "🔐 coffre du PC",
+            "cleDerivee": "YQs4C+HOut8gy6cahr9Ow+EJXvRT1lB49q+Jc5eWlfw=",
+            "lockTexte": "{\"salt\":\"MxaZOZfTkrRn0g9goGJLbA==\",\"check\":\"knhFyayPk1bgJhwgm3MK098ahWbP2U+qb/B0g410uYgShqA+TBwmm2ah9+023uzAii8=\",\"biometric\":null,\"autoRelock\":false,\"iterations\":210000}",
+            "lock": {
+                "salt": "MxaZOZfTkrRn0g9goGJLbA==",
+                "check": "knhFyayPk1bgJhwgm3MK098ahWbP2U+qb/B0g410uYgShqA+TBwmm2ah9+023uzAii8=",
+                "biometric": null,
+                "autoRelock": false,
+                "iterations": 210000
+            }
+        },
+        {
+            "nom": "verrou-ancien-sans-iterations",
+            "motDePasse": "ancien-coffre-pc-fictif",
+            "mauvaisMotDePasse": "ancien-coffre-pc-fictif!",
+            "cleDerivee": "vBSvUl9KZ5JMNLY4ptsKoLjb178Bwl821nrrlnqAFac=",
+            "lockTexte": "{\"salt\":\"onsB1c/taqQwOpL6v6m+Kg==\",\"check\":\"UnSHhw0FdPS6vBI3zUxgAYXW1r573tz6B7oTI8a2iEVMBLns5xf2SS6xZy/Xq8qFK6k=\",\"biometric\":null,\"autoRelock\":false}",
+            "lock": {
+                "salt": "onsB1c/taqQwOpL6v6m+Kg==",
+                "check": "UnSHhw0FdPS6vBI3zUxgAYXW1r573tz6B7oTI8a2iEVMBLns5xf2SS6xZy/Xq8qFK6k=",
+                "biometric": null,
+                "autoRelock": false
+            }
+        }
+    ]
+}
