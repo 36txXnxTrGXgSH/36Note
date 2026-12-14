@@ -1,0 +1,244 @@
+{
+    "format": 1,
+    "producteur": "36Note Windows",
+    "versionWindows": "0.1.0",
+    "description": "Empreintes canoniques d'éléments (FR-072) : SHA-256 en hexadécimal minuscule du JSON canonique de l'élément sans openedAt. Règle complète : docs/ARCHITECTURE.md, section « Empreinte canonique ».",
+    "cas": [
+        {
+            "nom": "note-minimale",
+            "description": "Seul l'identifiant est donné : toutes les valeurs par défaut sont écrites.",
+            "entreeTexte": "{\"id\":\"note-minimale\"}",
+            "entreeComplete": false,
+            "champsInconnus": false,
+            "formeCanonique": "{\"blocks\":[],\"colorIndex\":0,\"createdAt\":0,\"encrypted\":null,\"expiresAt\":null,\"id\":\"note-minimale\",\"imageIds\":[],\"lock\":null,\"lockOwnerId\":null,\"parentId\":null,\"pinned\":false,\"position\":0,\"title\":\"\",\"type\":\"NOTE\",\"updatedAt\":0}",
+            "empreinte": "ef5aa7cfb62563328492e088273f31a05c26cd634b8fcdc29880102a42f978fb"
+        },
+        {
+            "nom": "dossier-racine",
+            "description": "Dossier racine (parentId null), entrée complète écrite par Rust.",
+            "entreeTexte": "{\"id\":\"dossier-racine\",\"parentId\":null,\"type\":\"FOLDER\",\"title\":\"Carnet de voyage\",\"colorIndex\":3,\"createdAt\":1765000000000,\"updatedAt\":1765000100000,\"expiresAt\":null,\"blocks\":[],\"encrypted\":null,\"lockOwnerId\":null,\"lock\":null,\"pinned\":false,\"openedAt\":1765000200000,\"position\":2,\"imageIds\":[]}",
+            "entreeComplete": true,
+            "champsInconnus": false,
+            "formeCanonique": "{\"blocks\":[],\"colorIndex\":3,\"createdAt\":1765000000000,\"encrypted\":null,\"expiresAt\":null,\"id\":\"dossier-racine\",\"imageIds\":[],\"lock\":null,\"lockOwnerId\":null,\"parentId\":null,\"pinned\":false,\"position\":2,\"title\":\"Carnet de voyage\",\"type\":\"FOLDER\",\"updatedAt\":1765000100000}",
+            "empreinte": "44d1bdc2622022f2b3ce1ad2d382b5c7056d120e198ad1a8e44d3eab0a6bb15b"
+        },
+        {
+            "nom": "dossier-racine-ouvert-plus-tard",
+            "description": "Même dossier, openedAt différent : même empreinte (openedAt est retiré).",
+            "entreeTexte": "{\"id\":\"dossier-racine\",\"parentId\":null,\"type\":\"FOLDER\",\"title\":\"Carnet de voyage\",\"colorIndex\":3,\"createdAt\":1765000000000,\"updatedAt\":1765000100000,\"expiresAt\":null,\"blocks\":[],\"encrypted\":null,\"lockOwnerId\":null,\"lock\":null,\"pinned\":false,\"openedAt\":1799999999999,\"position\":2,\"imageIds\":[]}",
+            "entreeComplete": true,
+            "champsInconnus": false,
+            "memeEmpreinteQue": "dossier-racine",
+            "formeCanonique": "{\"blocks\":[],\"colorIndex\":3,\"createdAt\":1765000000000,\"encrypted\":null,\"expiresAt\":null,\"id\":\"dossier-racine\",\"imageIds\":[],\"lock\":null,\"lockOwnerId\":null,\"parentId\":null,\"pinned\":false,\"position\":2,\"title\":\"Carnet de voyage\",\"type\":\"FOLDER\",\"updatedAt\":1765000100000}",
+            "empreinte": "44d1bdc2622022f2b3ce1ad2d382b5c7056d120e198ad1a8e44d3eab0a6bb15b"
+        },
+        {
+            "nom": "accents",
+            "description": "Titre et texte accentués, ligatures et espaces insécables : écrits tels quels en UTF-8.",
+            "entreeTexte": "{\"id\":\"accents\",\"parentId\":\"dossier-racine\",\"title\":\"Été à Noël — çà et là, cœur, Ærø, straße\",\"blocks\":[{\"id\":\"b1\",\"type\":\"TEXT\",\"text\":\"Crème brûlée : 200 g de sucre « roux ».\"}]}",
+            "entreeComplete": false,
+            "champsInconnus": false,
+            "formeCanonique": "{\"blocks\":[{\"alignement\":null,\"id\":\"b1\",\"image\":null,\"spans\":[],\"table\":null,\"text\":\"Crème brûlée : 200 g de sucre « roux ».\",\"type\":\"TEXT\"}],\"colorIndex\":0,\"createdAt\":0,\"encrypted\":null,\"expiresAt\":null,\"id\":\"accents\",\"imageIds\":[],\"lock\":null,\"lockOwnerId\":null,\"parentId\":\"dossier-racine\",\"pinned\":false,\"position\":0,\"title\":\"Été à Noël — çà et là, cœur, Ærø, straße\",\"type\":\"NOTE\",\"updatedAt\":0}",
+            "empreinte": "879088c2207455a4c9a3dc4a50922e177a8a36ae9fc47564d1ab6633acb69cdd"
+        },
+        {
+            "nom": "accents-ordre-melange",
+            "description": "Les mêmes champs que « accents », dans un autre ordre : même empreinte.",
+            "entreeTexte": "{\"blocks\":[{\"text\":\"Crème brûlée : 200 g de sucre « roux ».\",\"type\":\"TEXT\",\"id\":\"b1\"}],\"title\":\"Été à Noël — çà et là, cœur, Ærø, straße\",\"parentId\":\"dossier-racine\",\"id\":\"accents\"}",
+            "entreeComplete": false,
+            "champsInconnus": false,
+            "memeEmpreinteQue": "accents",
+            "formeCanonique": "{\"blocks\":[{\"alignement\":null,\"id\":\"b1\",\"image\":null,\"spans\":[],\"table\":null,\"text\":\"Crème brûlée : 200 g de sucre « roux ».\",\"type\":\"TEXT\"}],\"colorIndex\":0,\"createdAt\":0,\"encrypted\":null,\"expiresAt\":null,\"id\":\"accents\",\"imageIds\":[],\"lock\":null,\"lockOwnerId\":null,\"parentId\":\"dossier-racine\",\"pinned\":false,\"position\":0,\"title\":\"Été à Noël — çà et là, cœur, Ærø, straße\",\"type\":\"NOTE\",\"updatedAt\":0}",
+            "empreinte": "879088c2207455a4c9a3dc4a50922e177a8a36ae9fc47564d1ab6633acb69cdd"
+        },
+        {
+            "nom": "emojis",
+            "description": "Émojis hors BMP, séquence ZWJ et drapeau ; portions en indices UTF-16 derrière eux.",
+            "entreeTexte": "{\"id\":\"emojis\",\"title\":\"😀 Fête 🎉\",\"blocks\":[{\"id\":\"b1\",\"type\":\"TEXT\",\"text\":\"👨‍👩‍👧 famille 🇫🇷 drapeau\",\"spans\":[{\"start\":9,\"end\":16,\"bold\":true},{\"start\":22,\"end\":29,\"italic\":true,\"colorIndex\":5}]}]}",
+            "entreeComplete": false,
+            "champsInconnus": false,
+            "formeCanonique": "{\"blocks\":[{\"alignement\":null,\"id\":\"b1\",\"image\":null,\"spans\":[{\"bold\":true,\"colorIndex\":null,\"end\":16,\"highlight\":null,\"italic\":false,\"position\":0,\"sizeStep\":0,\"start\":9,\"strike\":false,\"taillePt\":null,\"underline\":false},{\"bold\":false,\"colorIndex\":5,\"end\":29,\"highlight\":null,\"italic\":true,\"position\":0,\"sizeStep\":0,\"start\":22,\"strike\":false,\"taillePt\":null,\"underline\":false}],\"table\":null,\"text\":\"👨‍👩‍👧 famille 🇫🇷 drapeau\",\"type\":\"TEXT\"}],\"colorIndex\":0,\"createdAt\":0,\"encrypted\":null,\"expiresAt\":null,\"id\":\"emojis\",\"imageIds\":[],\"lock\":null,\"lockOwnerId\":null,\"parentId\":null,\"pinned\":false,\"position\":0,\"title\":\"😀 Fête 🎉\",\"type\":\"NOTE\",\"updatedAt\":0}",
+            "empreinte": "7ae2a771a1032742b202c27974037143c7e4cbec169db58f86edc18e7993434a"
+        },
+        {
+            "nom": "echappements",
+            "description": "Guillemets et barres obliques inverses échappés ; la barre oblique « / » ne l'est pas.",
+            "entreeTexte": "{\"id\":\"echappements\",\"title\":\"Il a dit : \\\"chemin C:\\\\dossier\\\\fichier\\\" et a/b\",\"blocks\":[{\"id\":\"b1\",\"type\":\"TEXT\",\"text\":\"\\\\\\\"\\\\\\\\ fin\"}]}",
+            "entreeComplete": false,
+            "champsInconnus": false,
+            "formeCanonique": "{\"blocks\":[{\"alignement\":null,\"id\":\"b1\",\"image\":null,\"spans\":[],\"table\":null,\"text\":\"\\\\\\\"\\\\\\\\ fin\",\"type\":\"TEXT\"}],\"colorIndex\":0,\"createdAt\":0,\"encrypted\":null,\"expiresAt\":null,\"id\":\"echappements\",\"imageIds\":[],\"lock\":null,\"lockOwnerId\":null,\"parentId\":null,\"pinned\":false,\"position\":0,\"title\":\"Il a dit : \\\"chemin C:\\\\dossier\\\\fichier\\\" et a/b\",\"type\":\"NOTE\",\"updatedAt\":0}",
+            "empreinte": "c437010f6e43dc37425a7a9bb183f0a7020d9edbcf23d6f605e3d5a2e9f1cefa"
+        },
+        {
+            "nom": "controles",
+            "description": "Caractères de contrôle : \\b \\f \\n \\r \\t abrégés, les autres en \\u00xx minuscule ; U+007F, U+2028 et U+FEFF tels quels.",
+            "entreeTexte": "{\"id\":\"controles\",\"title\":\"nul\\u0000un\\u0001échap\\u001bfin\\u001f\",\"blocks\":[{\"id\":\"b1\",\"type\":\"TEXT\",\"text\":\"a\\bb\\fc\\nd\\re\\tf\\u000bgh i﻿j\"}]}",
+            "entreeComplete": false,
+            "champsInconnus": false,
+            "formeCanonique": "{\"blocks\":[{\"alignement\":null,\"id\":\"b1\",\"image\":null,\"spans\":[],\"table\":null,\"text\":\"a\\bb\\fc\\nd\\re\\tf\\u000bgh i﻿j\",\"type\":\"TEXT\"}],\"colorIndex\":0,\"createdAt\":0,\"encrypted\":null,\"expiresAt\":null,\"id\":\"controles\",\"imageIds\":[],\"lock\":null,\"lockOwnerId\":null,\"parentId\":null,\"pinned\":false,\"position\":0,\"title\":\"nul\\u0000un\\u0001échap\\u001bfin\\u001f\",\"type\":\"NOTE\",\"updatedAt\":0}",
+            "empreinte": "2cee8b9d4217a559f6c63e1bae2bbe4e821702e83cc43e6ddecdaa28564b7e48"
+        },
+        {
+            "nom": "image-defauts",
+            "description": "Image sans scale ni largeurTelephone : 1 et 0 par défaut.",
+            "entreeTexte": "{\"id\":\"image-defauts\",\"title\":\"Photo\",\"imageIds\":[\"img-image-defauts\"],\"blocks\":[{\"id\":\"b1\",\"type\":\"IMAGE\",\"text\":\"Légende\",\"image\":{\"id\":\"img-image-defauts\",\"key\":\"QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWY=\",\"mime\":\"image/png\",\"width\":640,\"height\":480,\"version\":2,\"largeurPc\":320}}]}",
+            "entreeComplete": false,
+            "champsInconnus": false,
+            "formeCanonique": "{\"blocks\":[{\"alignement\":null,\"id\":\"b1\",\"image\":{\"height\":480,\"id\":\"img-image-defauts\",\"key\":\"QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWY=\",\"largeurPc\":320,\"largeurTelephone\":0,\"mime\":\"image/png\",\"scale\":1,\"version\":2,\"width\":640},\"spans\":[],\"table\":null,\"text\":\"Légende\",\"type\":\"IMAGE\"}],\"colorIndex\":0,\"createdAt\":0,\"encrypted\":null,\"expiresAt\":null,\"id\":\"image-defauts\",\"imageIds\":[\"img-image-defauts\"],\"lock\":null,\"lockOwnerId\":null,\"parentId\":null,\"pinned\":false,\"position\":0,\"title\":\"Photo\",\"type\":\"NOTE\",\"updatedAt\":0}",
+            "empreinte": "8c8a66b23d0adf012d46ec704bd42e4d048a7fefea602d799910dbe2d94da95d"
+        },
+        {
+            "nom": "image-0-15",
+            "description": "largeurTelephone 0.15 (FRACTION_MIN).",
+            "entreeTexte": "{\"id\":\"image-0-15\",\"title\":\"Photo\",\"imageIds\":[\"img-image-0-15\"],\"blocks\":[{\"id\":\"b1\",\"type\":\"IMAGE\",\"text\":\"Légende\",\"image\":{\"id\":\"img-image-0-15\",\"key\":\"QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWY=\",\"mime\":\"image/png\",\"width\":640,\"height\":480,\"version\":2,\"largeurPc\":320,\"scale\":1,\"largeurTelephone\":0.15}}]}",
+            "entreeComplete": false,
+            "champsInconnus": false,
+            "formeCanonique": "{\"blocks\":[{\"alignement\":null,\"id\":\"b1\",\"image\":{\"height\":480,\"id\":\"img-image-0-15\",\"key\":\"QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWY=\",\"largeurPc\":320,\"largeurTelephone\":0.15,\"mime\":\"image/png\",\"scale\":1,\"version\":2,\"width\":640},\"spans\":[],\"table\":null,\"text\":\"Légende\",\"type\":\"IMAGE\"}],\"colorIndex\":0,\"createdAt\":0,\"encrypted\":null,\"expiresAt\":null,\"id\":\"image-0-15\",\"imageIds\":[\"img-image-0-15\"],\"lock\":null,\"lockOwnerId\":null,\"parentId\":null,\"pinned\":false,\"position\":0,\"title\":\"Photo\",\"type\":\"NOTE\",\"updatedAt\":0}",
+            "empreinte": "093d1c15a52bf3006e721785b79746a1894b1238bc688ca398549ee17fad7e21"
+        },
+        {
+            "nom": "image-0-35",
+            "description": "scale 0.35 : pas 0.3499999940395355.",
+            "entreeTexte": "{\"id\":\"image-0-35\",\"title\":\"Photo\",\"imageIds\":[\"img-image-0-35\"],\"blocks\":[{\"id\":\"b1\",\"type\":\"IMAGE\",\"text\":\"Légende\",\"image\":{\"id\":\"img-image-0-35\",\"key\":\"QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWY=\",\"mime\":\"image/png\",\"width\":640,\"height\":480,\"version\":2,\"largeurPc\":320,\"scale\":0.35,\"largeurTelephone\":0.5}}]}",
+            "entreeComplete": false,
+            "champsInconnus": false,
+            "formeCanonique": "{\"blocks\":[{\"alignement\":null,\"id\":\"b1\",\"image\":{\"height\":480,\"id\":\"img-image-0-35\",\"key\":\"QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWY=\",\"largeurPc\":320,\"largeurTelephone\":0.5,\"mime\":\"image/png\",\"scale\":0.35,\"version\":2,\"width\":640},\"spans\":[],\"table\":null,\"text\":\"Légende\",\"type\":\"IMAGE\"}],\"colorIndex\":0,\"createdAt\":0,\"encrypted\":null,\"expiresAt\":null,\"id\":\"image-0-35\",\"imageIds\":[\"img-image-0-35\"],\"lock\":null,\"lockOwnerId\":null,\"parentId\":null,\"pinned\":false,\"position\":0,\"title\":\"Photo\",\"type\":\"NOTE\",\"updatedAt\":0}",
+            "empreinte": "667e280c17faa930762a0b18675cf9e73f271df8b6e96dd55624aef21d0fe1e6"
+        },
+        {
+            "nom": "image-1-5",
+            "description": "scale 1.5, largeurTelephone 1.",
+            "entreeTexte": "{\"id\":\"image-1-5\",\"title\":\"Photo\",\"imageIds\":[\"img-image-1-5\"],\"blocks\":[{\"id\":\"b1\",\"type\":\"IMAGE\",\"text\":\"Légende\",\"image\":{\"id\":\"img-image-1-5\",\"key\":\"QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWY=\",\"mime\":\"image/png\",\"width\":640,\"height\":480,\"version\":2,\"largeurPc\":320,\"scale\":1.5,\"largeurTelephone\":1}}]}",
+            "entreeComplete": false,
+            "champsInconnus": false,
+            "formeCanonique": "{\"blocks\":[{\"alignement\":null,\"id\":\"b1\",\"image\":{\"height\":480,\"id\":\"img-image-1-5\",\"key\":\"QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWY=\",\"largeurPc\":320,\"largeurTelephone\":1,\"mime\":\"image/png\",\"scale\":1.5,\"version\":2,\"width\":640},\"spans\":[],\"table\":null,\"text\":\"Légende\",\"type\":\"IMAGE\"}],\"colorIndex\":0,\"createdAt\":0,\"encrypted\":null,\"expiresAt\":null,\"id\":\"image-1-5\",\"imageIds\":[\"img-image-1-5\"],\"lock\":null,\"lockOwnerId\":null,\"parentId\":null,\"pinned\":false,\"position\":0,\"title\":\"Photo\",\"type\":\"NOTE\",\"updatedAt\":0}",
+            "empreinte": "d46317e307d8883c78d566ac8020b8f08580cfe0aab5e6415008651bd198cfba"
+        },
+        {
+            "nom": "image-ecritures-longues",
+            "description": "scale écrit 1.0 et largeurTelephone 0.350 : canonisés en 1 et 0.35.",
+            "entreeTexte": "{\"id\":\"image-ecritures-longues\",\"title\":\"Photo\",\"imageIds\":[\"img-image-ecritures-longues\"],\"blocks\":[{\"id\":\"b1\",\"type\":\"IMAGE\",\"text\":\"Légende\",\"image\":{\"id\":\"img-image-ecritures-longues\",\"key\":\"QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWY=\",\"mime\":\"image/png\",\"width\":640,\"height\":480,\"version\":2,\"largeurPc\":320,\"scale\":1.0,\"largeurTelephone\":0.350}}]}",
+            "entreeComplete": false,
+            "champsInconnus": false,
+            "formeCanonique": "{\"blocks\":[{\"alignement\":null,\"id\":\"b1\",\"image\":{\"height\":480,\"id\":\"img-image-ecritures-longues\",\"key\":\"QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWY=\",\"largeurPc\":320,\"largeurTelephone\":0.35,\"mime\":\"image/png\",\"scale\":1,\"version\":2,\"width\":640},\"spans\":[],\"table\":null,\"text\":\"Légende\",\"type\":\"IMAGE\"}],\"colorIndex\":0,\"createdAt\":0,\"encrypted\":null,\"expiresAt\":null,\"id\":\"image-ecritures-longues\",\"imageIds\":[\"img-image-ecritures-longues\"],\"lock\":null,\"lockOwnerId\":null,\"parentId\":null,\"pinned\":false,\"position\":0,\"title\":\"Photo\",\"type\":\"NOTE\",\"updatedAt\":0}",
+            "empreinte": "fc3847f4490666e29c727e15df42bce1ebd10456fa415b388755f93299b95966"
+        },
+        {
+            "nom": "image-petite-fraction",
+            "description": "largeurTelephone 0.00001 (Kotlin écrirait 1.0E-5) : sans exposant.",
+            "entreeTexte": "{\"id\":\"image-petite-fraction\",\"title\":\"Photo\",\"imageIds\":[\"img-image-petite-fraction\"],\"blocks\":[{\"id\":\"b1\",\"type\":\"IMAGE\",\"text\":\"Légende\",\"image\":{\"id\":\"img-image-petite-fraction\",\"key\":\"QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWY=\",\"mime\":\"image/png\",\"width\":640,\"height\":480,\"version\":2,\"largeurPc\":320,\"scale\":1,\"largeurTelephone\":1.0E-5}}]}",
+            "entreeComplete": false,
+            "champsInconnus": false,
+            "formeCanonique": "{\"blocks\":[{\"alignement\":null,\"id\":\"b1\",\"image\":{\"height\":480,\"id\":\"img-image-petite-fraction\",\"key\":\"QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWY=\",\"largeurPc\":320,\"largeurTelephone\":0.00001,\"mime\":\"image/png\",\"scale\":1,\"version\":2,\"width\":640},\"spans\":[],\"table\":null,\"text\":\"Légende\",\"type\":\"IMAGE\"}],\"colorIndex\":0,\"createdAt\":0,\"encrypted\":null,\"expiresAt\":null,\"id\":\"image-petite-fraction\",\"imageIds\":[\"img-image-petite-fraction\"],\"lock\":null,\"lockOwnerId\":null,\"parentId\":null,\"pinned\":false,\"position\":0,\"title\":\"Photo\",\"type\":\"NOTE\",\"updatedAt\":0}",
+            "empreinte": "ec5fad76c9df5baa41d1cd38dc01f5a1dcf70b92e22c9fcdc94eebe96d43e38c"
+        },
+        {
+            "nom": "image-zero-negatif",
+            "description": "scale -0.0 : s'écrit 0.",
+            "entreeTexte": "{\"id\":\"image-zero-negatif\",\"title\":\"Photo\",\"imageIds\":[\"img-image-zero-negatif\"],\"blocks\":[{\"id\":\"b1\",\"type\":\"IMAGE\",\"text\":\"Légende\",\"image\":{\"id\":\"img-image-zero-negatif\",\"key\":\"QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWY=\",\"mime\":\"image/png\",\"width\":640,\"height\":480,\"version\":2,\"largeurPc\":320,\"scale\":-0.0,\"largeurTelephone\":0.0}}]}",
+            "entreeComplete": false,
+            "champsInconnus": false,
+            "formeCanonique": "{\"blocks\":[{\"alignement\":null,\"id\":\"b1\",\"image\":{\"height\":480,\"id\":\"img-image-zero-negatif\",\"key\":\"QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWY=\",\"largeurPc\":320,\"largeurTelephone\":0,\"mime\":\"image/png\",\"scale\":0,\"version\":2,\"width\":640},\"spans\":[],\"table\":null,\"text\":\"Légende\",\"type\":\"IMAGE\"}],\"colorIndex\":0,\"createdAt\":0,\"encrypted\":null,\"expiresAt\":null,\"id\":\"image-zero-negatif\",\"imageIds\":[\"img-image-zero-negatif\"],\"lock\":null,\"lockOwnerId\":null,\"parentId\":null,\"pinned\":false,\"position\":0,\"title\":\"Photo\",\"type\":\"NOTE\",\"updatedAt\":0}",
+            "empreinte": "34fea51bb9a5547c9e63e490700e806c8bc1e65d5ca293544802cdce26768a94"
+        },
+        {
+            "nom": "rotation-image",
+            "description": "Comme image-0-35 mais version 3 (une rotation) : empreinte différente ; les octets de l'image n'entrent pas dans l'empreinte.",
+            "entreeTexte": "{\"id\":\"image-0-35\",\"title\":\"Photo\",\"imageIds\":[\"img-image-0-35\"],\"blocks\":[{\"id\":\"b1\",\"type\":\"IMAGE\",\"text\":\"Légende\",\"image\":{\"id\":\"img-image-0-35\",\"key\":\"QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWY=\",\"mime\":\"image/png\",\"width\":640,\"height\":480,\"version\":3,\"largeurPc\":320,\"scale\":0.35,\"largeurTelephone\":0.5}}]}",
+            "entreeComplete": false,
+            "champsInconnus": false,
+            "formeCanonique": "{\"blocks\":[{\"alignement\":null,\"id\":\"b1\",\"image\":{\"height\":480,\"id\":\"img-image-0-35\",\"key\":\"QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWY=\",\"largeurPc\":320,\"largeurTelephone\":0.5,\"mime\":\"image/png\",\"scale\":0.35,\"version\":3,\"width\":640},\"spans\":[],\"table\":null,\"text\":\"Légende\",\"type\":\"IMAGE\"}],\"colorIndex\":0,\"createdAt\":0,\"encrypted\":null,\"expiresAt\":null,\"id\":\"image-0-35\",\"imageIds\":[\"img-image-0-35\"],\"lock\":null,\"lockOwnerId\":null,\"parentId\":null,\"pinned\":false,\"position\":0,\"title\":\"Photo\",\"type\":\"NOTE\",\"updatedAt\":0}",
+            "empreinte": "2346d8ea66227d3482c59ffb978f49144b6122cc9c33634f4956a994abd5ce9b"
+        },
+        {
+            "nom": "nulls-explicites",
+            "description": "Valeurs nulles écrites explicitement (parentId, expiresAt, colorIndex et highlight des portions, table, image, alignement).",
+            "entreeTexte": "{\"id\":\"nulls\",\"parentId\":null,\"expiresAt\":null,\"encrypted\":null,\"lock\":null,\"lockOwnerId\":null,\"blocks\":[{\"id\":\"b1\",\"type\":\"TEXT\",\"text\":\"x\",\"table\":null,\"image\":null,\"alignement\":null,\"spans\":[{\"start\":0,\"end\":1,\"colorIndex\":null,\"highlight\":null,\"taillePt\":null}]}]}",
+            "entreeComplete": false,
+            "champsInconnus": false,
+            "formeCanonique": "{\"blocks\":[{\"alignement\":null,\"id\":\"b1\",\"image\":null,\"spans\":[{\"bold\":false,\"colorIndex\":null,\"end\":1,\"highlight\":null,\"italic\":false,\"position\":0,\"sizeStep\":0,\"start\":0,\"strike\":false,\"taillePt\":null,\"underline\":false}],\"table\":null,\"text\":\"x\",\"type\":\"TEXT\"}],\"colorIndex\":0,\"createdAt\":0,\"encrypted\":null,\"expiresAt\":null,\"id\":\"nulls\",\"imageIds\":[],\"lock\":null,\"lockOwnerId\":null,\"parentId\":null,\"pinned\":false,\"position\":0,\"title\":\"\",\"type\":\"NOTE\",\"updatedAt\":0}",
+            "empreinte": "31b726050bf1e43b5e2f2e5b1ec062850f8e068968a953cbe6a6d31f9c1187b0"
+        },
+        {
+            "nom": "epinglee-temporaire",
+            "description": "Note épinglée, temporaire (expiresAt), couleur 28, position négative, dates en ms.",
+            "entreeTexte": "{\"id\":\"temporaire\",\"parentId\":\"dossier-racine\",\"title\":\"Code du portail\",\"colorIndex\":28,\"createdAt\":1765432100123,\"updatedAt\":1765432199999,\"expiresAt\":1766036900123,\"pinned\":true,\"position\":-4,\"openedAt\":1765432200000,\"blocks\":[{\"id\":\"b1\",\"type\":\"TEXT\",\"text\":\"Penser au pain.\"}]}",
+            "entreeComplete": false,
+            "champsInconnus": false,
+            "formeCanonique": "{\"blocks\":[{\"alignement\":null,\"id\":\"b1\",\"image\":null,\"spans\":[],\"table\":null,\"text\":\"Penser au pain.\",\"type\":\"TEXT\"}],\"colorIndex\":28,\"createdAt\":1765432100123,\"encrypted\":null,\"expiresAt\":1766036900123,\"id\":\"temporaire\",\"imageIds\":[],\"lock\":null,\"lockOwnerId\":null,\"parentId\":\"dossier-racine\",\"pinned\":true,\"position\":-4,\"title\":\"Code du portail\",\"type\":\"NOTE\",\"updatedAt\":1765432199999}",
+            "empreinte": "04259c20f6baf0b95101693436a4e96a11a12572c878cff8635153326cdeae03"
+        },
+        {
+            "nom": "mise-en-forme-complete",
+            "description": "Portion portant tous les attributs ; alignements CENTRE, DROITE, JUSTIFIE.",
+            "entreeTexte": "{\"id\":\"mise-en-forme\",\"blocks\":[{\"id\":\"b1\",\"type\":\"TEXT\",\"text\":\"Titre centré\",\"alignement\":\"CENTRE\",\"spans\":[{\"start\":0,\"end\":5,\"colorIndex\":7,\"sizeStep\":2,\"bold\":true,\"italic\":true,\"underline\":true,\"strike\":true,\"highlight\":12,\"position\":1,\"taillePt\":20},{\"start\":6,\"end\":12,\"position\":-1}]},{\"id\":\"b2\",\"type\":\"TEXT\",\"text\":\"À droite\",\"alignement\":\"DROITE\"},{\"id\":\"b3\",\"type\":\"TEXT\",\"text\":\"Justifié\",\"alignement\":\"JUSTIFIE\"}]}",
+            "entreeComplete": false,
+            "champsInconnus": false,
+            "formeCanonique": "{\"blocks\":[{\"alignement\":\"CENTRE\",\"id\":\"b1\",\"image\":null,\"spans\":[{\"bold\":true,\"colorIndex\":7,\"end\":5,\"highlight\":12,\"italic\":true,\"position\":1,\"sizeStep\":2,\"start\":0,\"strike\":true,\"taillePt\":20,\"underline\":true},{\"bold\":false,\"colorIndex\":null,\"end\":12,\"highlight\":null,\"italic\":false,\"position\":-1,\"sizeStep\":0,\"start\":6,\"strike\":false,\"taillePt\":null,\"underline\":false}],\"table\":null,\"text\":\"Titre centré\",\"type\":\"TEXT\"},{\"alignement\":\"DROITE\",\"id\":\"b2\",\"image\":null,\"spans\":[],\"table\":null,\"text\":\"À droite\",\"type\":\"TEXT\"},{\"alignement\":\"JUSTIFIE\",\"id\":\"b3\",\"image\":null,\"spans\":[],\"table\":null,\"text\":\"Justifié\",\"type\":\"TEXT\"}],\"colorIndex\":0,\"createdAt\":0,\"encrypted\":null,\"expiresAt\":null,\"id\":\"mise-en-forme\",\"imageIds\":[],\"lock\":null,\"lockOwnerId\":null,\"parentId\":null,\"pinned\":false,\"position\":0,\"title\":\"\",\"type\":\"NOTE\",\"updatedAt\":0}",
+            "empreinte": "977a3d103ab5abfcf048ad00906e9f7f3cc87e7e01590eca180f73181b349be7"
+        },
+        {
+            "nom": "listes",
+            "description": "Blocs à puces et numérotés.",
+            "entreeTexte": "{\"id\":\"listes\",\"title\":\"Courses\",\"blocks\":[{\"id\":\"b1\",\"type\":\"BULLET\",\"text\":\"Farine\"},{\"id\":\"b2\",\"type\":\"BULLET\",\"text\":\"Œufs\"},{\"id\":\"b3\",\"type\":\"NUMBERED\",\"text\":\"Mélanger\"},{\"id\":\"b4\",\"type\":\"NUMBERED\",\"text\":\"Cuire 20 min\"}]}",
+            "entreeComplete": false,
+            "champsInconnus": false,
+            "formeCanonique": "{\"blocks\":[{\"alignement\":null,\"id\":\"b1\",\"image\":null,\"spans\":[],\"table\":null,\"text\":\"Farine\",\"type\":\"BULLET\"},{\"alignement\":null,\"id\":\"b2\",\"image\":null,\"spans\":[],\"table\":null,\"text\":\"Œufs\",\"type\":\"BULLET\"},{\"alignement\":null,\"id\":\"b3\",\"image\":null,\"spans\":[],\"table\":null,\"text\":\"Mélanger\",\"type\":\"NUMBERED\"},{\"alignement\":null,\"id\":\"b4\",\"image\":null,\"spans\":[],\"table\":null,\"text\":\"Cuire 20 min\",\"type\":\"NUMBERED\"}],\"colorIndex\":0,\"createdAt\":0,\"encrypted\":null,\"expiresAt\":null,\"id\":\"listes\",\"imageIds\":[],\"lock\":null,\"lockOwnerId\":null,\"parentId\":null,\"pinned\":false,\"position\":0,\"title\":\"Courses\",\"type\":\"NOTE\",\"updatedAt\":0}",
+            "empreinte": "f817512144ccf5bde15f68f1cdababba68e1a025316788766e995627e503ab83"
+        },
+        {
+            "nom": "tableau",
+            "description": "Tableau sans ligne d'en-tête, cellules vides, cellSpans aux clés « 0,1 », « 1,0 », « 10,0 » (ordre des points de code : 0,1 < 1,0 < 10,0).",
+            "entreeTexte": "{\"id\":\"tableau\",\"blocks\":[{\"id\":\"b1\",\"type\":\"TABLE\",\"text\":\"\",\"table\":{\"headerRow\":false,\"rows\":[[\"Jour\",\"Menu\"],[\"Lundi\",\"\"],[\"\",\"Soupe\"]],\"cellSpans\":{\"10,0\":[{\"start\":0,\"end\":1,\"bold\":true}],\"0,1\":[{\"start\":0,\"end\":4,\"italic\":true}],\"1,0\":[{\"start\":0,\"end\":5,\"underline\":true}]}}}]}",
+            "entreeComplete": false,
+            "champsInconnus": false,
+            "formeCanonique": "{\"blocks\":[{\"alignement\":null,\"id\":\"b1\",\"image\":null,\"spans\":[],\"table\":{\"cellSpans\":{\"0,1\":[{\"bold\":false,\"colorIndex\":null,\"end\":4,\"highlight\":null,\"italic\":true,\"position\":0,\"sizeStep\":0,\"start\":0,\"strike\":false,\"taillePt\":null,\"underline\":false}],\"1,0\":[{\"bold\":false,\"colorIndex\":null,\"end\":5,\"highlight\":null,\"italic\":false,\"position\":0,\"sizeStep\":0,\"start\":0,\"strike\":false,\"taillePt\":null,\"underline\":true}],\"10,0\":[{\"bold\":true,\"colorIndex\":null,\"end\":1,\"highlight\":null,\"italic\":false,\"position\":0,\"sizeStep\":0,\"start\":0,\"strike\":false,\"taillePt\":null,\"underline\":false}]},\"headerRow\":false,\"rows\":[[\"Jour\",\"Menu\"],[\"Lundi\",\"\"],[\"\",\"Soupe\"]]},\"text\":\"\",\"type\":\"TABLE\"}],\"colorIndex\":0,\"createdAt\":0,\"encrypted\":null,\"expiresAt\":null,\"id\":\"tableau\",\"imageIds\":[],\"lock\":null,\"lockOwnerId\":null,\"parentId\":null,\"pinned\":false,\"position\":0,\"title\":\"\",\"type\":\"NOTE\",\"updatedAt\":0}",
+            "empreinte": "ac9de0872527697cde58bb5ce3881a528748127f3e57528e70ef5f84632b8ba9"
+        },
+        {
+            "nom": "dossier-protege",
+            "description": "Dossier porteur d'un verrou (sel, contrôle, biométrie factice, 210 000 itérations).",
+            "entreeTexte": "{\"id\":\"coffre\",\"type\":\"FOLDER\",\"title\":\"Zèbre (coffre)\",\"lockOwnerId\":\"coffre\",\"lock\":{\"salt\":\"c2VsLWludmVudGUtMTIzNA==\",\"check\":\"Y29udHJvbGUtaW52ZW50ZS1wYXMtdW4tdnJhaS1jaGlmZnJlbWVudA==\",\"biometric\":\"YmlvbWV0cmllLWZhY3RpY2U=\",\"autoRelock\":true,\"iterations\":210000}}",
+            "entreeComplete": false,
+            "champsInconnus": false,
+            "formeCanonique": "{\"blocks\":[],\"colorIndex\":0,\"createdAt\":0,\"encrypted\":null,\"expiresAt\":null,\"id\":\"coffre\",\"imageIds\":[],\"lock\":{\"autoRelock\":true,\"biometric\":\"YmlvbWV0cmllLWZhY3RpY2U=\",\"check\":\"Y29udHJvbGUtaW52ZW50ZS1wYXMtdW4tdnJhaS1jaGlmZnJlbWVudA==\",\"iterations\":210000,\"salt\":\"c2VsLWludmVudGUtMTIzNA==\"},\"lockOwnerId\":\"coffre\",\"parentId\":null,\"pinned\":false,\"position\":0,\"title\":\"Zèbre (coffre)\",\"type\":\"FOLDER\",\"updatedAt\":0}",
+            "empreinte": "72abe863c7322f97788ce57302a695feefffe9c0ea7214271c8306b2dfa5fc71"
+        },
+        {
+            "nom": "verrou-ancien",
+            "description": "Verrou d'avant l'enregistrement des itérations : iterations absent vaut 120 000.",
+            "entreeTexte": "{\"id\":\"ancien\",\"type\":\"FOLDER\",\"title\":\"Ancien coffre\",\"lockOwnerId\":\"ancien\",\"lock\":{\"salt\":\"YW5jaWVuLXNlbA==\",\"check\":\"YW5jaWVuLWNvbnRyb2xl\"}}",
+            "entreeComplete": false,
+            "champsInconnus": false,
+            "formeCanonique": "{\"blocks\":[],\"colorIndex\":0,\"createdAt\":0,\"encrypted\":null,\"expiresAt\":null,\"id\":\"ancien\",\"imageIds\":[],\"lock\":{\"autoRelock\":false,\"biometric\":null,\"check\":\"YW5jaWVuLWNvbnRyb2xl\",\"iterations\":120000,\"salt\":\"YW5jaWVuLXNlbA==\"},\"lockOwnerId\":\"ancien\",\"parentId\":null,\"pinned\":false,\"position\":0,\"title\":\"Ancien coffre\",\"type\":\"FOLDER\",\"updatedAt\":0}",
+            "empreinte": "8f0e00d14c72bc673f047ae22716413999aa8c29771b790b91fbd0f79e64ac43"
+        },
+        {
+            "nom": "note-chiffree",
+            "description": "Note chiffrée : blocks vide, encrypted = charge base64 (inventée), lockOwnerId = le dossier protégé, une image référencée.",
+            "entreeTexte": "{\"id\":\"secrete\",\"parentId\":\"coffre\",\"title\":\"Codes\",\"lockOwnerId\":\"coffre\",\"encrypted\":\"AAECAwQFBgcICQoLZmF1c3NlLWNoYXJnZS1pbnZlbnRlZS1wb3VyLWxlcy10ZXN0cw==\",\"blocks\":[],\"imageIds\":[\"img-coffre-1\"]}",
+            "entreeComplete": false,
+            "champsInconnus": false,
+            "formeCanonique": "{\"blocks\":[],\"colorIndex\":0,\"createdAt\":0,\"encrypted\":\"AAECAwQFBgcICQoLZmF1c3NlLWNoYXJnZS1pbnZlbnRlZS1wb3VyLWxlcy10ZXN0cw==\",\"expiresAt\":null,\"id\":\"secrete\",\"imageIds\":[\"img-coffre-1\"],\"lock\":null,\"lockOwnerId\":\"coffre\",\"parentId\":\"coffre\",\"pinned\":false,\"position\":0,\"title\":\"Codes\",\"type\":\"NOTE\",\"updatedAt\":0}",
+            "empreinte": "fb31ba94e160009c6d994952a8234d0f506734e7371ead5c2828da5cdf1b300b"
+        },
+        {
+            "nom": "champs-inconnus",
+            "description": "Champs inconnus au niveau de l'élément (gardés par le PC, perdus par Android) : objets imbriqués, nombres 2.50 → 2.5, 1e2 → 100, -0.0 → 0, entiers au-delà de 2^53, clés triées par points de code (U+FF61 avant U+1F600, contrairement à l'ordre UTF-16).",
+            "entreeTexte": "{\"id\":\"champs-inconnus\",\"parentId\":null,\"type\":\"NOTE\",\"title\":\"Venue d'une version future\",\"colorIndex\":0,\"createdAt\":0,\"updatedAt\":0,\"expiresAt\":null,\"blocks\":[],\"encrypted\":null,\"lockOwnerId\":null,\"lock\":null,\"pinned\":false,\"openedAt\":0,\"position\":0,\"imageIds\":[],\"champFutur\":{\"zeta\":[3,2.5,100.0,-0.0,0.1],\"alpha\":null,\"Beta\":true,\"grand\":9007199254740993,\"tresGrand\":18446744073709551615,\"negatif\":-42},\"étiquettes\":[\"été\",\"\\u0007cloche\"],\"triCles\":{\"zèbre\":1,\"zebra\":2,\"Zoo\":3,\"é\":4,\"😀\":5,\"｡\":6,\"\":7}}",
+            "entreeComplete": true,
+            "champsInconnus": true,
+            "formeCanonique": "{\"blocks\":[],\"champFutur\":{\"Beta\":true,\"alpha\":null,\"grand\":9007199254740993,\"negatif\":-42,\"tresGrand\":18446744073709551615,\"zeta\":[3,2.5,100,0,0.1]},\"colorIndex\":0,\"createdAt\":0,\"encrypted\":null,\"expiresAt\":null,\"id\":\"champs-inconnus\",\"imageIds\":[],\"lock\":null,\"lockOwnerId\":null,\"parentId\":null,\"pinned\":false,\"position\":0,\"title\":\"Venue d'une version future\",\"triCles\":{\"\":7,\"Zoo\":3,\"zebra\":2,\"zèbre\":1,\"é\":4,\"｡\":6,\"😀\":5},\"type\":\"NOTE\",\"updatedAt\":0,\"étiquettes\":[\"été\",\"\\u0007cloche\"]}",
+            "empreinte": "2077e57de54e079f2cbddff105f5ec42c258e9ddb74523bd27c16417de3b7be7"
+        },
+        {
+            "nom": "champs-inconnus-imbriques",
+            "description": "Champs inconnus dans un bloc, une portion, un tableau, une image et un verrou ; types d'élément et de bloc inconnus (CARTE, CROQUIS) gardés tels quels.",
+            "entreeTexte": "{\"id\":\"imbriques\",\"parentId\":null,\"type\":\"CARTE\",\"title\":\"\",\"colorIndex\":0,\"createdAt\":0,\"updatedAt\":0,\"expiresAt\":null,\"blocks\":[{\"id\":\"b1\",\"type\":\"CROQUIS\",\"text\":\"\",\"table\":null,\"spans\":[],\"image\":null,\"alignement\":null,\"traits\":[[0,0],[1.25,2]]},{\"id\":\"b2\",\"type\":\"TEXT\",\"text\":\"abc\",\"table\":null,\"spans\":[{\"start\":0,\"end\":3,\"colorIndex\":null,\"sizeStep\":0,\"bold\":false,\"italic\":false,\"underline\":false,\"strike\":false,\"highlight\":null,\"position\":0,\"taillePt\":null,\"police\":\"Serif\"}],\"image\":null,\"alignement\":null,\"retrait\":2},{\"id\":\"b3\",\"type\":\"TABLE\",\"text\":\"\",\"table\":{\"rows\":[[\"a\"]],\"headerRow\":true,\"cellSpans\":{},\"largeurs\":[0.5]},\"spans\":[],\"image\":null,\"alignement\":null},{\"id\":\"b4\",\"type\":\"IMAGE\",\"text\":\"\",\"table\":null,\"spans\":[],\"image\":{\"id\":\"i\",\"key\":\"a2V5\",\"mime\":\"image/jpeg\",\"width\":0,\"height\":0,\"scale\":0.75,\"version\":0,\"largeurTelephone\":0.0,\"largeurPc\":0,\"filtre\":\"sépia\"},\"alignement\":null}],\"encrypted\":null,\"lockOwnerId\":\"imbriques\",\"lock\":{\"salt\":\"c2Vs\",\"check\":\"Y2hr\",\"biometric\":null,\"autoRelock\":false,\"iterations\":120000,\"nouveauKdf\":\"argon2id\"},\"pinned\":false,\"openedAt\":0,\"position\":0,\"imageIds\":[]}",
+            "entreeComplete": true,
+            "champsInconnus": true,
+            "formeCanonique": "{\"blocks\":[{\"alignement\":null,\"id\":\"b1\",\"image\":null,\"spans\":[],\"table\":null,\"text\":\"\",\"traits\":[[0,0],[1.25,2]],\"type\":\"CROQUIS\"},{\"alignement\":null,\"id\":\"b2\",\"image\":null,\"retrait\":2,\"spans\":[{\"bold\":false,\"colorIndex\":null,\"end\":3,\"highlight\":null,\"italic\":false,\"police\":\"Serif\",\"position\":0,\"sizeStep\":0,\"start\":0,\"strike\":false,\"taillePt\":null,\"underline\":false}],\"table\":null,\"text\":\"abc\",\"type\":\"TEXT\"},{\"alignement\":null,\"id\":\"b3\",\"image\":null,\"spans\":[],\"table\":{\"cellSpans\":{},\"headerRow\":true,\"largeurs\":[0.5],\"rows\":[[\"a\"]]},\"text\":\"\",\"type\":\"TABLE\"},{\"alignement\":null,\"id\":\"b4\",\"image\":{\"filtre\":\"sépia\",\"height\":0,\"id\":\"i\",\"key\":\"a2V5\",\"largeurPc\":0,\"largeurTelephone\":0,\"mime\":\"image/jpeg\",\"scale\":0.75,\"version\":0,\"width\":0},\"spans\":[],\"table\":null,\"text\":\"\",\"type\":\"IMAGE\"}],\"colorIndex\":0,\"createdAt\":0,\"encrypted\":null,\"expiresAt\":null,\"id\":\"imbriques\",\"imageIds\":[],\"lock\":{\"autoRelock\":false,\"biometric\":null,\"check\":\"Y2hr\",\"iterations\":120000,\"nouveauKdf\":\"argon2id\",\"salt\":\"c2Vs\"},\"lockOwnerId\":\"imbriques\",\"parentId\":null,\"pinned\":false,\"position\":0,\"title\":\"\",\"type\":\"CARTE\",\"updatedAt\":0}",
+            "empreinte": "3ec731d07b885c6ead79071c9a356b837b217b145a9bcda043d43749cc42193a"
+        }
+    ]
+}
