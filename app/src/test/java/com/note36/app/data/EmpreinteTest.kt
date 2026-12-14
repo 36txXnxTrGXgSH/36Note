@@ -44,7 +44,7 @@ class EmpreinteTest {
     @Test
     fun `les vecteurs de Windows sont reproduits exactement`() {
         val cas = vecteurs()
-        assertEquals(26, cas.size)
+        assertEquals(27, cas.size)
         val parNom = mutableMapOf<String, String>()
         var parItem = 0
         var parArbre = 0
@@ -74,7 +74,7 @@ class EmpreinteTest {
             }
             assertTrue("cas $nom en double", parNom.put(nom, empreinte) == null)
         }
-        assertEquals(24, parItem)
+        assertEquals(25, parItem)
         assertTrue(parArbre >= 3)
     }
 

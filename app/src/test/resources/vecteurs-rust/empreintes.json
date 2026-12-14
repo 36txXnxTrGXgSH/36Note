@@ -196,6 +196,15 @@
             "empreinte": "ac9de0872527697cde58bb5ce3881a528748127f3e57528e70ef5f84632b8ba9"
         },
         {
+            "nom": "tableau-cles-android",
+            "description": "Clés cellSpans au vrai format d'Android « ligne:colonne » (TableData.parseKey) : « 0:1 », « 10:0 », « 1:0 » dans l'ordre des points de code (« : » vient après les chiffres).",
+            "entreeTexte": "{\"id\":\"tableau-cles-android\",\"title\":\"Planning\",\"blocks\":[{\"id\":\"b1\",\"type\":\"TABLE\",\"text\":\"\",\"table\":{\"rows\":[[\"Jour\",\"Tâche\"],[\"Lundi\",\"Courses\"],[\"Mardi\",\"\"],[\"\",\"\"],[\"\",\"\"],[\"\",\"\"],[\"\",\"\"],[\"\",\"\"],[\"\",\"\"],[\"\",\"\"],[\"Jeudi\",\"Bilan\"]],\"cellSpans\":{\"1:0\":[{\"start\":0,\"end\":5,\"bold\":true}],\"10:0\":[{\"start\":0,\"end\":5,\"colorIndex\":3}],\"0:1\":[{\"start\":0,\"end\":5,\"italic\":true}]}}}]}",
+            "entreeComplete": false,
+            "champsInconnus": false,
+            "formeCanonique": "{\"blocks\":[{\"alignement\":null,\"id\":\"b1\",\"image\":null,\"spans\":[],\"table\":{\"cellSpans\":{\"0:1\":[{\"bold\":false,\"colorIndex\":null,\"end\":5,\"highlight\":null,\"italic\":true,\"position\":0,\"sizeStep\":0,\"start\":0,\"strike\":false,\"taillePt\":null,\"underline\":false}],\"10:0\":[{\"bold\":false,\"colorIndex\":3,\"end\":5,\"highlight\":null,\"italic\":false,\"position\":0,\"sizeStep\":0,\"start\":0,\"strike\":false,\"taillePt\":null,\"underline\":false}],\"1:0\":[{\"bold\":true,\"colorIndex\":null,\"end\":5,\"highlight\":null,\"italic\":false,\"position\":0,\"sizeStep\":0,\"start\":0,\"strike\":false,\"taillePt\":null,\"underline\":false}]},\"headerRow\":true,\"rows\":[[\"Jour\",\"Tâche\"],[\"Lundi\",\"Courses\"],[\"Mardi\",\"\"],[\"\",\"\"],[\"\",\"\"],[\"\",\"\"],[\"\",\"\"],[\"\",\"\"],[\"\",\"\"],[\"\",\"\"],[\"Jeudi\",\"Bilan\"]]},\"text\":\"\",\"type\":\"TABLE\"}],\"colorIndex\":0,\"createdAt\":0,\"encrypted\":null,\"expiresAt\":null,\"id\":\"tableau-cles-android\",\"imageIds\":[],\"lock\":null,\"lockOwnerId\":null,\"parentId\":null,\"pinned\":false,\"position\":0,\"title\":\"Planning\",\"type\":\"NOTE\",\"updatedAt\":0}",
+            "empreinte": "9b9f8848f9da52a2b034a9a088bc61214652904b279763da00dded0f0eee8f50"
+        },
+        {
             "nom": "dossier-protege",
             "description": "Dossier porteur d'un verrou (sel, contrôle, biométrie factice, 210 000 itérations).",
             "entreeTexte": "{\"id\":\"coffre\",\"type\":\"FOLDER\",\"title\":\"Zèbre (coffre)\",\"lockOwnerId\":\"coffre\",\"lock\":{\"salt\":\"c2VsLWludmVudGUtMTIzNA==\",\"check\":\"Y29udHJvbGUtaW52ZW50ZS1wYXMtdW4tdnJhaS1jaGlmZnJlbWVudA==\",\"biometric\":\"YmlvbWV0cmllLWZhY3RpY2U=\",\"autoRelock\":true,\"iterations\":210000}}",
