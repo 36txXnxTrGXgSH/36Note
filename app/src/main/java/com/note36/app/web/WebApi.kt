@@ -12,6 +12,7 @@ import com.note36.app.data.ItemType
 import com.note36.app.data.NoteAccess
 import com.note36.app.data.NotesRepository
 import com.note36.app.data.StyleSpan
+import com.note36.app.data.Suppressions
 import com.note36.app.data.TableData
 import com.note36.app.data.TextStyles
 import com.note36.app.data.exchange.Exporter
@@ -819,7 +820,7 @@ class WebApi(context: Context) {
         }
         val partis = listOf(item.id) + descendants.map { it.id }
         access.forget(partis)
-        repo.delete(item.id)
+        repo.delete(item.id, Suppressions.ORIGINE_PONT)
         return ok()
     }
 

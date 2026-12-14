@@ -7,6 +7,7 @@ import com.note36.app.data.BlockType
 import com.note36.app.data.Crypto
 import com.note36.app.data.Item
 import com.note36.app.data.StyleSpan
+import com.note36.app.data.Suppressions
 import com.note36.app.data.TableData
 import com.note36.app.data.ItemType
 import org.json.JSONArray
@@ -318,6 +319,26 @@ class PontWebTest {
         val (statut, _) = post("/api/supprimer", """{"id":"${dossier.id}"}""")
         assertEquals(423, statut)
         assertNotNull("Le coffre doit toujours exister", app.repository.find(dossier.id))
+    }
+
+    @Test
+    fun `supprimer depuis le PC laisse un avis de suppression d origine pont`() {
+        val dossier = creerDossier("Brouillons")
+        val note = creerNoteEnClair("Plan", parent = dossier.id)
+        val (statut, _) = post("/api/supprimer", """{"id":"${dossier.id}"}""")
+        assertEquals(200, statut)
+        assertNull(app.repository.find(note.id))
+        assertEquals(
+            mapOf(dossier.id to Suppressions.ORIGINE_PONT, note.id to Suppressions.ORIGINE_PONT),
+            app.repository.suppressions.tous().associate { it.id to it.origine }
+        )
+    }
+
+    @Test
+    fun `une suppression refusee ne laisse aucun avis`() {
+        val (dossier, _) = coffreVerrouille(secret = "intouchable")
+        assertEquals(423, post("/api/supprimer", """{"id":"${dossier.id}"}""").first)
+        assertTrue(app.repository.suppressions.estVide())
     }
 
     @Test

@@ -43,8 +43,19 @@ class NotesRepository(context: Context) {
     private val _items = MutableStateFlow<List<Item>>(emptyList())
     val items: StateFlow<List<Item>> = _items.asStateFlow()
 
+    /**
+     * Avis de suppression (`suppressions.json`, à côté de `36note.json`) : ce que ce téléphone a
+     * supprimé, pour que la synchronisation avec le PC propage la suppression au lieu de recopier
+     * l'élément. Voir [Suppressions].
+     */
+    val suppressions = Suppressions(File(appContext.filesDir, Suppressions.NOM_FICHIER))
+
     init {
         _items.value = load()
+        suppressions.purger()
+        // Un arrêt brutal entre l'écriture d'un avis et celle de 36note.json laisse un avis pour
+        // un élément encore là : il n'est pas supprimé.
+        suppressions.retirer(_items.value.map { it.id })
         purgeExpired()
     }
 
@@ -70,9 +81,18 @@ class NotesRepository(context: Context) {
         }
     }
 
-    /** Efface réellement toutes les données, y compris la copie de secours. */
+    /**
+     * Efface réellement toutes les données, y compris la copie de secours.
+     *
+     * Un avis de suppression est d'abord écrit pour chaque élément (sinon la synchronisation
+     * suivante recopierait tout depuis le PC) ; `suppressions.json`, qui ne contient que des
+     * identifiants et des dates, n'est pas effacé.
+     */
     fun wipe() {
         saveJob?.cancel()
+        synchronized(verrouEcriture) {
+            suppressions.noter(_items.value.map { it.id }, Suppressions.ORIGINE_TELEPHONE)
+        }
         _items.value = emptyList()
         scope.launch {
             writeMutex.withLock {
@@ -116,6 +136,8 @@ class NotesRepository(context: Context) {
      */
     fun update(transform: (List<Item>) -> List<Item>) = synchronized(verrouEcriture) {
         _items.value = transform(_items.value)
+        // Un élément revenu (import d'une sauvegarde, synchronisation) n'est plus supprimé.
+        if (!suppressions.estVide()) suppressions.retirer(_items.value.map { it.id })
         scheduleSave()
     }
 
@@ -154,10 +176,18 @@ class NotesRepository(context: Context) {
         return result
     }
 
-    fun delete(id: String) {
+    /**
+     * Supprime l'élément [id] et ses descendants, et note un avis de suppression pour chacun
+     * ([origine] : [Suppressions.ORIGINE_TELEPHONE], [Suppressions.ORIGINE_PONT], ou
+     * [Suppressions.ORIGINE_SYNCHRO] pour une suppression reçue du PC, qui ne doit pas lui être
+     * renvoyée).
+     */
+    fun delete(id: String, origine: String = Suppressions.ORIGINE_TELEPHONE) = synchronized(verrouEcriture) {
         val toRemove = descendants(id).map { it.id }.toMutableSet()
         toRemove += id
+        val presents = _items.value.mapNotNullTo(HashSet()) { item -> item.id.takeIf { it in toRemove } }
         update { list -> list.filterNot { it.id in toRemove } }
+        suppressions.noter(presents, origine)
     }
 
     /** Supprime les notes temporaires arrivées à expiration. Retourne le nombre supprimé. */
@@ -170,7 +200,11 @@ class NotesRepository(context: Context) {
             ids += item.id
             if (item.isFolder) ids += descendants(item.id).map { it.id }
         }
-        update { list -> list.filterNot { it.id in ids } }
+        synchronized(verrouEcriture) {
+            val presents = _items.value.mapNotNullTo(HashSet()) { item -> item.id.takeIf { it in ids } }
+            update { list -> list.filterNot { it.id in ids } }
+            suppressions.noter(presents, Suppressions.ORIGINE_EXPIRATION)
+        }
         return expired.size
     }
 
