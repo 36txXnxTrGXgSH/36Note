@@ -142,6 +142,42 @@
             "empreinte": "34fea51bb9a5547c9e63e490700e806c8bc1e65d5ca293544802cdce26768a94"
         },
         {
+            "nom": "image-fraction-quelconque",
+            "description": "scale = f32 0x3F0973B4, écrit 0.53692171 : six écritures de 8 chiffres se relisent en ce f32 (0.53692171 … 0.53692176) ; D-023 donne 0.53692174. largeurTelephone = 611/1080 (0x3F10D463), écrit en double : 0.56574076.",
+            "entreeTexte": "{\"id\":\"image-fraction-quelconque\",\"title\":\"Photo\",\"imageIds\":[\"img-image-fraction-quelconque\"],\"blocks\":[{\"id\":\"b1\",\"type\":\"IMAGE\",\"text\":\"Légende\",\"image\":{\"id\":\"img-image-fraction-quelconque\",\"key\":\"QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWY=\",\"mime\":\"image/png\",\"width\":640,\"height\":480,\"version\":2,\"largeurPc\":320,\"scale\":0.53692171,\"largeurTelephone\":0.5657407641410828}}]}",
+            "entreeComplete": false,
+            "champsInconnus": false,
+            "formeCanonique": "{\"blocks\":[{\"alignement\":null,\"id\":\"b1\",\"image\":{\"height\":480,\"id\":\"img-image-fraction-quelconque\",\"key\":\"QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWY=\",\"largeurPc\":320,\"largeurTelephone\":0.56574076,\"mime\":\"image/png\",\"scale\":0.53692174,\"version\":2,\"width\":640},\"spans\":[],\"table\":null,\"text\":\"Légende\",\"type\":\"IMAGE\"}],\"colorIndex\":0,\"createdAt\":0,\"encrypted\":null,\"expiresAt\":null,\"id\":\"image-fraction-quelconque\",\"imageIds\":[\"img-image-fraction-quelconque\"],\"lock\":null,\"lockOwnerId\":null,\"parentId\":null,\"pinned\":false,\"position\":0,\"title\":\"Photo\",\"type\":\"NOTE\",\"updatedAt\":0}",
+            "empreinte": "1cb1e8acbca37ea910306d4936b5f26e054a53f5c3de083bcf3c54de92a5dd17"
+        },
+        {
+            "nom": "image-fractions-ecran",
+            "description": "scale = 907/1080 (0x3F56FE1B) écrit 0.83981482 → 0.83981484 ; largeurTelephone = 1013/1920 (0x3F071111) écrit 0.52760418 → 0.52760416 (écritures non uniques).",
+            "entreeTexte": "{\"id\":\"image-fractions-ecran\",\"title\":\"Photo\",\"imageIds\":[\"img-image-fractions-ecran\"],\"blocks\":[{\"id\":\"b1\",\"type\":\"IMAGE\",\"text\":\"Légende\",\"image\":{\"id\":\"img-image-fractions-ecran\",\"key\":\"QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWY=\",\"mime\":\"image/png\",\"width\":640,\"height\":480,\"version\":2,\"largeurPc\":320,\"scale\":0.83981482,\"largeurTelephone\":0.52760418}}]}",
+            "entreeComplete": false,
+            "champsInconnus": false,
+            "formeCanonique": "{\"blocks\":[{\"alignement\":null,\"id\":\"b1\",\"image\":{\"height\":480,\"id\":\"img-image-fractions-ecran\",\"key\":\"QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWY=\",\"largeurPc\":320,\"largeurTelephone\":0.52760416,\"mime\":\"image/png\",\"scale\":0.83981484,\"version\":2,\"width\":640},\"spans\":[],\"table\":null,\"text\":\"Légende\",\"type\":\"IMAGE\"}],\"colorIndex\":0,\"createdAt\":0,\"encrypted\":null,\"expiresAt\":null,\"id\":\"image-fractions-ecran\",\"imageIds\":[\"img-image-fractions-ecran\"],\"lock\":null,\"lockOwnerId\":null,\"parentId\":null,\"pinned\":false,\"position\":0,\"title\":\"Photo\",\"type\":\"NOTE\",\"updatedAt\":0}",
+            "empreinte": "0dfb792896d64b4f0a3fb6b7330ff9459eaa25e7e5ca8c004cad4c919609a52e"
+        },
+        {
+            "nom": "image-neuf-chiffres",
+            "description": "scale = f32 0x3DCCCCD3 : 9 chiffres significatifs, 0.100000046 ; largeurTelephone = 287/1080 (0x3E880F2C) écrit 0.26574076 → 0.26574075.",
+            "entreeTexte": "{\"id\":\"image-neuf-chiffres\",\"title\":\"Photo\",\"imageIds\":[\"img-image-neuf-chiffres\"],\"blocks\":[{\"id\":\"b1\",\"type\":\"IMAGE\",\"text\":\"Légende\",\"image\":{\"id\":\"img-image-neuf-chiffres\",\"key\":\"QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWY=\",\"mime\":\"image/png\",\"width\":640,\"height\":480,\"version\":2,\"largeurPc\":320,\"scale\":0.1000000461935997,\"largeurTelephone\":0.26574076}}]}",
+            "entreeComplete": false,
+            "champsInconnus": false,
+            "formeCanonique": "{\"blocks\":[{\"alignement\":null,\"id\":\"b1\",\"image\":{\"height\":480,\"id\":\"img-image-neuf-chiffres\",\"key\":\"QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWY=\",\"largeurPc\":320,\"largeurTelephone\":0.26574075,\"mime\":\"image/png\",\"scale\":0.100000046,\"version\":2,\"width\":640},\"spans\":[],\"table\":null,\"text\":\"Légende\",\"type\":\"IMAGE\"}],\"colorIndex\":0,\"createdAt\":0,\"encrypted\":null,\"expiresAt\":null,\"id\":\"image-neuf-chiffres\",\"imageIds\":[\"img-image-neuf-chiffres\"],\"lock\":null,\"lockOwnerId\":null,\"parentId\":null,\"pinned\":false,\"position\":0,\"title\":\"Photo\",\"type\":\"NOTE\",\"updatedAt\":0}",
+            "empreinte": "680a5e06e5988ef3b8988bd4d836752877e33eb2cbb0738671d25a508f0afcfb"
+        },
+        {
+            "nom": "image-egalite-au-pair",
+            "description": "Valeurs exactes 0.345703125 (0x3EB10000) et 0.126953125 (0x3E020000) : à 8 chiffres, égalité parfaite entre deux écritures qui se relisent toutes deux ; HALF_EVEN donne 0.34570312 et 0.12695312 (Display de Rust et un arrondi « au-dessus » donneraient 0.34570313 et 0.12695313).",
+            "entreeTexte": "{\"id\":\"image-egalite-au-pair\",\"title\":\"Photo\",\"imageIds\":[\"img-image-egalite-au-pair\"],\"blocks\":[{\"id\":\"b1\",\"type\":\"IMAGE\",\"text\":\"Légende\",\"image\":{\"id\":\"img-image-egalite-au-pair\",\"key\":\"QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWY=\",\"mime\":\"image/png\",\"width\":640,\"height\":480,\"version\":2,\"largeurPc\":320,\"scale\":0.345703125,\"largeurTelephone\":0.126953125}}]}",
+            "entreeComplete": false,
+            "champsInconnus": false,
+            "formeCanonique": "{\"blocks\":[{\"alignement\":null,\"id\":\"b1\",\"image\":{\"height\":480,\"id\":\"img-image-egalite-au-pair\",\"key\":\"QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWY=\",\"largeurPc\":320,\"largeurTelephone\":0.12695312,\"mime\":\"image/png\",\"scale\":0.34570312,\"version\":2,\"width\":640},\"spans\":[],\"table\":null,\"text\":\"Légende\",\"type\":\"IMAGE\"}],\"colorIndex\":0,\"createdAt\":0,\"encrypted\":null,\"expiresAt\":null,\"id\":\"image-egalite-au-pair\",\"imageIds\":[\"img-image-egalite-au-pair\"],\"lock\":null,\"lockOwnerId\":null,\"parentId\":null,\"pinned\":false,\"position\":0,\"title\":\"Photo\",\"type\":\"NOTE\",\"updatedAt\":0}",
+            "empreinte": "da3ce7c9503fce54092fd1401463bdcdfe94929d6da608de00f03c59ffb2e18f"
+        },
+        {
             "nom": "rotation-image",
             "description": "Comme image-0-35 mais version 3 (une rotation) : empreinte différente ; les octets de l'image n'entrent pas dans l'empreinte.",
             "entreeTexte": "{\"id\":\"image-0-35\",\"title\":\"Photo\",\"imageIds\":[\"img-image-0-35\"],\"blocks\":[{\"id\":\"b1\",\"type\":\"IMAGE\",\"text\":\"Légende\",\"image\":{\"id\":\"img-image-0-35\",\"key\":\"QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWY=\",\"mime\":\"image/png\",\"width\":640,\"height\":480,\"version\":3,\"largeurPc\":320,\"scale\":0.35,\"largeurTelephone\":0.5}}]}",
@@ -239,6 +275,15 @@
             "champsInconnus": true,
             "formeCanonique": "{\"blocks\":[],\"champFutur\":{\"Beta\":true,\"alpha\":null,\"grand\":9007199254740993,\"negatif\":-42,\"tresGrand\":18446744073709551615,\"zeta\":[3,2.5,100,0,0.1]},\"colorIndex\":0,\"createdAt\":0,\"encrypted\":null,\"expiresAt\":null,\"id\":\"champs-inconnus\",\"imageIds\":[],\"lock\":null,\"lockOwnerId\":null,\"parentId\":null,\"pinned\":false,\"position\":0,\"title\":\"Venue d'une version future\",\"triCles\":{\"\":7,\"Zoo\":3,\"zebra\":2,\"zèbre\":1,\"é\":4,\"｡\":6,\"😀\":5},\"type\":\"NOTE\",\"updatedAt\":0,\"étiquettes\":[\"été\",\"\\u0007cloche\"]}",
             "empreinte": "2077e57de54e079f2cbddff105f5ec42c258e9ddb74523bd27c16417de3b7be7"
+        },
+        {
+            "nom": "champs-inconnus-f64",
+            "description": "Champ inconnu à nombres f64 « quelconques » (D-023) : 0.30000000000000003 → 0.30000000000000004, 0.38461538461538461 → 0.38461538461538464 (six écritures de 17 chiffres possibles), 0.14285714285714284 → 0.14285714285714285, et 1125899906842624.25 (valeur exacte) → 1125899906842624.2 : égalité au pair à 17 chiffres (Display écrirait …624.3).",
+            "entreeTexte": "{\"id\":\"champs-inconnus-f64\",\"parentId\":null,\"type\":\"NOTE\",\"title\":\"Mesures d'une version future\",\"colorIndex\":0,\"createdAt\":0,\"updatedAt\":0,\"expiresAt\":null,\"blocks\":[],\"encrypted\":null,\"lockOwnerId\":null,\"lock\":null,\"pinned\":false,\"openedAt\":0,\"position\":0,\"imageIds\":[],\"mesures\":[0.30000000000000003,0.38461538461538461,0.14285714285714284,1125899906842624.25]}",
+            "entreeComplete": true,
+            "champsInconnus": true,
+            "formeCanonique": "{\"blocks\":[],\"colorIndex\":0,\"createdAt\":0,\"encrypted\":null,\"expiresAt\":null,\"id\":\"champs-inconnus-f64\",\"imageIds\":[],\"lock\":null,\"lockOwnerId\":null,\"mesures\":[0.30000000000000004,0.38461538461538464,0.14285714285714285,1125899906842624.2],\"parentId\":null,\"pinned\":false,\"position\":0,\"title\":\"Mesures d'une version future\",\"type\":\"NOTE\",\"updatedAt\":0}",
+            "empreinte": "c37d8a01b1ac51f23330ef3dc40d8e2167d664c13787e84b63b11749430c5eb3"
         },
         {
             "nom": "champs-inconnus-imbriques",

@@ -5,6 +5,7 @@ import java.math.BigInteger
 import java.math.MathContext
 import java.math.RoundingMode
 import java.security.MessageDigest
+import kotlin.math.abs
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -165,45 +166,62 @@ object Empreinte {
     }
 
     /**
-     * Plus courte écriture décimale qui se relit en le même `Float`, sans exposant, sans zéro
-     * final ni point final ; `-0` donne `0`, une valeur non finie `null`.
+     * Écriture canonique d'un `Float` (D-023 du dépôt Windows) : pour n = 1 à 9, la valeur binaire
+     * **exacte** arrondie à n chiffres significatifs au plus proche, égalité au pair (HALF_EVEN) ;
+     * on retient le premier n dont le décimal se relit en le même `Float`. Écrite sans exposant,
+     * sans zéro final ni point final ; `-0` donne `0`, une valeur non finie `null`.
      *
-     * Calculée ici plutôt que par `Float.toString()` : celui-ci écrit `1.0E-5` (à normaliser) et
-     * n'est la plus courte écriture garantie que depuis Java 19 — le téléphone a sa propre
-     * bibliothèque.
+     * Jamais `Float.toString()` : son écriture n'est garantie ni la plus courte (avant Java 19,
+     * et la bibliothèque du téléphone est la sienne) ni, à longueur égale, la même que celle du
+     * PC — plusieurs écritures de longueur minimale se relisent souvent en la même valeur.
      */
     fun plusCourt(valeur: Float): String {
         if (!valeur.isFinite()) return "null"
         if (valeur == 0f) return "0"
-        return plusCourt(BigDecimal(valeur.toDouble()), 9) { it.toFloat() == valeur }
+        val a = abs(valeur)
+        val bas = BigDecimal(Math.nextDown(a).toDouble())
+        val haut = Math.nextUp(a).takeIf { it.isFinite() }?.let { BigDecimal(it.toDouble()) }
+        return canonique(valeur < 0, BigDecimal(a.toDouble()), bas, haut, a.toRawBits() and 1 == 0, 9)
     }
 
-    /** Comme [plusCourt] pour un `Double`. */
+    /** Comme [plusCourt] pour un `Double` (n de 1 à 17). */
     fun plusCourt(valeur: Double): String {
         if (!valeur.isFinite()) return "null"
         if (valeur == 0.0) return "0"
-        return plusCourt(BigDecimal(valeur), 17) { it.toDouble() == valeur }
+        val a = abs(valeur)
+        val bas = BigDecimal(Math.nextDown(a))
+        val haut = Math.nextUp(a).takeIf { it.isFinite() }?.let { BigDecimal(it) }
+        return canonique(valeur < 0, BigDecimal(a), bas, haut, a.toRawBits() and 1L == 0L, 17)
     }
 
+    private val DEMI = BigDecimal("0.5")
+
     /**
-     * Parmi les écritures à `p` chiffres significatifs (p croissant) qui se relisent en la valeur
-     * ([relue], lecture correctement arrondie de `String.toFloat` / `toDouble`), la plus proche de
-     * la valeur exacte. Les voisines de l'arrondi sont essayées aussi : près d'une puissance de
-     * deux, l'intervalle de relecture n'est pas centré sur la valeur.
+     * [exact] : valeur absolue exacte ; [bas] / [haut] : flottants voisins (exacts, [haut] nul
+     * après le plus grand fini) ; [pair] : mantisse paire.
+     *
+     * La relecture est faite en arithmétique exacte plutôt que par `String.toFloat()` : un décimal
+     * se relit en la valeur s'il est strictement entre les milieux qui la séparent de ses voisins,
+     * ou sur l'un d'eux quand la mantisse est paire (arrondi au pair de la lecture). C'est la
+     * définition de la lecture correctement arrondie, sans dépendre de celle du téléphone.
      */
-    private fun plusCourt(exact: BigDecimal, maxChiffres: Int, relue: (String) -> Boolean): String {
-        for (p in 1..maxChiffres) {
-            val arrondi = exact.round(MathContext(p, RoundingMode.HALF_EVEN))
-            val pas = BigDecimal.ONE.scaleByPowerOfTen(arrondi.precision() - arrondi.scale() - p)
-            val candidats = listOf(arrondi, arrondi - pas, arrondi + pas)
-                .filter { it.signum() != 0 && it.round(MathContext(p, RoundingMode.HALF_EVEN)).compareTo(it) == 0 }
-                .map { it.stripTrailingZeros().toPlainString() }
-                .filter(relue)
-            if (candidats.isNotEmpty()) {
-                return candidats.minWith(compareBy { (BigDecimal(it) - exact).abs() })
+    private fun canonique(
+        negatif: Boolean, exact: BigDecimal, bas: BigDecimal, haut: BigDecimal?, pair: Boolean, maxChiffres: Int,
+    ): String {
+        val borneBas = (exact + bas).multiply(DEMI)
+        val borneHaut = if (haut != null) (exact + haut).multiply(DEMI) else exact + (exact - bas).multiply(DEMI)
+        for (n in 1..maxChiffres) {
+            val arrondi = exact.round(MathContext(n, RoundingMode.HALF_EVEN))
+            val dessous = arrondi.compareTo(borneBas)
+            val dessus = arrondi.compareTo(borneHaut)
+            val relue = (dessous > 0 && dessus < 0) || (pair && (dessous == 0 || dessus == 0))
+            if (relue) {
+                val texte = arrondi.stripTrailingZeros().toPlainString()
+                return if (negatif) "-$texte" else texte
             }
         }
         // Inatteignable : 9 (Float) ou 17 (Double) chiffres se relisent toujours.
-        return exact.stripTrailingZeros().toPlainString()
+        val texte = exact.round(MathContext(maxChiffres, RoundingMode.HALF_EVEN)).stripTrailingZeros().toPlainString()
+        return if (negatif) "-$texte" else texte
     }
 }

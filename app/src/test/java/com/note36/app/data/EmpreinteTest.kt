@@ -2,6 +2,8 @@ package com.note36.app.data
 
 import androidx.test.core.app.ApplicationProvider
 import java.math.BigDecimal
+import java.math.MathContext
+import java.math.RoundingMode
 import java.util.Random
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -44,7 +46,7 @@ class EmpreinteTest {
     @Test
     fun `les vecteurs de Windows sont reproduits exactement`() {
         val cas = vecteurs()
-        assertEquals(27, cas.size)
+        assertEquals(32, cas.size)
         val parNom = mutableMapOf<String, String>()
         var parItem = 0
         var parArbre = 0
@@ -74,7 +76,7 @@ class EmpreinteTest {
             }
             assertTrue("cas $nom en double", parNom.put(nom, empreinte) == null)
         }
-        assertEquals(25, parItem)
+        assertEquals(29, parItem)
         assertTrue(parArbre >= 3)
     }
 
@@ -162,28 +164,71 @@ class EmpreinteTest {
             }
     }
 
+    /** D-023 : mêmes valeurs que le test `ecrire_f32_selon_d023` du dépôt Windows. */
+    @Test
+    fun `flottants quelconques selon D-023`() {
+        mapOf(
+            0x3F0973B4 to "0.53692174", // six écritures de 8 chiffres se relisent : la plus proche
+            0x3F10D463 to "0.56574076", // 611 / 1080
+            0x3F56FE1B to "0.83981484", // 907 / 1080
+            0x3F071111 to "0.52760416", // 1013 / 1920
+            0x3E880F2C to "0.26574075", // 287 / 1080
+            0x3DCCCCD3 to "0.100000046", // 9 chiffres significatifs
+            0x3EB10000 to "0.34570312", // 0.345703125 exactement : égalité, chiffre pair
+            0x3E020000 to "0.12695312", // 0.126953125 exactement
+            0x3D040000 to "0.032226562", // 0.0322265625 exactement
+            0x00000001 to "0.000000000000000000000000000000000000000000001",
+            0x7F7FFFFF to "340282350000000000000000000000000000000",
+            0xBF0973B4.toInt() to "-0.53692174",
+        ).forEach { (bits, attendu) ->
+            assertEquals("0x${Integer.toHexString(bits)}", attendu, Empreinte.plusCourt(Float.fromBits(bits)))
+        }
+        assertEquals("0.56574076", Empreinte.plusCourt(611f / 1080f))
+        // Littéraux d'entrée des vecteurs : une autre écriture que la canonique.
+        mapOf("0.53692171" to "0.53692174", "0.83981482" to "0.83981484", "0.52760418" to "0.52760416",
+            "0.26574076" to "0.26574075", "0.345703125" to "0.34570312")
+            .forEach { (litteral, attendu) ->
+                assertEquals(litteral, attendu, Empreinte.ecrireNombre(litteral, flottants = true))
+            }
+        mapOf("0.30000000000000003" to "0.30000000000000004", "0.38461538461538461" to "0.38461538461538464",
+            "0.14285714285714284" to "0.14285714285714285", "1125899906842624.25" to "1125899906842624.2",
+            "1125899906842624.75" to "1125899906842624.8", "-2.5" to "-2.5")
+            .forEach { (litteral, attendu) ->
+                assertEquals(litteral, attendu, Empreinte.ecrireNombre(litteral, flottants = false))
+            }
+        assertEquals("0." + "0".repeat(323) + "5", Empreinte.plusCourt(Double.fromBits(1L)))
+    }
+
     /**
-     * Sur la JVM des tests (Java 21), `Float.toString` et `Double.toString` donnent la plus
-     * courte écriture : notre calcul, qui n'en dépend pas (le téléphone a sa propre
-     * bibliothèque), doit tomber d'accord avec eux.
+     * La relecture exacte (milieux entre voisins) de [Empreinte.plusCourt] doit donner le même
+     * résultat que D-023 appliquée avec la lecture de la JVM des tests (Java 21, correctement
+     * arrondie) : premier n dont l'arrondi HALF_EVEN de la valeur exacte se relit par `toFloat`.
      */
     @Test
-    fun `plus courte ecriture identique a celle de Java 21`() {
-        fun normalise(s: String) = BigDecimal(s).stripTrailingZeros().toPlainString()
+    fun `relecture exacte identique a la lecture de Java 21`() {
+        fun d023(exact: BigDecimal, max: Int, relue: (String) -> Boolean): String {
+            for (n in 1..max) {
+                val texte = exact.round(MathContext(n, RoundingMode.HALF_EVEN)).stripTrailingZeros().toPlainString()
+                if (relue(texte)) return texte
+            }
+            error("aucune écriture")
+        }
         val hasard = Random(36)
         repeat(20_000) {
             val f = Float.fromBits(hasard.nextInt())
             if (f.isFinite() && f != 0f) {
-                assertEquals("float ${f.toRawBits()}", normalise(f.toString()), Empreinte.plusCourt(f))
+                val attendu = d023(BigDecimal(f.toDouble()), 9) { it.toFloat() == f }
+                assertEquals("float ${f.toRawBits()}", attendu, Empreinte.plusCourt(f))
             }
             val d = Double.fromBits(hasard.nextLong())
             if (d.isFinite() && d != 0.0) {
-                assertEquals("double ${d.toRawBits()}", normalise(d.toString()), Empreinte.plusCourt(d))
+                val attendu = d023(BigDecimal(d), 17) { it.toDouble() == d }
+                assertEquals("double ${d.toRawBits()}", attendu, Empreinte.plusCourt(d))
             }
         }
         for (k in 1..2_000) {
             val f = k / 1000f
-            assertEquals("$k/1000", normalise(f.toString()), Empreinte.plusCourt(f))
+            assertEquals("$k/1000", d023(BigDecimal(f.toDouble()), 9) { it.toFloat() == f }, Empreinte.plusCourt(f))
         }
     }
 
