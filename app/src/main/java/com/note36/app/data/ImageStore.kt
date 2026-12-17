@@ -152,6 +152,29 @@ object ImageStore {
         false
     }
 
+    /**
+     * Pose ou **remplace** une image reçue chiffrée d'une synchronisation (rotation faite sur le
+     * PC : même identifiant, contenu nouveau). Écriture atomique : fichier temporaire puis
+     * renommage, l'ancienne image reste intacte en cas d'échec.
+     */
+    fun remplacerChiffre(context: Context, id: String, contenuChiffre: String): Boolean = try {
+        val cible = fichier(context, id)
+        cible.parentFile?.mkdirs()
+        val temporaire = File.createTempFile("$id-", ".tmp", cible.parentFile)
+        temporaire.writeText(contenuChiffre)
+        if (!temporaire.renameTo(cible)) {
+            cible.delete()
+            if (!temporaire.renameTo(cible)) {
+                temporaire.delete()
+                error("renommage impossible")
+            }
+        }
+        true
+    } catch (t: Throwable) {
+        Log.e(TAG, "Remplacement de l'image $id impossible", t)
+        false
+    }
+
     /** Contenu chiffré tel qu'il est sur le disque, pour l'export. `null` si le fichier manque. */
     fun lireChiffre(context: Context, id: String): String? = try {
         val f = fichier(context, id)

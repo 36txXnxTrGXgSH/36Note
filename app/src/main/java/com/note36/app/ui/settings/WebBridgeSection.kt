@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -21,6 +22,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -50,6 +54,8 @@ fun WebBridgeSection(viewModel: NotesViewModel) {
     val context = LocalContext.current
     val etat by WebBridge.etat.collectAsState()
     val webEdit by viewModel.webEdit.collectAsState()
+    val syncReseau by viewModel.syncReseau.collectAsState()
+    var confirmerSyncReseau by remember { mutableStateOf(false) }
 
     val notificationPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -178,6 +184,43 @@ fun WebBridgeSection(viewModel: NotesViewModel) {
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )
+
+    // Synchronisation avec 36Note pour Windows (D-004) : par défaut, seul le câble USB
+    // (`adb forward`, connexion venue du téléphone lui-même) y a accès.
+    SwitchRowPont(
+        label = "Autoriser la synchronisation par le Wi-Fi ou le Bluetooth",
+        checked = syncReseau,
+        onChange = { actif -> if (actif) confirmerSyncReseau = true else viewModel.setSyncReseau(false) }
+    )
+    Text(
+        if (syncReseau) "36Note pour Windows peut synchroniser toute la base par n'importe quelle liaison."
+        else "La synchronisation avec 36Note pour Windows passe uniquement par le câble USB.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+    if (confirmerSyncReseau) {
+        AlertDialog(
+            onDismissRequest = { confirmerSyncReseau = false },
+            title = { Text("Synchroniser hors du câble USB ?") },
+            text = {
+                Text(
+                    "La synchronisation transporte toute la base, et la liaison n'est pas " +
+                        "chiffrée : sur un Wi-Fi partagé, une autre machine du réseau pourrait lire " +
+                        "toutes les notes non protégées. Les éléments protégés, eux, voyagent " +
+                        "toujours chiffrés. Le câble USB reste la liaison la plus sûre."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.setSyncReseau(true)
+                    confirmerSyncReseau = false
+                }) { Text("Autoriser") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmerSyncReseau = false }) { Text("Annuler") }
+            }
+        )
+    }
 
     // ---------------------------------------------------------------- avertissements
 

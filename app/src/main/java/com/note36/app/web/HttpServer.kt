@@ -4,6 +4,7 @@ import android.util.Log
 import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
@@ -20,9 +21,17 @@ data class HttpRequest(
     val path: String,
     val query: Map<String, String>,
     val headers: Map<String, String>,
-    val body: ByteArray
+    val body: ByteArray,
+    /** Adresse de la machine qui a ouvert la connexion (`null` hors serveur, dans les tests). */
+    val distante: InetAddress? = null
 ) {
     val bodyText: String get() = String(body, Charsets.UTF_8)
+
+    /**
+     * La connexion vient-elle du téléphone lui-même ? C'est le cas du câble USB avec
+     * `adb forward` : le démon adb du téléphone se connecte à `127.0.0.1`.
+     */
+    val depuisBoucleLocale: Boolean get() = distante?.isLoopbackAddress == true
     fun header(name: String): String? = headers[name.lowercase()]
 }
 
@@ -269,8 +278,13 @@ class HttpServer(
 
         // `-1` passait le test « trop gros » et faisait lever `ByteArray(-1)`.
         val taille = headers["content-length"]?.toIntOrNull() ?: 0
-        // L'envoi d'une image garde sa résolution d'origine (1.24) : plafond relevé pour lui seul.
-        val plafond = if (cible.substringBefore('?') == "/api/image") CORPS_MAX_IMAGE else CORPS_MAX
+        // L'envoi d'une image garde sa résolution d'origine (1.24) : plafond relevé pour lui seul,
+        // et pour l'application d'une synchronisation, qui transporte des images chiffrées.
+        val plafond = when (cible.substringBefore('?')) {
+            "/api/image" -> CORPS_MAX_IMAGE
+            "/api/sync/appliquer" -> CORPS_MAX_SYNC
+            else -> CORPS_MAX
+        }
         if (taille < 0 || taille > plafond) return null
         val corps = ByteArray(taille)
         var lus = 0
@@ -284,7 +298,7 @@ class HttpServer(
         val separateur = cible.indexOf('?')
         val chemin = if (separateur >= 0) cible.substring(0, separateur) else cible
         val query = if (separateur >= 0) decouperQuery(cible.substring(separateur + 1)) else emptyMap()
-        return HttpRequest(method, decoder(chemin), query, headers, corps)
+        return HttpRequest(method, decoder(chemin), query, headers, corps, client.inetAddress)
     }
 
     private fun lireLigne(entree: InputStream): String? {
@@ -401,5 +415,12 @@ class HttpServer(
          * (`ImageStore.OCTETS_MAX`) une fois en base64 dans du JSON. Au-delà, la page réencode.
          */
         const val CORPS_MAX_IMAGE = 24 * 1024 * 1024
+
+        /**
+         * Corps maximal d'une application de synchronisation (`/api/sync/appliquer`) : 32 Mo,
+         * de quoi porter une image de 16 Mo chiffrée (base64) avec les éléments qui la citent.
+         * Le PC envoie ses images une à une au-delà.
+         */
+        const val CORPS_MAX_SYNC = 32 * 1024 * 1024
     }
 }

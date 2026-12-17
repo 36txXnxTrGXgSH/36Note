@@ -421,15 +421,74 @@ Téléphone : plantage en tapant dans une liste (`offset(n) is out of bounds`). 
 plaçaient avec la mise en page de l'image précédente, qui décrit l'ancien texte ; les positions
 sont désormais bornées à `layoutInput.text.length`. Test : `PageWordRenduTest` (taper puis effacer).
 
+## Synchronisation avec 36Note pour Windows — `/api/sync/…` (`SyncApi.kt`)
+Le reste du pont montre des notes **à lire** ; ces adresses échangent les éléments **tels qu'ils
+sont stockés** dans `36note.json`, pour que 36Note pour Windows synchronise toute la base
+(décisions D-004 à D-006 du dépôt Windows, fiche FR-081). Les décisions se prennent par
+**empreinte** (`data/Empreinte.kt`, SHA-256 du JSON canonique sans `openedAt`, mêmes vecteurs que
+Rust), jamais par date.
+
+**Qui peut appeler** (`WebRouter`, dans cet ordre) :
+1. connexion venue du téléphone lui-même (`HttpRequest.depuisBoucleLocale`, c'est le câble USB
+   avec `adb forward tcp:… tcp:…`), **ou** réglage « Autoriser la synchronisation par le Wi-Fi ou
+   le Bluetooth » (`Settings.syncReseau`, désactivé par défaut, fenêtre d'avertissement à
+   l'activation) — sinon 403, **avant** le contrôle du jeton ;
+2. jeton d'appairage (`X-36-Jeton`) — sinon 401 ;
+3. pour `appliquer` : réglage « modification depuis le PC » (403) et `application/json` (415).
+
+| Adresse | Réponse |
+|---|---|
+| `GET /api/sync/etat` | `{api: 1, appareil, version, elements: [{id, empreinte, modifie}], suppressions: [{id, supprimeLe, origine}]}` — aucun titre, aucun contenu. `appareil` : UUID tiré une fois (`Settings.identifiantAppareil`). |
+| `POST /api/sync/lire {ids}` | `{elements: [Item tel que stocké], absents: [ids]}` ; 500 identifiants au plus. Une note protégée part **chiffrée** (`encrypted`, `blocks` vide), même coffre ouvert. |
+| `GET /api/sync/image?id=` | le fichier `.img` tel quel (texte base64 chiffré) ; 404 s'il manque. |
+| `POST /api/sync/appliquer` | voir ci-dessous. |
+
+`appliquer` reçoit `{ecrire: [{item, empreinteAttendue | null}], supprimer: [{id,
+empreinteAttendue}], images: {id: contenu}}` (500 entrées au plus par liste, corps jusqu'à 32 Mo :
+`HttpServer.CORPS_MAX_SYNC`) et rend `{ecrits, supprimes, images}`, chacun
+`[{id, statut, empreinte?, erreur?}]` (`empreinte` : celle de l'élément sur le téléphone après coup).
+- La requête entière est refusée (400) si elle est mal formée : identifiant hors
+  `[A-Za-z0-9-]{1,64}`, empreinte qui n'est pas 64 caractères hexadécimaux, même élément deux fois
+  ou à la fois écrit et supprimé, suppression sans empreinte attendue.
+- Un élément illisible par le sérialiseur du modèle, ou hors des bornes de `WebApi` (titre,
+  blocs, tableaux), ou **protégé mais envoyé en clair** (`lockOwnerId` avec des `blocks`) : 400
+  pour lui seul.
+- Le chiffrement en attente est écrit d'abord (`NoteAccess.flushPendingEncrypt`), puis tout est
+  décidé **sous le verrou d'écriture** du dépôt (`NotesRepository.appliquerSynchro`) et appliqué en
+  **une** mutation :
+  - écriture : 200 si l'élément est déjà dans cet état ; sinon 409 si `empreinteAttendue` est
+    `null` et que l'élément existe, ou si l'empreinte actuelle diffère de l'attendue (ou que
+    l'élément manque) ; sinon écrite ;
+  - suppression : 200 si l'élément est déjà absent ; 409 si l'empreinte diffère ; sinon supprimé,
+    avis d'origine `synchro` (`Suppressions.ORIGINE_SYNCHRO` : il ne sera pas renvoyé au PC) ;
+  - puis, jusqu'à stabilité : 409 pour un dossier supprimé qui garderait un enfant (le PC doit
+    nommer tout le contenu), pour une écriture dont le parent manque ou n'est pas un dossier, et
+    pour un cycle.
+- Après : `forgetContent` des éléments écrits (le cache déchiffré servirait l'ancien contenu),
+  `forget` d'un élément dont le `lock` a changé et des supprimés ; fichiers d'images que plus rien
+  ne cite effacés.
+- Images : acceptées seulement si un élément écrit (ou déjà à jour) de la même requête les cite
+  (`imageIds` ou blocs), sinon 409 ; base64 d'au moins 28 octets (IV + étiquette), sinon 400 ;
+  posées si absentes (`reposerChiffre`), **remplacées** si le contenu diffère (`remplacerChiffre`,
+  temporaire puis renommage : rotation faite sur le PC).
+
+Ce que ces adresses ne font pas : aucun mot de passe ne circule, aucun contenu n'est déchiffré
+par le pont, rien ne se règle depuis le PC.
+
 ## Tests
 
-`app/src/test/java/com/note36/app/web/` — 43 tests.
+`app/src/test/java/com/note36/app/web/` — 57 tests.
 
 - **`PontWebTest`** (42) : serveur réellement démarré sur une prise, requêtes HTTP réelles.
   Autorisation, DNS rebinding, type de contenu, notes protégées dans les deux sens (y compris le
   fait qu'un coffre fermé ne laisse **pas** lister ce qu'il contient), conflit 409, lecture seule,
   bornes, injection d'en-tête, report de la mise en forme, connexions muettes, en-têtes de
   sécurité, étiquetage des interfaces.
+- **`SyncPontTest`** (14) : `/api/sync/…` — refus hors `127.0.0.1` sans le réglage (avant le
+  jeton), jeton exigé, lecture et écriture refusées sans JSON ou sans le réglage de modification,
+  manifeste sans titre, note protégée jamais déchiffrée, 409 par empreinte, suppressions
+  (avis `synchro`, dossier non vidé, parent absent), élément protégé en clair refusé, images
+  posées, remplacées et nettoyées, requêtes mal formées.
 - **`PontWebNavigateurTest`** (1) : un **vrai Chromium** piloté par Playwright, contre le vrai
   serveur Kotlin. Appairage, ouverture d'une note, modification, enregistrement, et vérification
   qu'un coffre fermé ne fuit nulle part dans la page. Depuis la 1.4, il vérifie aussi qu'une

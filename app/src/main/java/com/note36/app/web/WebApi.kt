@@ -904,7 +904,8 @@ class WebApi(context: Context) {
     private fun nettoyerTitre(brut: String): String =
         brut.filter { it >= ' ' || it == '\t' }.trim().take(TITRE_MAX)
 
-    private companion object {
+    /** Bornes de ce qui vient du réseau ; reprises par [SyncApi]. */
+    internal companion object {
         const val BLOCS_MAX = 2_000
         const val TEXTE_MAX = 200_000
         const val LIGNES_MAX = 5_000

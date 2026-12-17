@@ -1,0 +1,372 @@
+package com.note36.app.web
+
+import androidx.test.core.app.ApplicationProvider
+import com.note36.app.Note36App
+import com.note36.app.data.Block
+import com.note36.app.data.BlockType
+import com.note36.app.data.Crypto
+import com.note36.app.data.Empreinte
+import com.note36.app.data.ImageStore
+import com.note36.app.data.Item
+import com.note36.app.data.ItemType
+import com.note36.app.data.Suppressions
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.int
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.DataOutputStream
+import java.net.HttpURLConnection
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.URL
+
+/**
+ * Adresses `/api/sync/…` du pont (fiche FR-081 du dépôt Windows), interrogées comme
+ * [PontWebTest] par de vraies requêtes HTTP sur `127.0.0.1` — c'est-à-dire comme le câble USB
+ * avec `adb forward`. Les refus « venus du réseau » sont vérifiés en appelant le routeur avec une
+ * adresse distante posée à la main. Toutes les données sont inventées.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33])
+class SyncPontTest {
+
+    private lateinit var app: Note36App
+    private lateinit var appairage: Pairing
+    private lateinit var routeur: WebRouter
+    private var serveur: HttpServer? = null
+    private var port = 0
+    private var jeton: String = ""
+    private val lecteur = Json { ignoreUnknownKeys = true }
+
+    @Before
+    fun setUp() {
+        app = ApplicationProvider.getApplicationContext()
+        port = ServerSocket(0).use { it.localPort }
+        appairage = Pairing()
+        routeur = WebRouter(app, appairage)
+        serveur = HttpServer(port) { routeur.traiter(it) }.also { it.start() }
+        jeton = appairage.appairer(appairage.code, "PC test").orEmpty()
+        assertTrue(jeton.isNotEmpty())
+    }
+
+    @After
+    fun tearDown() {
+        serveur?.stop()
+        serveur = null
+    }
+
+    // ------------------------------------------------------------ qui peut appeler
+
+    private fun depuis(adresse: String, avecJeton: Boolean = true): Int {
+        val entetes = buildMap {
+            put("host", "192.168.1.5:$port")
+            if (avecJeton) put("x-36-jeton", jeton)
+        }
+        val requete = HttpRequest("GET", "/api/sync/etat", emptyMap(), entetes, ByteArray(0), InetAddress.getByName(adresse))
+        return routeur.traiter(requete).status
+    }
+
+    @Test
+    fun `hors du cable USB, la synchronisation est refusee par defaut`() {
+        assertFalse(app.settings.syncReseau.value)
+        assertEquals(403, depuis("192.168.1.20"))
+        // Même sans jeton : le refus passe avant, rien n'est appris de l'appairage.
+        assertEquals(403, depuis("192.168.1.20", avecJeton = false))
+        assertEquals(200, depuis("127.0.0.1"))
+        // Le reste du pont, lui, reste ouvert au réseau.
+        val arbre = HttpRequest("GET", "/api/arbre", emptyMap(), mapOf("host" to "192.168.1.5", "x-36-jeton" to jeton),
+            ByteArray(0), InetAddress.getByName("192.168.1.20"))
+        assertEquals(200, routeur.traiter(arbre).status)
+    }
+
+    @Test
+    fun `le reglage ouvre la synchronisation au reseau, jeton toujours exige`() {
+        app.settings.setSyncReseau(true)
+        assertEquals(200, depuis("192.168.1.20"))
+        assertEquals(401, depuis("192.168.1.20", avecJeton = false))
+    }
+
+    @Test
+    fun `sans jeton, rien ne sort`() {
+        creerNote("Courses", "lait")
+        val (statut, corps) = get("/api/sync/etat", avecJeton = false)
+        assertEquals(401, statut)
+        assertFalse(corps.contains("empreinte"))
+        assertEquals(401, post("/api/sync/lire", """{"ids":[]}""", avecJeton = false).first)
+    }
+
+    @Test
+    fun `les ecritures exigent du JSON et le reglage de modification`() {
+        assertEquals(415, post("/api/sync/appliquer", "{}", type = "text/plain").first)
+        assertEquals(405, get("/api/sync/appliquer").first)
+        app.settings.setWebEdit(false)
+        assertEquals(403, post("/api/sync/appliquer", "{}").first)
+    }
+
+    // ------------------------------------------------------------ lecture
+
+    @Test
+    fun `l'etat donne identifiants, empreintes et avis, sans titre ni contenu`() {
+        val note = creerNote("Titre confidentiel", "texte confidentiel")
+        val partie = creerNote("Partie", "")
+        app.repository.delete(partie.id)
+        val (statut, corps) = get("/api/sync/etat")
+        assertEquals(200, statut)
+        assertFalse(corps.contains("confidentiel"))
+        val etat = lecteur.parseToJsonElement(corps).jsonObject
+        assertEquals(1, etat.getValue("api").jsonPrimitive.int)
+        assertEquals(app.settings.identifiantAppareil(), etat.getValue("appareil").jsonPrimitive.content)
+        val element = etat.getValue("elements").jsonArray.map { it.jsonObject }
+            .single { it.getValue("id").jsonPrimitive.content == note.id }
+        assertEquals(setOf("id", "empreinte", "modifie"), element.keys)
+        assertEquals(Empreinte.de(app.repository.find(note.id)!!), element.getValue("empreinte").jsonPrimitive.content)
+        val avis = etat.getValue("suppressions").jsonArray.map { it.jsonObject }
+            .single { it.getValue("id").jsonPrimitive.content == partie.id }
+        assertEquals(Suppressions.ORIGINE_TELEPHONE, avis.getValue("origine").jsonPrimitive.content)
+    }
+
+    @Test
+    fun `lire rend les elements tels que stockes, une note protegee toujours chiffree`() {
+        val (cle, coffre, secrete) = coffre("contenu secret")
+        // Même coffre ouvert sur le téléphone : la synchronisation ne déchiffre jamais.
+        app.access.open(coffre.id, cle)
+        val ordinaire = creerNote("Ordinaire", "bonjour")
+        val (statut, corps) = post(
+            "/api/sync/lire", """{"ids":["${secrete.id}","${ordinaire.id}","absente-1"]}"""
+        )
+        assertEquals(200, statut)
+        assertFalse("Aucun texte déchiffré ne doit partir", corps.contains("contenu secret"))
+        val reponse = lecteur.parseToJsonElement(corps).jsonObject
+        val elements = reponse.getValue("elements").jsonArray.map {
+            app.repository.json.decodeFromJsonElement(Item.serializer(), it)
+        }
+        assertEquals(app.repository.find(secrete.id), elements.first { it.id == secrete.id })
+        assertNotNull(elements.first { it.id == secrete.id }.encrypted)
+        assertTrue(elements.first { it.id == secrete.id }.blocks.isEmpty())
+        assertEquals("bonjour", elements.first { it.id == ordinaire.id }.blocks.single().text)
+        assertEquals("absente-1", reponse.getValue("absents").jsonArray.single().jsonPrimitive.content)
+        assertEquals(400, post("/api/sync/lire", """{"ids":["../36note"]}""").first)
+    }
+
+    @Test
+    fun `l'image est servie telle quelle, et un identifiant douteux est refuse`() {
+        ImageStore.fichier(app, "img-1").also { it.parentFile?.mkdirs() }.writeText("CHIFFRE-TEL-QUEL")
+        assertEquals(200 to "CHIFFRE-TEL-QUEL", get("/api/sync/image?id=img-1"))
+        assertEquals(404, get("/api/sync/image?id=img-2").first)
+        assertEquals(400, get("/api/sync/image?id=..%2F36note").first)
+    }
+
+    // ------------------------------------------------------------ écriture
+
+    @Test
+    fun `creer puis modifier par empreinte, 409 si le telephone a change`() {
+        val nouvelle = Item(id = "venue-du-pc", title = "Du PC", updatedAt = 1_000,
+            blocks = listOf(Block(id = "b1", text = "premier jet")))
+        val creation = appliquer(ecrire(nouvelle, null))
+        assertEquals(200, statutDe(creation, "ecrits", nouvelle.id))
+        assertEquals("premier jet", app.repository.find(nouvelle.id)!!.blocks.single().text)
+        // Rejouée : déjà dans cet état, pas un conflit.
+        assertEquals(200, statutDe(appliquer(ecrire(nouvelle, null)), "ecrits", nouvelle.id))
+
+        val vue = Empreinte.de(nouvelle)
+        // Le téléphone modifie la note : l'empreinte vue par le PC ne correspond plus.
+        app.repository.updateItem(nouvelle.id) { it.copy(title = "Retouchée au téléphone") }
+        val modifiee = nouvelle.copy(blocks = listOf(Block(id = "b1", text = "second jet")))
+        val conflit = appliquer(ecrire(modifiee, vue))
+        assertEquals(409, statutDe(conflit, "ecrits", nouvelle.id))
+        assertEquals("Retouchée au téléphone", app.repository.find(nouvelle.id)!!.title)
+        // Une création sur un identifiant déjà présent est aussi un conflit.
+        assertEquals(409, statutDe(appliquer(ecrire(modifiee, null)), "ecrits", nouvelle.id))
+
+        val actuelle = Empreinte.de(app.repository.find(nouvelle.id)!!)
+        assertEquals(200, statutDe(appliquer(ecrire(modifiee, actuelle)), "ecrits", nouvelle.id))
+        assertEquals("second jet", app.repository.find(nouvelle.id)!!.blocks.single().text)
+    }
+
+    @Test
+    fun `supprimer par empreinte, avis d'origine synchro`() {
+        val note = creerNote("À supprimer", "x")
+        val faux = appliquer(supprimer(note.id, "0".repeat(64)))
+        assertEquals(409, statutDe(faux, "supprimes", note.id))
+        assertNotNull(app.repository.find(note.id))
+
+        val bon = appliquer(supprimer(note.id, Empreinte.de(app.repository.find(note.id)!!)))
+        assertEquals(200, statutDe(bon, "supprimes", note.id))
+        assertNull(app.repository.find(note.id))
+        assertEquals(Suppressions.ORIGINE_SYNCHRO, app.repository.suppressions.avisDe(note.id)?.origine)
+        // Déjà absent : rien à faire, pas un conflit.
+        assertEquals(200, statutDe(appliquer(supprimer(note.id, "0".repeat(64))), "supprimes", note.id))
+    }
+
+    @Test
+    fun `un dossier ne part pas sans tout son contenu, un element ne s'ecrit pas sans son parent`() {
+        val dossier = creerDossier("Classeur")
+        val enfant = creerNote("Feuille", "y", parent = dossier.id)
+        val seul = appliquer(supprimer(dossier.id, Empreinte.de(app.repository.find(dossier.id)!!)))
+        assertEquals(409, statutDe(seul, "supprimes", dossier.id))
+        assertNotNull(app.repository.find(dossier.id))
+
+        val tout = appliquer(
+            """{"supprimer":[${supprimerEntree(dossier.id)},${supprimerEntree(enfant.id)}]}"""
+        )
+        assertEquals(200, statutDe(tout, "supprimes", dossier.id))
+        assertEquals(200, statutDe(tout, "supprimes", enfant.id))
+        assertNull(app.repository.find(enfant.id))
+
+        val orpheline = Item(id = "orpheline", parentId = "dossier-inconnu", title = "Perdue")
+        assertEquals(409, statutDe(appliquer(ecrire(orpheline, null)), "ecrits", orpheline.id))
+        assertNull(app.repository.find(orpheline.id))
+    }
+
+    @Test
+    fun `un element protege envoye en clair est refuse`() {
+        val enClair = Item(id = "fuite", title = "Coffre", lockOwnerId = "coffre-pc",
+            blocks = listOf(Block(id = "b1", text = "secret en clair")))
+        val reponse = appliquer(ecrire(enClair, null))
+        assertEquals(400, statutDe(reponse, "ecrits", enClair.id))
+        assertNull(app.repository.find(enClair.id))
+    }
+
+    @Test
+    fun `une note chiffree venue du PC remplace la forme stockee et oublie le cache`() {
+        val (cle, coffre, secrete) = coffre("ancien secret")
+        app.access.open(coffre.id, cle)
+        assertEquals("ancien secret", app.access.blocksOf(app.repository.find(secrete.id)!!)!!.single().text)
+        val stockee = app.repository.find(secrete.id)!!
+        val remplacee = stockee.copy(
+            encrypted = app.access.encodeBlocks(cle, listOf(Block(id = "b1", text = "nouveau secret"))),
+            updatedAt = stockee.updatedAt + 1
+        )
+        assertEquals(200, statutDe(appliquer(ecrire(remplacee, Empreinte.de(stockee))), "ecrits", secrete.id))
+        assertEquals("nouveau secret", app.access.blocksOf(app.repository.find(secrete.id)!!)!!.single().text)
+    }
+
+    @Test
+    fun `images posees ou remplacees seulement si un element ecrit les cite`() {
+        val contenu = Crypto.b64(ByteArray(40) { it.toByte() })
+        val autre = Crypto.b64(ByteArray(40) { (it + 1).toByte() })
+        val note = Item(id = "album", title = "Album", imageIds = listOf("img-sync-1"),
+            blocks = listOf(Block(id = "b1", type = BlockType.IMAGE,
+                image = com.note36.app.data.ImageRef(id = "img-sync-1", key = Crypto.b64(ByteArray(32))))))
+        val pose = appliquer(ecrire(note, null, images = mapOf("img-sync-1" to contenu, "img-intrus" to contenu)))
+        assertEquals(200, statutDe(pose, "images", "img-sync-1"))
+        assertEquals(409, statutDe(pose, "images", "img-intrus"))
+        assertEquals(contenu, ImageStore.lireChiffre(app, "img-sync-1"))
+        assertNull(ImageStore.lireChiffre(app, "img-intrus"))
+
+        // Rotation faite sur le PC : même identifiant, nouveau contenu, version augmentée.
+        val tournee = note.copy(blocks = note.blocks.map { it.copy(image = it.image!!.copy(version = 2)) })
+        val remplacement = appliquer(ecrire(tournee, Empreinte.de(note), images = mapOf("img-sync-1" to autre)))
+        assertEquals(200, statutDe(remplacement, "images", "img-sync-1"))
+        assertEquals(autre, ImageStore.lireChiffre(app, "img-sync-1"))
+        assertEquals(400, statutDe(appliquer(ecrire(tournee, null, images = mapOf("img-sync-1" to "court"))), "images", "img-sync-1"))
+
+        // Suppression de la seule note qui la cite : le fichier part aussi.
+        appliquer(supprimer(note.id, Empreinte.de(app.repository.find(note.id)!!)))
+        assertNull(ImageStore.lireChiffre(app, "img-sync-1"))
+    }
+
+    @Test
+    fun `requetes mal formees refusees en bloc`() {
+        assertEquals(400, post("/api/sync/appliquer", "[1,2]").first)
+        assertEquals(400, post("/api/sync/appliquer", """{"ecrire":{}}""").first)
+        val item = """{"id":"a-1","title":"A"}"""
+        assertEquals(400, post("/api/sync/appliquer", """{"ecrire":[{"item":$item},{"item":$item}]}""").first)
+        assertEquals(400, post("/api/sync/appliquer", """{"supprimer":[{"id":"a-1"}]}""").first)
+        assertEquals(400, post("/api/sync/appliquer", """{"ecrire":[{"item":$item,"empreinteAttendue":"ABC"}]}""").first)
+        val beaucoup = (1..501).joinToString(",") { "\"id-$it\"" }
+        assertEquals(400, post("/api/sync/lire", """{"ids":[$beaucoup]}""").first)
+    }
+
+    // ------------------------------------------------------------ outils
+
+    private fun ecrire(item: Item, attendue: String?, images: Map<String, String> = emptyMap()): String {
+        val texte = app.repository.json.encodeToString(Item.serializer(), item)
+        val empreinte = attendue?.let { "\"$it\"" } ?: "null"
+        val imagesTexte = images.entries.joinToString(",") { (id, contenu) -> "\"$id\":\"$contenu\"" }
+        return """{"ecrire":[{"item":$texte,"empreinteAttendue":$empreinte}],"images":{$imagesTexte}}"""
+    }
+
+    private fun supprimerEntree(id: String) =
+        """{"id":"$id","empreinteAttendue":"${Empreinte.de(app.repository.find(id)!!)}"}"""
+
+    private fun supprimer(id: String, attendue: String) =
+        """{"supprimer":[{"id":"$id","empreinteAttendue":"$attendue"}]}"""
+
+    private fun appliquer(corps: String): JsonObject {
+        val (statut, texte) = post("/api/sync/appliquer", corps)
+        assertEquals(texte, 200, statut)
+        return lecteur.parseToJsonElement(texte).jsonObject
+    }
+
+    private fun statutDe(reponse: JsonObject, liste: String, id: String): Int =
+        reponse.getValue(liste).jsonArray.map { it.jsonObject }
+            .first { it.getValue("id").jsonPrimitive.content == id }
+            .getValue("statut").jsonPrimitive.int
+
+    private fun creerNote(titre: String, texte: String, parent: String? = null): Item {
+        val item = Item(parentId = parent, type = ItemType.NOTE, title = titre, createdAt = 1, updatedAt = 1,
+            blocks = listOf(Block(type = BlockType.TEXT, text = texte)))
+        app.repository.upsert(item)
+        return item
+    }
+
+    private fun creerDossier(titre: String): Item {
+        val item = Item(type = ItemType.FOLDER, title = titre, createdAt = 1, updatedAt = 1)
+        app.repository.upsert(item)
+        return item
+    }
+
+    /** Un dossier protégé et sa note chiffrée, refermés ; rend aussi la clé. */
+    private fun coffre(secret: String): Triple<javax.crypto.SecretKey, Item, Item> {
+        val (info, cle) = Crypto.createLock("motdepasse36")
+        val dossier = creerDossier("Coffre")
+        app.repository.updateItem(dossier.id) { it.copy(lock = info, lockOwnerId = dossier.id) }
+        val note = creerNote("Secret", "", parent = dossier.id)
+        app.repository.updateItem(note.id) {
+            it.copy(lockOwnerId = dossier.id, blocks = emptyList(),
+                encrypted = app.access.encodeBlocks(cle, listOf(Block(id = "b1", text = secret))))
+        }
+        app.access.closeAll()
+        return Triple(cle, app.repository.find(dossier.id)!!, app.repository.find(note.id)!!)
+    }
+
+    private fun get(chemin: String, avecJeton: Boolean = true): Pair<Int, String> {
+        val connexion = URL("http://127.0.0.1:$port$chemin").openConnection() as HttpURLConnection
+        if (avecJeton) connexion.setRequestProperty("X-36-Jeton", jeton)
+        return lire(connexion)
+    }
+
+    private fun post(chemin: String, corps: String, type: String = "application/json", avecJeton: Boolean = true): Pair<Int, String> {
+        val connexion = URL("http://127.0.0.1:$port$chemin").openConnection() as HttpURLConnection
+        connexion.requestMethod = "POST"
+        connexion.doOutput = true
+        connexion.setRequestProperty("Content-Type", type)
+        if (avecJeton) connexion.setRequestProperty("X-36-Jeton", jeton)
+        val octets = corps.toByteArray(Charsets.UTF_8)
+        connexion.setRequestProperty("Content-Length", octets.size.toString())
+        DataOutputStream(connexion.outputStream).use { it.write(octets) }
+        return lire(connexion)
+    }
+
+    private fun lire(connexion: HttpURLConnection): Pair<Int, String> {
+        val statut = connexion.responseCode
+        val flux = if (statut in 200..299) connexion.inputStream else connexion.errorStream
+        val texte = flux?.use { String(it.readBytes(), Charsets.UTF_8) }.orEmpty()
+        connexion.disconnect()
+        return statut to texte
+    }
+}

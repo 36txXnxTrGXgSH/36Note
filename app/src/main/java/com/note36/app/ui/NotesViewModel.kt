@@ -81,6 +81,9 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Le pont web a-t-il le droit d'écrire, ou seulement de lire ? */
     val webEdit: StateFlow<Boolean> = settings.webEdit
+
+    /** La synchronisation avec 36Note pour Windows répond-elle au-delà du câble USB (D-004) ? */
+    val syncReseau: StateFlow<Boolean> = settings.syncReseau
     val apercuLiens: StateFlow<Boolean> = settings.apercuLiens
     val wordMono: StateFlow<Boolean> = settings.wordMono
     val wordNuit: StateFlow<Boolean?> = settings.wordNuit
@@ -664,6 +667,8 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
      * L'activer referme immédiatement ce qui n'est plus consulté.
      */
     fun setWebEdit(enabled: Boolean) = settings.setWebEdit(enabled)
+
+    fun setSyncReseau(enabled: Boolean) = settings.setSyncReseau(enabled)
 
     fun setImmediateRelock(enabled: Boolean) {
         settings.setImmediateRelock(enabled)

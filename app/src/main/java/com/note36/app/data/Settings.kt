@@ -140,6 +140,30 @@ class Settings(context: Context) {
         prefs.edit().putBoolean(KEY_WEB_EDIT, enabled).apply()
     }
 
+    /**
+     * Synchronisation avec 36Note pour Windows **par le Wi-Fi ou le Bluetooth** (décision D-004
+     * du dépôt Windows). Désactivée par défaut : les adresses sous `/api/sync/` ne répondent alors
+     * qu'au téléphone lui-même, c'est-à-dire au câble USB avec `adb forward`. La liaison n'étant
+     * pas chiffrée, l'ouvrir au réseau fait circuler toutes les notes non protégées en clair.
+     */
+    private val _syncReseau = MutableStateFlow(prefs.getBoolean(KEY_SYNC_RESEAU, false))
+    val syncReseau: StateFlow<Boolean> = _syncReseau.asStateFlow()
+
+    fun setSyncReseau(enabled: Boolean) {
+        _syncReseau.value = enabled
+        prefs.edit().putBoolean(KEY_SYNC_RESEAU, enabled).apply()
+    }
+
+    /**
+     * Identifiant stable de ce téléphone pour la synchronisation (tiré au hasard une fois, sans
+     * lien avec le matériel) : le PC s'en sert pour reconnaître le téléphone d'une fois sur l'autre.
+     */
+    fun identifiantAppareil(): String = synchronized(this) {
+        prefs.getString(KEY_APPAREIL, null) ?: java.util.UUID.randomUUID().toString().also {
+            prefs.edit().putString(KEY_APPAREIL, it).apply()
+        }
+    }
+
     fun setApercuLiens(enabled: Boolean) {
         _apercuLiens.value = enabled
         prefs.edit().putBoolean(KEY_APERCU_LIENS, enabled).apply()
@@ -163,5 +187,7 @@ class Settings(context: Context) {
         const val KEY_APERCU_LIENS = "apercu_liens"
         const val KEY_WORD_MONO = "word_mono"
         const val KEY_WORD_NUIT = "word_nuit"
+        const val KEY_SYNC_RESEAU = "sync_reseau"
+        const val KEY_APPAREIL = "appareil_sync"
     }
 }

@@ -1,0 +1,450 @@
+package com.note36.app.web
+
+import android.content.Context
+import com.note36.app.BuildConfig
+import com.note36.app.Note36App
+import com.note36.app.data.Crypto
+import com.note36.app.data.Empreinte
+import com.note36.app.data.ImageStore
+import com.note36.app.data.Item
+import com.note36.app.data.NoteAccess
+import com.note36.app.data.NotesRepository
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+
+/**
+ * Adresses `/api/sync/…` : la synchronisation avec 36Note pour Windows (fiche FR-081 du dépôt
+ * Windows ; décisions D-004 à D-006).
+ *
+ * ## Ce qui diffère du reste du pont
+ * Le reste du pont montre des notes **à lire** : contenu déchiffré si la note est ouverte, rien
+ * sinon. Ici, le PC échange les éléments **tels qu'ils sont stockés** dans `36note.json` : une
+ * note protégée part et revient sous sa forme chiffrée (`encrypted`), que ce code ne déchiffre
+ * jamais et ne sait pas déchiffrer sans la clé. Les décisions se prennent par empreinte de
+ * contenu ([Empreinte], D-005), jamais par date.
+ *
+ * ## Qui peut appeler
+ * [WebRouter] ne laisse arriver ici que les connexions venues du téléphone lui-même (le câble USB
+ * avec `adb forward`), sauf si le réglage « Autoriser la synchronisation par le Wi-Fi ou le
+ * Bluetooth » est activé (D-004), et toujours avec le jeton d'appairage. L'écriture
+ * (`/api/sync/appliquer`) exige en plus le réglage « modification depuis le PC », comme le
+ * reste du pont, et le type `application/json`.
+ *
+ * ## Les adresses
+ * - `GET /api/sync/etat` : manifeste — identifiant, empreinte et date de chaque élément, avis de
+ *   suppression ; aucun titre, aucun contenu.
+ * - `POST /api/sync/lire {ids}` : les éléments demandés, tels que stockés.
+ * - `GET /api/sync/image?id=` : le fichier `.img` tel quel (texte base64 chiffré).
+ * - `POST /api/sync/appliquer {ecrire, supprimer, images}` : écritures et suppressions
+ *   conditionnées par l'empreinte que le PC a vue, en **une** mutation du dépôt.
+ */
+class SyncApi(context: Context) {
+
+    private val contexte = context.applicationContext
+    private val app = contexte as Note36App
+    private val repo: NotesRepository = app.repository
+    private val access: NoteAccess = app.access
+    private val settings = app.settings
+    private val json = repo.json
+
+    fun traiter(requete: HttpRequest): HttpResponse = when (requete.path) {
+        "/api/sync/etat" -> if (requete.method == "GET") etat() else refusMethode()
+        "/api/sync/lire" -> corpsJson(requete) { lire(it) }
+        "/api/sync/image" -> if (requete.method == "GET") image(requete) else refusMethode()
+        "/api/sync/appliquer" -> {
+            if (!settings.webEdit.value) {
+                HttpResponse.erreur(403, "Modification désactivée dans les réglages du téléphone")
+            } else {
+                corpsJson(requete) { appliquer(it) }
+            }
+        }
+        else -> HttpResponse.erreur(404, "Point d'entrée inconnu")
+    }
+
+    // ---------------------------------------------------------------- lecture
+
+    private fun etat(): HttpResponse {
+        // Un chiffrement en attente (frappe récente dans une note protégée) est écrit d'abord :
+        // sinon l'empreinte annoncée serait celle d'un état que le PC ne recevrait jamais.
+        access.flushPendingEncrypt()
+        val items = repo.items.value
+        val corps = buildJsonObject {
+            put("api", VERSION_API)
+            put("appareil", settings.identifiantAppareil())
+            put("version", BuildConfig.VERSION_NAME)
+            putJsonArray("elements") {
+                items.forEach { item ->
+                    addJsonObject {
+                        put("id", item.id)
+                        put("empreinte", Empreinte.de(item))
+                        put("modifie", item.updatedAt)
+                    }
+                }
+            }
+            putJsonArray("suppressions") {
+                repo.suppressions.tous().forEach { avis ->
+                    addJsonObject {
+                        put("id", avis.id)
+                        put("supprimeLe", avis.supprimeLe)
+                        put("origine", avis.origine)
+                    }
+                }
+            }
+        }
+        return HttpResponse.json(corps.toString())
+    }
+
+    private fun lire(corps: JsonObject): HttpResponse {
+        val ids = identifiants(corps["ids"]) ?: return HttpResponse.erreur(400, "Liste d'identifiants invalide")
+        access.flushPendingEncrypt()
+        val parId = repo.items.value.associateBy { it.id }
+        val reponse = buildJsonObject {
+            putJsonArray("elements") {
+                ids.forEach { id -> parId[id]?.let { add(json.encodeToJsonElement(Item.serializer(), it)) } }
+            }
+            putJsonArray("absents") { ids.filter { it !in parId }.forEach { add(JsonPrimitive(it)) } }
+        }
+        return HttpResponse.json(reponse.toString())
+    }
+
+    private fun image(requete: HttpRequest): HttpResponse {
+        val id = requete.query["id"]?.takeIf { ID.matches(it) }
+            ?: return HttpResponse.erreur(400, "Identifiant d'image invalide")
+        val contenu = ImageStore.lireChiffre(contexte, id) ?: return HttpResponse.erreur(404, "Image absente")
+        return HttpResponse.text(contenu)
+    }
+
+    // ---------------------------------------------------------------- écriture
+
+    private class Ecriture(val item: Item, val attendue: String?, val ancienne: Item?)
+
+    private class Resultat(val id: String, val statut: Int, val erreur: String? = null)
+
+    private fun appliquer(corps: JsonObject): HttpResponse {
+        val ecritures = (corps["ecrire"] ?: JsonArray(emptyList())) as? JsonArray
+            ?: return HttpResponse.erreur(400, "« ecrire » doit être une liste")
+        val suppressions = (corps["supprimer"] ?: JsonArray(emptyList())) as? JsonArray
+            ?: return HttpResponse.erreur(400, "« supprimer » doit être une liste")
+        val images = (corps["images"] ?: JsonObject(emptyMap())) as? JsonObject
+            ?: return HttpResponse.erreur(400, "« images » doit être un objet")
+        if (ecritures.size > LISTE_MAX || suppressions.size > LISTE_MAX || images.size > LISTE_MAX) {
+            return HttpResponse.erreur(400, "Plus de $LISTE_MAX entrées dans une liste")
+        }
+
+        // Lecture et validation de chaque entrée, hors verrou : rien n'est encore touché.
+        val resultats = linkedMapOf<String, Resultat>()
+        val demandes = mutableListOf<Pair<Item, String?>>()
+        val ordreEcrits = mutableListOf<String>()
+        for (entree in ecritures) {
+            val objet = entree as? JsonObject ?: return HttpResponse.erreur(400, "Écriture illisible")
+            val item = try {
+                json.decodeFromJsonElement(Item.serializer(), objet["item"] ?: JsonNull)
+            } catch (e: Exception) {
+                val id = ((objet["item"] as? JsonObject)?.get("id") as? JsonPrimitive)?.content
+                if (id == null || !ID.matches(id)) return HttpResponse.erreur(400, "Élément illisible")
+                if (id in ordreEcrits) return HttpResponse.erreur(400, "Élément $id présent deux fois")
+                ordreEcrits += id
+                resultats[id] = Resultat(id, 400, "Élément illisible")
+                continue
+            }
+            val attendue = empreinte(objet["empreinteAttendue"])
+                ?: return HttpResponse.erreur(400, "Empreinte attendue invalide pour ${item.id.take(64)}")
+            if (!ID.matches(item.id)) return HttpResponse.erreur(400, "Identifiant invalide")
+            if (item.id in ordreEcrits) return HttpResponse.erreur(400, "Élément ${item.id} présent deux fois")
+            ordreEcrits += item.id
+            val defaut = defaut(item)
+            if (defaut != null) {
+                resultats[item.id] = Resultat(item.id, 400, defaut)
+            } else {
+                demandes += item to attendue.valeur
+            }
+        }
+        val retraits = mutableListOf<Pair<String, String>>()
+        for (entree in suppressions) {
+            val objet = entree as? JsonObject ?: return HttpResponse.erreur(400, "Suppression illisible")
+            val id = (objet["id"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+            if (id == null || !ID.matches(id)) return HttpResponse.erreur(400, "Identifiant invalide")
+            val attendue = empreinte(objet["empreinteAttendue"])?.valeur
+                ?: return HttpResponse.erreur(400, "Empreinte attendue obligatoire pour supprimer $id")
+            if (id in ordreEcrits || retraits.any { it.first == id }) {
+                return HttpResponse.erreur(400, "Élément $id à la fois écrit et supprimé, ou présent deux fois")
+            }
+            retraits += id to attendue
+        }
+        val imagesRecues = mutableMapOf<String, String>()
+        for ((id, valeur) in images) {
+            val contenu = (valeur as? JsonPrimitive)?.takeIf { it.isString }?.content
+            if (!ID.matches(id) || contenu == null) return HttpResponse.erreur(400, "Image invalide")
+            imagesRecues[id] = contenu
+        }
+
+        // Le chiffrement en attente est écrit avant de comparer les empreintes.
+        access.flushPendingEncrypt()
+
+        var acceptees = emptyList<Ecriture>()
+        var avant = emptyMap<String, Item>()
+        val supprimes = repo.appliquerSynchro { base ->
+            avant = base.associateBy { it.id }
+            val (nouvelle, ecrites, retirees) = calculer(base, demandes, retraits, resultats)
+            acceptees = ecrites
+            nouvelle to retirees
+        }
+
+        // Caches et clés : ce qui a été remplacé ou supprimé ne doit plus être servi de mémoire.
+        access.forgetContent(acceptees.map { it.item.id })
+        acceptees.filter { it.ancienne != null && it.ancienne.lock != it.item.lock }
+            .forEach { access.forget(listOf(it.item.id)) }
+        access.forget(supprimes)
+
+        // Une image peut accompagner un élément accepté ou déjà à jour (envoi repris après coup).
+        val ecritsOk = demandes.map { it.first }.filter { resultats[it.id]?.statut == 200 }
+        val reponseImages = poserImages(imagesRecues, ecritsOk)
+        nettoyerImages(avant, acceptees, supprimes)
+
+        val apres = repo.items.value.associateBy { it.id }
+        val reponse = buildJsonObject {
+            putJsonArray("ecrits") {
+                ordreEcrits.forEach { id -> add(resultat(resultats.getValue(id), apres[id])) }
+            }
+            putJsonArray("supprimes") {
+                retraits.forEach { (id, _) -> add(resultat(resultats.getValue(id), apres[id])) }
+            }
+            putJsonArray("images") { reponseImages.forEach { add(resultat(it, null)) } }
+        }
+        return HttpResponse.json(reponse.toString())
+    }
+
+    private data class Calcul(val base: List<Item>, val ecrites: List<Ecriture>, val supprimes: Set<String>)
+
+    /**
+     * Sous le verrou d'écriture du dépôt : compare les empreintes à l'état réel, puis retire ce
+     * qui rendrait l'arborescence incohérente (dossier supprimé qui garderait un enfant, élément
+     * écrit dont le parent manque, cycle), jusqu'à stabilité.
+     */
+    private fun calculer(
+        base: List<Item>,
+        demandes: List<Pair<Item, String?>>,
+        retraits: List<Pair<String, String>>,
+        resultats: MutableMap<String, Resultat>,
+    ): Calcul {
+        val actuels = base.associateBy { it.id }
+        val ecrites = mutableMapOf<String, Ecriture>()
+        for ((item, attendue) in demandes) {
+            val actuel = actuels[item.id]
+            val empreinteActuelle = actuel?.let { Empreinte.de(it) }
+            when {
+                // Déjà dans cet état (synchro rejouée) : rien à faire, et ce n'est pas un conflit.
+                empreinteActuelle != null && empreinteActuelle == Empreinte.de(item) ->
+                    resultats[item.id] = Resultat(item.id, 200)
+                attendue == null && actuel != null ->
+                    resultats[item.id] = Resultat(item.id, 409, "Élément déjà présent sur le téléphone")
+                attendue != null && empreinteActuelle != attendue ->
+                    resultats[item.id] = Resultat(
+                        item.id, 409,
+                        if (actuel == null) "Élément absent du téléphone" else "Élément modifié sur le téléphone"
+                    )
+                else -> {
+                    ecrites[item.id] = Ecriture(item, attendue, actuel)
+                    resultats[item.id] = Resultat(item.id, 200)
+                }
+            }
+        }
+        val retires = mutableSetOf<String>()
+        for ((id, attendue) in retraits) {
+            val actuel = actuels[id]
+            when {
+                actuel == null -> resultats[id] = Resultat(id, 200)
+                Empreinte.de(actuel) != attendue ->
+                    resultats[id] = Resultat(id, 409, "Élément modifié sur le téléphone")
+                else -> {
+                    retires += id
+                    resultats[id] = Resultat(id, 200)
+                }
+            }
+        }
+
+        while (true) {
+            val final = etatFinal(base, ecrites, retires)
+            val parId = final.associateBy { it.id }
+            var change = false
+            // Un dossier supprimé ne doit garder aucun enfant : le PC doit les nommer tous.
+            for (id in retires.toList()) {
+                if (final.any { it.parentId == id }) {
+                    retires -= id
+                    resultats[id] = Resultat(id, 409, "Le dossier contient des éléments non supprimés")
+                    change = true
+                }
+            }
+            for (ecriture in ecrites.values.toList()) {
+                val id = ecriture.item.id
+                val parent = ecriture.item.parentId
+                val refus = when {
+                    parent != null && parent !in parId -> "Dossier parent absent"
+                    parent != null && !parId.getValue(parent).isFolder -> "Le parent n'est pas un dossier"
+                    cycle(id, parId) -> "Arborescence circulaire"
+                    else -> null
+                }
+                if (refus != null) {
+                    ecrites -= id
+                    resultats[id] = Resultat(id, 409, refus)
+                    change = true
+                }
+            }
+            if (!change) return Calcul(final, ecrites.values.toList(), retires)
+        }
+    }
+
+    private fun etatFinal(base: List<Item>, ecrites: Map<String, Ecriture>, retires: Set<String>): List<Item> {
+        val presents = base.map { it.id }.toSet()
+        return base.filter { it.id !in retires }.map { ecrites[it.id]?.item ?: it } +
+            ecrites.values.filter { it.item.id !in presents }.map { it.item }
+    }
+
+    private fun cycle(id: String, parId: Map<String, Item>): Boolean {
+        val vus = mutableSetOf(id)
+        var courant = parId[id]?.parentId
+        while (courant != null) {
+            if (!vus.add(courant)) return true
+            courant = parId[courant]?.parentId
+        }
+        return false
+    }
+
+    /**
+     * Images reçues : acceptées seulement si un élément écrit (ou déjà à jour) dans cette même
+     * requête les cite. Posées si absentes, remplacées si le contenu diffère (rotation faite sur le PC).
+     */
+    private fun poserImages(recues: Map<String, String>, ecrits: List<Item>): List<Resultat> {
+        val citees = ecrits.flatMap { imagesDe(it) }.toSet()
+        return recues.map { (id, contenu) ->
+            when {
+                id !in citees -> Resultat(id, 409, "Image citée par aucun élément écrit")
+                !chiffreValide(contenu) -> Resultat(id, 400, "Contenu d'image invalide")
+                else -> {
+                    val actuel = ImageStore.lireChiffre(contexte, id)
+                    val ecrit = when {
+                        actuel == contenu -> true
+                        actuel == null -> ImageStore.reposerChiffre(contexte, id, contenu)
+                        else -> ImageStore.remplacerChiffre(contexte, id, contenu)
+                    }
+                    if (ecrit) Resultat(id, 200) else Resultat(id, 500, "Écriture de l'image impossible")
+                }
+            }
+        }
+    }
+
+    /** Fichiers d'images que plus aucun élément ne cite, après suppression ou remplacement. */
+    private fun nettoyerImages(avant: Map<String, Item>, acceptees: List<Ecriture>, supprimes: Set<String>) {
+        val candidates = (supprimes.mapNotNull { avant[it] } + acceptees.mapNotNull { it.ancienne })
+            .flatMap { imagesDe(it) }.toSet()
+        if (candidates.isEmpty()) return
+        val encoreCitees = repo.items.value.flatMap { imagesDe(it) }.toSet()
+        val orphelines = candidates - encoreCitees
+        if (orphelines.isNotEmpty()) ImageStore.effacer(contexte, orphelines)
+    }
+
+    /** Images d'un élément : `imageIds` (lisible même chiffré) et les blocs en clair. */
+    private fun imagesDe(item: Item): List<String> =
+        item.imageIds + item.blocks.mapNotNull { it.image?.id }
+
+    private fun chiffreValide(contenu: String): Boolean = try {
+        contenu.length <= IMAGE_MAX && Crypto.unb64(contenu).size >= CHIFFRE_MIN
+    } catch (e: Exception) {
+        false
+    }
+
+    /** Ce qui interdit d'écrire cet élément (bornes du pont), ou `null`. */
+    private fun defaut(item: Item): String? {
+        val ids = listOfNotNull(item.parentId, item.lockOwnerId) + item.imageIds +
+            item.blocks.map { it.id } + item.blocks.mapNotNull { it.image?.id }
+        return when {
+            ids.any { !ID.matches(it) } -> "Identifiant invalide"
+            item.parentId == item.id -> "Élément parent de lui-même"
+            item.title.length > WebApi.TITRE_MAX || item.title.any { it < ' ' && it != '\t' } -> "Titre invalide"
+            item.blocks.size > WebApi.BLOCS_MAX -> "Trop de blocs"
+            item.blocks.any { it.text.length > WebApi.TEXTE_MAX } -> "Bloc trop long"
+            item.blocks.sumOf { it.text.length } > WebApi.TOTAL_MAX -> "Note trop longue"
+            item.blocks.any { bloc ->
+                val table = bloc.table
+                table != null && (table.rows.size > WebApi.LIGNES_MAX ||
+                    table.rows.any { it.size > WebApi.COLONNES_MAX || it.any { c -> c.length > WebApi.CELLULE_MAX } } ||
+                    table.cellSpans.size > WebApi.CELLULES_STYLE_MAX)
+            } -> "Tableau trop grand"
+            item.imageIds.size > WebApi.BLOCS_MAX -> "Trop d'images"
+            (item.encrypted?.length ?: 0) > WebApi.TOTAL_MAX * 4 -> "Contenu chiffré trop long"
+            // Un élément protégé voyage chiffré (D-004) : du texte en clair dans une note protégée
+            // contournerait le coffre.
+            item.lockOwnerId != null && item.blocks.isNotEmpty() -> "Élément protégé envoyé en clair"
+            item.lock != null && item.lockOwnerId != item.id -> "Verrou incohérent"
+            else -> null
+        }
+    }
+
+    // ---------------------------------------------------------------- outils
+
+    private class Attendue(val valeur: String?)
+
+    /** Empreinte attendue : `null` (absente ou `null`) ou 64 caractères hexadécimaux minuscules. */
+    private fun empreinte(element: JsonElement?): Attendue? = when {
+        element == null || element is JsonNull -> Attendue(null)
+        element is JsonPrimitive && element.isString && EMPREINTE.matches(element.content) -> Attendue(element.content)
+        else -> null
+    }
+
+    private fun identifiants(element: JsonElement?): List<String>? {
+        val liste = element as? JsonArray ?: return null
+        if (liste.size > LISTE_MAX) return null
+        return liste.map { valeur ->
+            (valeur as? JsonPrimitive)?.takeIf { it.isString && ID.matches(it.content) }?.content ?: return null
+        }.distinct()
+    }
+
+    private fun resultat(r: Resultat, actuel: Item?): JsonObject = buildJsonObject {
+        put("id", r.id)
+        put("statut", r.statut)
+        if (actuel != null) put("empreinte", Empreinte.de(actuel))
+        r.erreur?.let { put("erreur", it) }
+    }
+
+    private fun corpsJson(requete: HttpRequest, action: (JsonObject) -> HttpResponse): HttpResponse {
+        if (requete.method != "POST") return refusMethode()
+        if (requete.header("Content-Type")?.startsWith("application/json") != true) {
+            return HttpResponse.erreur(415, "Type de contenu refusé")
+        }
+        val corps = try {
+            json.parseToJsonElement(requete.bodyText) as? JsonObject
+        } catch (e: Exception) {
+            null
+        } ?: return HttpResponse.erreur(400, "JSON illisible")
+        return action(corps)
+    }
+
+    private fun refusMethode() = HttpResponse.erreur(405, "Méthode refusée")
+
+    internal companion object {
+        /** Version du protocole de synchronisation annoncée par `/api/sync/etat`. */
+        const val VERSION_API = 1
+
+        /** Éléments au plus par liste d'une requête (lecture, écriture, suppression, images). */
+        const val LISTE_MAX = 500
+
+        /** Texte base64 d'une image chiffrée : 16 Mio d'octets, en base64, plus l'IV. */
+        const val IMAGE_MAX = 24 * 1024 * 1024
+
+        /** Plus petite charge chiffrée possible : IV de 12 octets et étiquette de 16 octets. */
+        const val CHIFFRE_MIN = 28
+
+        /** Identifiants admis : ceux d'Android (UUID) et de Windows, rien qui sorte d'un dossier. */
+        val ID = Regex("^[A-Za-z0-9-]{1,64}$")
+
+        val EMPREINTE = Regex("^[0-9a-f]{64}$")
+    }
+}

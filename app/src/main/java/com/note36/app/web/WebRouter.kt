@@ -12,7 +12,9 @@ import org.json.JSONObject
  * 1. `/`, `/app.js`, `/app.css`, `/word.js`, `/word.css` — la coquille de la page. Publique, car elle ne contient aucune
  *    note : juste de quoi demander le code.
  * 2. `/api/appairer` — l'échange du code contre un jeton.
- * 3. `/api/…` — tout le reste, jeton obligatoire.
+ * 3. `/api/…` — tout le reste, jeton obligatoire. Parmi elles, `/api/sync/…` ([SyncApi],
+ *    synchronisation avec 36Note pour Windows) ne répond en plus qu'au téléphone lui-même — le
+ *    câble USB avec `adb forward` — sauf réglage contraire (décision D-004).
  *
  * ## Le jeton voyage dans un en-tête, jamais dans un cookie
  * Un cookie serait renvoyé automatiquement par le navigateur, y compris sur une requête déclenchée
@@ -24,6 +26,8 @@ import org.json.JSONObject
 class WebRouter(private val context: Context, private val appairage: Pairing) {
 
     private val api = WebApi(context)
+    private val sync = SyncApi(context)
+    private val settings = (context.applicationContext as com.note36.app.Note36App).settings
 
     private companion object {
         val IPV4 = Regex("""^(\d{1,3}\.){3}\d{1,3}${'$'}""")
@@ -63,6 +67,20 @@ class WebRouter(private val context: Context, private val appairage: Pairing) {
                 // inscrit dans la page, qu'un site tiers ne peut pas connaître.
                 "POST" -> Diagnostic.verifier(context, appairage, requete)
                 else -> HttpResponse.erreur(405, "Méthode refusée")
+            }
+
+            // Synchronisation : la liaison n'est pas chiffrée, et elle transporte toute la base.
+            // Elle est réservée par défaut au câble USB (connexion venue de 127.0.0.1) ; le refus
+            // passe avant le jeton, pour ne rien apprendre à une machine du réseau.
+            requete.path.startsWith("/api/sync/") -> when {
+                !requete.depuisBoucleLocale && !settings.syncReseau.value -> HttpResponse.erreur(
+                    403,
+                    "Synchronisation réservée au câble USB : autorisez le Wi-Fi ou le Bluetooth " +
+                        "dans les réglages du téléphone"
+                )
+                !appairage.autorise(requete.header("X-36-Jeton")) ->
+                    HttpResponse.erreur(401, "Jeton absent ou invalide")
+                else -> sync.traiter(requete)
             }
 
             requete.path.startsWith("/api/") -> {

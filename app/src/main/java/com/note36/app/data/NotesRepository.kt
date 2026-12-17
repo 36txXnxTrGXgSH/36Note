@@ -190,6 +190,27 @@ class NotesRepository(context: Context) {
         suppressions.noter(presents, origine)
     }
 
+    /**
+     * Mutation demandée par la synchronisation avec le PC (`/api/sync/appliquer`).
+     *
+     * [calcul] reçoit la base **sous le verrou d'écriture** — les contrôles d'empreinte et la
+     * mutation forment donc un tout, sans fenêtre où l'écran ou le pont écriraient entre les deux —
+     * et rend la nouvelle base et les identifiants supprimés. Une seule mutation, un seul
+     * enregistrement ; un avis d'origine [Suppressions.ORIGINE_SYNCHRO] par élément supprimé, pour
+     * qu'il ne soit pas renvoyé au PC.
+     */
+    fun appliquerSynchro(calcul: (List<Item>) -> Pair<List<Item>, Set<String>>): Set<String> =
+        synchronized(verrouEcriture) {
+            var supprimes = emptySet<String>()
+            update { base ->
+                val (nouvelle, retires) = calcul(base)
+                supprimes = retires
+                nouvelle
+            }
+            suppressions.noter(supprimes, Suppressions.ORIGINE_SYNCHRO)
+            supprimes
+        }
+
     /** Supprime les notes temporaires arrivées à expiration. Retourne le nombre supprimé. */
     fun purgeExpired(): Int {
         val now = System.currentTimeMillis()
