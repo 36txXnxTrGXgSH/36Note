@@ -104,6 +104,34 @@ class SuppressionsTest {
         assertTrue(app.filesDir.listFiles()!!.none { it.name.startsWith("suppressions") && it.name.endsWith(".tmp") })
     }
 
+    /** FR-102 : quand le renommage échoue, l'écriture reste atomique. */
+    @Test
+    fun `renommage impossible, la copie de secours recoit le nouvel etat d abord`() {
+        val f = File(app.filesDir, "essai-repli.json")
+        val secours = File(app.filesDir, "essai-repli.json.bak")
+        // Contenu de la copie de secours au moment où le repli remplace le principal (effacé).
+        val vuAuRemplacement = mutableListOf<String>()
+        val s = Suppressions(f, horloge = { 1L }, renommer = { _, cible ->
+            if (cible == f && !f.exists() && secours.exists()) vuAuRemplacement += secours.readText()
+            false
+        })
+        s.noter(listOf("a"), Suppressions.ORIGINE_TELEPHONE)
+        s.noter(listOf("b"), Suppressions.ORIGINE_PONT)
+
+        assertEquals(2, vuAuRemplacement.size)
+        assertFalse(vuAuRemplacement[0].contains("\"b\""))
+        assertTrue("La copie doit porter le nouvel état avant le principal", vuAuRemplacement[1].contains("\"b\""))
+        assertEquals(listOf("a", "b"), Suppressions(f) { 1L }.tous().map { it.id })
+        assertEquals(f.readText(), secours.readText())
+        // Principal abîmé (écriture interrompue) : la copie porte déjà « b ».
+        f.writeText("[{\"id\":\"a\",\"supp")
+        assertEquals(listOf("a", "b"), Suppressions(f) { 1L }.tous().map { it.id })
+        // Principal disparu entre l'effacement et la réécriture : idem.
+        f.delete()
+        assertEquals(listOf("a", "b"), Suppressions(f) { 1L }.tous().map { it.id })
+        assertTrue(app.filesDir.listFiles()!!.none { it.name.startsWith("suppressions") && it.name.endsWith(".tmp") })
+    }
+
     @Test
     fun `purge des avis de plus de 180 jours`() {
         val jour = 24L * 60 * 60 * 1000

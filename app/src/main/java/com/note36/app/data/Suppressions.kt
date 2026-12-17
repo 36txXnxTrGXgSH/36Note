@@ -37,13 +37,16 @@ data class AvisSuppression(
  * présent n'est pas supprimé.
  *
  * Les écritures sont **immédiates** (le fichier est petit) et atomiques : fichier temporaire puis
- * renommage, copie de secours `.bak`, comme `NotesRepository`. L'avis est écrit avant que la
+ * renommage, copie de secours `.bak`, comme `NotesRepository` ; si le renommage échoue, la copie
+ * de secours reçoit d'abord le nouvel état avant que le principal ne soit remplacé. L'avis est écrit avant que la
  * suppression elle-même n'atteigne `36note.json` : un arrêt brutal entre les deux laisse au pire un
  * avis pour un élément encore présent, qui sera retiré au prochain démarrage — jamais une
  * suppression oubliée.
  */
 class Suppressions(
     private val fichier: File,
+    /** Renommage d'un fichier ; remplaçable par les tests pour simuler son échec. */
+    private val renommer: (File, File) -> Boolean = { source, cible -> source.renameTo(cible) },
     private val horloge: () -> Long = System::currentTimeMillis
 ) {
     private val secours = File(fichier.parentFile, fichier.name + ".bak")
@@ -121,10 +124,19 @@ class Suppressions(
             val temporaire = File.createTempFile("suppressions", ".tmp", dossier)
             temporaire.writeText(contenu)
             if (fichier.exists()) fichier.copyTo(secours, overwrite = true)
-            if (!temporaire.renameTo(fichier)) {
-                fichier.writeText(contenu)
-                temporaire.delete()
-            }
+            if (renommer(temporaire, fichier)) return
+            /*
+             * Repli, quand le renommage échoue : le fichier principal n'est jamais réécrit sur
+             * place tant qu'une copie **complète du nouvel état** n'existe pas ailleurs. La copie
+             * de secours la reçoit d'abord ; si l'écriture du principal est ensuite interrompue,
+             * `lire` le trouve illisible (ou absent) et relit cette copie. À tout instant l'un des
+             * deux fichiers est entier : l'ancien principal pendant l'écriture de la copie, la
+             * copie pendant le remplacement du principal.
+             */
+            secours.writeText(contenu)
+            fichier.delete()
+            if (!renommer(temporaire, fichier)) fichier.writeText(contenu)
+            temporaire.delete()
         } catch (t: Throwable) {
             Log.e(TAG, "Écriture impossible", t)
         }
