@@ -1,0 +1,554 @@
+{
+    "format": 1,
+    "producteur": "36Note Windows",
+    "versionWindows": "0.1.0",
+    "description": "echange::exporter sur les éléments du document.json d'Android, images posées dans un dossier de données puis relues sur le disque (chiffrées) : contenu exact d'un fichier .36note écrit par 36Note Windows.",
+    "bibliotheques": {
+        "pbkdf2": "pbkdf2 0.12 + sha2 0.10 (RustCrypto)",
+        "aesGcm": "aes-gcm 0.10 (RustCrypto)"
+    },
+    "note36Texte": "{\n    \"app\": \"36Note\",\n    \"version\": 1,\n    \"exportedAt\": 1797500836243,\n    \"items\": [\n        {\n            \"id\": \"d0000000-0000-4000-8000-000000000001\",\n            \"parentId\": null,\n            \"type\": \"FOLDER\",\n            \"title\": \"Carnet de bord\",\n            \"colorIndex\": 1,\n            \"createdAt\": 1736946000000,\n            \"updatedAt\": 1752570000000,\n            \"expiresAt\": null,\n            \"blocks\": [],\n            \"encrypted\": null,\n            \"lockOwnerId\": null,\n            \"lock\": null,\n            \"pinned\": false,\n            \"openedAt\": 1752656400000,\n            \"position\": 0,\n            \"imageIds\": []\n        },\n        {\n            \"id\": \"d0000000-0000-4000-8000-000000000002\",\n            \"parentId\": \"d0000000-0000-4000-8000-000000000001\",\n            \"type\": \"FOLDER\",\n            \"title\": \"Recettes\",\n            \"colorIndex\": 5,\n            \"createdAt\": 1736946000000,\n            \"updatedAt\": 1752570000000,\n            \"expiresAt\": null,\n            \"blocks\": [],\n            \"encrypted\": null,\n            \"lockOwnerId\": null,\n            \"lock\": null,\n            \"pinned\": false,\n            \"openedAt\": 0,\n            \"position\": 1,\n            \"imageIds\": []\n        },\n        {\n            \"id\": \"d0000000-0000-4000-8000-000000000003\",\n            \"parentId\": \"d0000000-0000-4000-8000-000000000001\",\n            \"type\": \"FOLDER\",\n            \"title\": \"Zèbre (coffre)\",\n            \"colorIndex\": 0,\n            \"createdAt\": 1736946000000,\n            \"updatedAt\": 1752570000000,\n            \"expiresAt\": null,\n            \"blocks\": [],\n            \"encrypted\": null,\n            \"lockOwnerId\": \"d0000000-0000-4000-8000-000000000003\",\n            \"lock\": {\n                \"salt\": \"dC9x/2lkRIA+z3W1qzapVQ==\",\n                \"check\": \"pgC2bzGry8YmmTqiLdR8MZXVyx6PoPTQ8m5kp7Wz4ZHNjUECOF9vHqHBr0gAlZoh9q8=\",\n                \"biometric\": \"a4g2phO7VjAdVXLdq+JgNDmQqL/T+WiAxaNl/fwuPUtPRsk6oiNsN+hKVATlpS0EQu3O/ce2Qg8E/nL3\",\n                \"autoRelock\": true,\n                \"iterations\": 210000\n            },\n            \"pinned\": false,\n            \"openedAt\": 0,\n            \"position\": 2,\n            \"imageIds\": []\n        },\n        {\n            \"id\": \"e0000000-0000-4000-8000-000000000001\",\n            \"parentId\": \"d0000000-0000-4000-8000-000000000002\",\n            \"type\": \"NOTE\",\n            \"title\": \"Gâteau de démonstration\",\n            \"colorIndex\": 2,\n            \"createdAt\": 1736946000000,\n            \"updatedAt\": 1752570000000,\n            \"expiresAt\": null,\n            \"blocks\": [\n                {\n                    \"id\": \"b1000000-0000-4000-8000-000000000001\",\n                    \"type\": \"TEXT\",\n                    \"text\": \"Café ☕ puis 😀 sourire, H2O et x2 ; fin.\",\n                    \"table\": null,\n                    \"spans\": [\n                        {\n                            \"start\": 0,\n                            \"end\": 4,\n                            \"colorIndex\": null,\n                            \"sizeStep\": 0,\n                            \"bold\": true,\n                            \"italic\": true,\n                            \"underline\": true,\n                            \"strike\": true,\n                            \"highlight\": null,\n                            \"position\": 0,\n                            \"taillePt\": null\n                        },\n                        {\n                            \"start\": 15,\n                            \"end\": 22,\n                            \"colorIndex\": 4,\n                            \"sizeStep\": 2,\n                            \"bold\": false,\n                            \"italic\": false,\n                            \"underline\": false,\n                            \"strike\": false,\n                            \"highlight\": 2,\n                            \"position\": 0,\n                            \"taillePt\": null\n                        },\n                        {\n                            \"start\": 25,\n                            \"end\": 26,\n                            \"colorIndex\": null,\n                            \"sizeStep\": 0,\n                            \"bold\": false,\n                            \"italic\": false,\n                            \"underline\": false,\n                            \"strike\": false,\n                            \"highlight\": null,\n                            \"position\": -1,\n                            \"taillePt\": null\n                        },\n                        {\n                            \"start\": 32,\n                            \"end\": 33,\n                            \"colorIndex\": null,\n                            \"sizeStep\": 0,\n                            \"bold\": false,\n                            \"italic\": false,\n                            \"underline\": false,\n                            \"strike\": false,\n                            \"highlight\": null,\n                            \"position\": 1,\n                            \"taillePt\": null\n                        },\n                        {\n                            \"start\": 36,\n                            \"end\": 39,\n                            \"colorIndex\": null,\n                            \"sizeStep\": -1,\n                            \"bold\": false,\n                            \"italic\": false,\n                            \"underline\": false,\n                            \"strike\": false,\n                            \"highlight\": null,\n                            \"position\": 0,\n                            \"taillePt\": 20\n                        }\n                    ],\n                    \"image\": null,\n                    \"alignement\": \"CENTRE\"\n                },\n                {\n                    \"id\": \"b1000000-0000-4000-8000-000000000002\",\n                    \"type\": \"TEXT\",\n                    \"text\": \"Titre de paragraphe aligné à droite\",\n                    \"table\": null,\n                    \"spans\": [\n                        {\n                            \"start\": 0,\n                            \"end\": 5,\n                            \"colorIndex\": null,\n                            \"sizeStep\": 0,\n                            \"bold\": true,\n                            \"italic\": false,\n                            \"underline\": false,\n                            \"strike\": false,\n                            \"highlight\": null,\n                            \"position\": 0,\n                            \"taillePt\": 16\n                        }\n                    ],\n                    \"image\": null,\n                    \"alignement\": \"DROITE\"\n                },\n                {\n                    \"id\": \"b1000000-0000-4000-8000-000000000003\",\n                    \"type\": \"TEXT\",\n                    \"text\": \"Texte justifié.\",\n                    \"table\": null,\n                    \"spans\": [],\n                    \"image\": null,\n                    \"alignement\": \"JUSTIFIE\"\n                },\n                {\n                    \"id\": \"b1000000-0000-4000-8000-000000000004\",\n                    \"type\": \"BULLET\",\n                    \"text\": \"farine\\nœufs 🥚\\nsucre\",\n                    \"table\": null,\n                    \"spans\": [\n                        {\n                            \"start\": 7,\n                            \"end\": 11,\n                            \"colorIndex\": null,\n                            \"sizeStep\": 0,\n                            \"bold\": false,\n                            \"italic\": true,\n                            \"underline\": false,\n                            \"strike\": false,\n                            \"highlight\": null,\n                            \"position\": 0,\n                            \"taillePt\": null\n                        }\n                    ],\n                    \"image\": null,\n                    \"alignement\": \"CENTRE\"\n                },\n                {\n                    \"id\": \"b1000000-0000-4000-8000-000000000005\",\n                    \"type\": \"NUMBERED\",\n                    \"text\": \"préchauffer\\nmélanger\\ncuire 20 min\",\n                    \"table\": null,\n                    \"spans\": [],\n                    \"image\": null,\n                    \"alignement\": null\n                },\n                {\n                    \"id\": \"b1000000-0000-4000-8000-000000000006\",\n                    \"type\": \"TABLE\",\n                    \"text\": \"\",\n                    \"table\": {\n                        \"rows\": [\n                            [\n                                \"Ingrédient\",\n                                \"Quantité\",\n                                \"Note\"\n                            ],\n                            [\n                                \"Farine | T55\",\n                                \"250 g\",\n                                \"\"\n                            ],\n                            [\n                                \"Œufs 🥚\",\n                                \"3\",\n                                \"frais\"\n                            ]\n                        ],\n                        \"headerRow\": true,\n                        \"cellSpans\": {\n                            \"0:0\": [\n                                {\n                                    \"start\": 0,\n                                    \"end\": 10,\n                                    \"colorIndex\": null,\n                                    \"sizeStep\": 0,\n                                    \"bold\": true,\n                                    \"italic\": false,\n                                    \"underline\": false,\n                                    \"strike\": false,\n                                    \"highlight\": null,\n                                    \"position\": 0,\n                                    \"taillePt\": null\n                                }\n                            ],\n                            \"1:1\": [\n                                {\n                                    \"start\": 0,\n                                    \"end\": 3,\n                                    \"colorIndex\": null,\n                                    \"sizeStep\": 0,\n                                    \"bold\": false,\n                                    \"italic\": false,\n                                    \"underline\": true,\n                                    \"strike\": false,\n                                    \"highlight\": null,\n                                    \"position\": 0,\n                                    \"taillePt\": 12\n                                }\n                            ],\n                            \"2:0\": [\n                                {\n                                    \"start\": 0,\n                                    \"end\": 4,\n                                    \"colorIndex\": 1,\n                                    \"sizeStep\": 0,\n                                    \"bold\": false,\n                                    \"italic\": false,\n                                    \"underline\": false,\n                                    \"strike\": false,\n                                    \"highlight\": 5,\n                                    \"position\": 0,\n                                    \"taillePt\": null\n                                }\n                            ]\n                        }\n                    },\n                    \"spans\": [],\n                    \"image\": null,\n                    \"alignement\": null\n                },\n                {\n                    \"id\": \"b1000000-0000-4000-8000-000000000007\",\n                    \"type\": \"IMAGE\",\n                    \"text\": \"Échantillon de couleurs\",\n                    \"table\": null,\n                    \"spans\": [],\n                    \"image\": {\n                        \"id\": \"5c0ed0a2-36d6-4edb-87a5-6fd61ba227ce\",\n                        \"key\": \"KroEyYrWNowpPSt5Vm9FjZPMGQJ6asJskaQ/FgSYn6c=\",\n                        \"mime\": \"image/png\",\n                        \"width\": 2,\n                        \"height\": 2,\n                        \"scale\": 1.0,\n                        \"version\": 0,\n                        \"largeurTelephone\": 0.0,\n                        \"largeurPc\": 0\n                    },\n                    \"alignement\": null\n                },\n                {\n                    \"id\": \"b1000000-0000-4000-8000-000000000008\",\n                    \"type\": \"IMAGE\",\n                    \"text\": \"\",\n                    \"table\": null,\n                    \"spans\": [],\n                    \"image\": {\n                        \"id\": \"5c0ed0a2-36d6-4edb-87a5-6fd61ba227ce\",\n                        \"key\": \"KroEyYrWNowpPSt5Vm9FjZPMGQJ6asJskaQ/FgSYn6c=\",\n                        \"mime\": \"image/png\",\n                        \"width\": 2,\n                        \"height\": 2,\n                        \"scale\": 1.0,\n                        \"version\": 1,\n                        \"largeurTelephone\": 0.0,\n                        \"largeurPc\": 120\n                    },\n                    \"alignement\": null\n                },\n                {\n                    \"id\": \"b1000000-0000-4000-8000-000000000009\",\n                    \"type\": \"TABLE\",\n                    \"text\": \"\",\n                    \"table\": {\n                        \"rows\": [\n                            [\n                                \"sans\",\n                                \"en-tête\"\n                            ]\n                        ],\n                        \"headerRow\": false,\n                        \"cellSpans\": {}\n                    },\n                    \"spans\": [],\n                    \"image\": null,\n                    \"alignement\": null\n                }\n            ],\n            \"encrypted\": null,\n            \"lockOwnerId\": null,\n            \"lock\": null,\n            \"pinned\": false,\n            \"openedAt\": 1752742800000,\n            \"position\": 0,\n            \"imageIds\": [\n                \"5c0ed0a2-36d6-4edb-87a5-6fd61ba227ce\"\n            ]\n        },\n        {\n            \"id\": \"e0000000-0000-4000-8000-000000000002\",\n            \"parentId\": \"d0000000-0000-4000-8000-000000000001\",\n            \"type\": \"NOTE\",\n            \"title\": \"Été : épinglée\",\n            \"colorIndex\": 0,\n            \"createdAt\": 1736946000000,\n            \"updatedAt\": 1736946000000,\n            \"expiresAt\": null,\n            \"blocks\": [\n                {\n                    \"id\": \"b3000000-0000-4000-8000-000000000001\",\n                    \"type\": \"TEXT\",\n                    \"text\": \"Note épinglée en heure d'hiver.\",\n                    \"table\": null,\n                    \"spans\": [],\n                    \"image\": null,\n                    \"alignement\": null\n                }\n            ],\n            \"encrypted\": null,\n            \"lockOwnerId\": null,\n            \"lock\": null,\n            \"pinned\": true,\n            \"openedAt\": 0,\n            \"position\": 3,\n            \"imageIds\": []\n        },\n        {\n            \"id\": \"e0000000-0000-4000-8000-000000000003\",\n            \"parentId\": \"d0000000-0000-4000-8000-000000000001\",\n            \"type\": \"NOTE\",\n            \"title\": \"abricot temporaire\",\n            \"colorIndex\": 0,\n            \"createdAt\": 1752570000000,\n            \"updatedAt\": 1752570000000,\n            \"expiresAt\": 1753174800000,\n            \"blocks\": [\n                {\n                    \"id\": \"b3000000-0000-4000-8000-000000000002\",\n                    \"type\": \"BULLET\",\n                    \"text\": \"à jeter dans une semaine\",\n                    \"table\": null,\n                    \"spans\": [],\n                    \"image\": null,\n                    \"alignement\": null\n                }\n            ],\n            \"encrypted\": null,\n            \"lockOwnerId\": null,\n            \"lock\": null,\n            \"pinned\": false,\n            \"openedAt\": 0,\n            \"position\": 4,\n            \"imageIds\": []\n        },\n        {\n            \"id\": \"e0000000-0000-4000-8000-000000000004\",\n            \"parentId\": \"d0000000-0000-4000-8000-000000000001\",\n            \"type\": \"NOTE\",\n            \"title\": \"\",\n            \"colorIndex\": 0,\n            \"createdAt\": 1752570000000,\n            \"updatedAt\": 1752573600000,\n            \"expiresAt\": null,\n            \"blocks\": [\n                {\n                    \"id\": \"b3000000-0000-4000-8000-000000000003\",\n                    \"type\": \"TEXT\",\n                    \"text\": \"Note sans titre.\",\n                    \"table\": null,\n                    \"spans\": [],\n                    \"image\": null,\n                    \"alignement\": null\n                }\n            ],\n            \"encrypted\": null,\n            \"lockOwnerId\": null,\n            \"lock\": null,\n            \"pinned\": false,\n            \"openedAt\": 0,\n            \"position\": 5,\n            \"imageIds\": []\n        },\n        {\n            \"id\": \"e0000000-0000-4000-8000-000000000005\",\n            \"parentId\": \"d0000000-0000-4000-8000-000000000003\",\n            \"type\": \"NOTE\",\n            \"title\": \"Note du coffre\",\n            \"colorIndex\": 0,\n            \"createdAt\": 1752570000000,\n            \"updatedAt\": 1752570000000,\n            \"expiresAt\": null,\n            \"blocks\": [],\n            \"encrypted\": \"/O3zRwJrT0EtMTaHIi0rcTcO70bX85Zu+8f9Ca0Vd465i/9SAo6+cVXpfqief+MxTq6KXh7lCK5O0lLlZ7jNBrGr9ib4SDO6Sh4pkEfizPF77Jwz1qHr6Rcst6O3r7mbfdVRERy4jlo6AU+GSHCy2XOUCxW0p3xEZmiRKiXcLIDqbc6B1BSJH7Rrw7xV18BM96dk4mN/haZ8ulUlcHYuLUEOW/aQGiZcs3Jhv+Q7nGgc+rww641QOS+C2z3DrQ14+4iA/LQ6PwvL1Ad2BFRuh582gkyP4SMwZ51EaaUYjTDT+51vlmVMAeiCUOmVp+hNn6HJH9/wmWWUHfwzBxzZFV+HmgjlZmIVcH0IPoUnSsIXBE48f4UkhZhmM8F0inP00li29NmwxkjddAzb9rKyLLpOWOfWIZZF0uccyYHQbdvT1OOppExcEsr6NK4XJI+GtDkDHifn1lEIt9AYECB181PaSCN4VpdXoObqEsnAqtpKfp1U525U8/evgCUoiPy5eLEzjzcTo7lkUMVraDB6VepypWsAMctmxtx0gMdsciBiEKsfb0EgA/Gsjpek4/IYZH4+OU3nthGeqB9YrIt2MhpyuRBb2H1p1Plq4fEoKwRjszYJkrUaycj8h3cdhe1Rcs2Fv6kKV5CE70xL96nV9iWPBkMlZM0Z9KHVh7HHvcPfY1bnGr1Mi4TMyACyuBe0HHpN4HXNQ91AfnY8ivvhBsTbO/PiuzyuYsx5LBz1upZkN7rtQo01Ds+xpevNIDVuK7lk3ZQhHd6nzat9obgSG3pm+AOPkHRXWQiS4CNmb/eBoxWTgdw1A4Mg4Y/fKjW2nidBld63xXXDU6K3QOgTopTTNCnHSHu/SwJj1KPlnabKXt2tGUFf3R2H2hQnFkxjwdFePYQMccUym49UAaf6B212/s92OyiBRw==\",\n            \"lockOwnerId\": \"d0000000-0000-4000-8000-000000000003\",\n            \"lock\": null,\n            \"pinned\": false,\n            \"openedAt\": 0,\n            \"position\": 0,\n            \"imageIds\": [\n                \"abc419f1-070e-48b4-9680-ae9a09a969ea\"\n            ]\n        },\n        {\n            \"id\": \"e0000000-0000-4000-8000-000000000006\",\n            \"parentId\": null,\n            \"type\": \"NOTE\",\n            \"title\": \"Note à la racine\",\n            \"colorIndex\": 0,\n            \"createdAt\": 1752570000000,\n            \"updatedAt\": 1752570000000,\n            \"expiresAt\": null,\n            \"blocks\": [\n                {\n                    \"id\": \"b3000000-0000-4000-8000-000000000004\",\n                    \"type\": \"NUMBERED\",\n                    \"text\": \"un\",\n                    \"table\": null,\n                    \"spans\": [],\n                    \"image\": null,\n                    \"alignement\": null\n                }\n            ],\n            \"encrypted\": null,\n            \"lockOwnerId\": null,\n            \"lock\": null,\n            \"pinned\": false,\n            \"openedAt\": 0,\n            \"position\": 1,\n            \"imageIds\": []\n        }\n    ],\n    \"images\": {\n        \"5c0ed0a2-36d6-4edb-87a5-6fd61ba227ce\": \"lgz9nTqZYlga+5uI2I4NU8GeNQe5Wif2S/1EJ4/Y/+SSljV3zBKo3mzpS/Ra7rFpRMjyiKhU1mGywT03CPDeqVZ8F/nPjlLvltqH9zny2+lLtpDGrkSNsUTw496qPs5tGpw/96VNuEySWTs=\",\n        \"abc419f1-070e-48b4-9680-ae9a09a969ea\": \"9Pfqw+PVEEpMtsWPwCdhl3/lBhIo0OaXkKfns7ZmHIPWpIP5G210jlq3c8VQKQmBZLd/SY+ol35FD794b86id6gMDfnvyWs8vmv7Grwl3iQ9dRWVRHsnfIzpXoMJMTzFjTjwLrSXJGnUeUg=\"\n    }\n}",
+    "note36": {
+        "app": "36Note",
+        "version": 1,
+        "exportedAt": 1797500836243,
+        "items": [
+            {
+                "id": "d0000000-0000-4000-8000-000000000001",
+                "parentId": null,
+                "type": "FOLDER",
+                "title": "Carnet de bord",
+                "colorIndex": 1,
+                "createdAt": 1736946000000,
+                "updatedAt": 1752570000000,
+                "expiresAt": null,
+                "blocks": [],
+                "encrypted": null,
+                "lockOwnerId": null,
+                "lock": null,
+                "pinned": false,
+                "openedAt": 1752656400000,
+                "position": 0,
+                "imageIds": []
+            },
+            {
+                "id": "d0000000-0000-4000-8000-000000000002",
+                "parentId": "d0000000-0000-4000-8000-000000000001",
+                "type": "FOLDER",
+                "title": "Recettes",
+                "colorIndex": 5,
+                "createdAt": 1736946000000,
+                "updatedAt": 1752570000000,
+                "expiresAt": null,
+                "blocks": [],
+                "encrypted": null,
+                "lockOwnerId": null,
+                "lock": null,
+                "pinned": false,
+                "openedAt": 0,
+                "position": 1,
+                "imageIds": []
+            },
+            {
+                "id": "d0000000-0000-4000-8000-000000000003",
+                "parentId": "d0000000-0000-4000-8000-000000000001",
+                "type": "FOLDER",
+                "title": "Zèbre (coffre)",
+                "colorIndex": 0,
+                "createdAt": 1736946000000,
+                "updatedAt": 1752570000000,
+                "expiresAt": null,
+                "blocks": [],
+                "encrypted": null,
+                "lockOwnerId": "d0000000-0000-4000-8000-000000000003",
+                "lock": {
+                    "salt": "dC9x/2lkRIA+z3W1qzapVQ==",
+                    "check": "pgC2bzGry8YmmTqiLdR8MZXVyx6PoPTQ8m5kp7Wz4ZHNjUECOF9vHqHBr0gAlZoh9q8=",
+                    "biometric": "a4g2phO7VjAdVXLdq+JgNDmQqL/T+WiAxaNl/fwuPUtPRsk6oiNsN+hKVATlpS0EQu3O/ce2Qg8E/nL3",
+                    "autoRelock": true,
+                    "iterations": 210000
+                },
+                "pinned": false,
+                "openedAt": 0,
+                "position": 2,
+                "imageIds": []
+            },
+            {
+                "id": "e0000000-0000-4000-8000-000000000001",
+                "parentId": "d0000000-0000-4000-8000-000000000002",
+                "type": "NOTE",
+                "title": "Gâteau de démonstration",
+                "colorIndex": 2,
+                "createdAt": 1736946000000,
+                "updatedAt": 1752570000000,
+                "expiresAt": null,
+                "blocks": [
+                    {
+                        "id": "b1000000-0000-4000-8000-000000000001",
+                        "type": "TEXT",
+                        "text": "Café ☕ puis 😀 sourire, H2O et x2 ; fin.",
+                        "table": null,
+                        "spans": [
+                            {
+                                "start": 0,
+                                "end": 4,
+                                "colorIndex": null,
+                                "sizeStep": 0,
+                                "bold": true,
+                                "italic": true,
+                                "underline": true,
+                                "strike": true,
+                                "highlight": null,
+                                "position": 0,
+                                "taillePt": null
+                            },
+                            {
+                                "start": 15,
+                                "end": 22,
+                                "colorIndex": 4,
+                                "sizeStep": 2,
+                                "bold": false,
+                                "italic": false,
+                                "underline": false,
+                                "strike": false,
+                                "highlight": 2,
+                                "position": 0,
+                                "taillePt": null
+                            },
+                            {
+                                "start": 25,
+                                "end": 26,
+                                "colorIndex": null,
+                                "sizeStep": 0,
+                                "bold": false,
+                                "italic": false,
+                                "underline": false,
+                                "strike": false,
+                                "highlight": null,
+                                "position": -1,
+                                "taillePt": null
+                            },
+                            {
+                                "start": 32,
+                                "end": 33,
+                                "colorIndex": null,
+                                "sizeStep": 0,
+                                "bold": false,
+                                "italic": false,
+                                "underline": false,
+                                "strike": false,
+                                "highlight": null,
+                                "position": 1,
+                                "taillePt": null
+                            },
+                            {
+                                "start": 36,
+                                "end": 39,
+                                "colorIndex": null,
+                                "sizeStep": -1,
+                                "bold": false,
+                                "italic": false,
+                                "underline": false,
+                                "strike": false,
+                                "highlight": null,
+                                "position": 0,
+                                "taillePt": 20
+                            }
+                        ],
+                        "image": null,
+                        "alignement": "CENTRE"
+                    },
+                    {
+                        "id": "b1000000-0000-4000-8000-000000000002",
+                        "type": "TEXT",
+                        "text": "Titre de paragraphe aligné à droite",
+                        "table": null,
+                        "spans": [
+                            {
+                                "start": 0,
+                                "end": 5,
+                                "colorIndex": null,
+                                "sizeStep": 0,
+                                "bold": true,
+                                "italic": false,
+                                "underline": false,
+                                "strike": false,
+                                "highlight": null,
+                                "position": 0,
+                                "taillePt": 16
+                            }
+                        ],
+                        "image": null,
+                        "alignement": "DROITE"
+                    },
+                    {
+                        "id": "b1000000-0000-4000-8000-000000000003",
+                        "type": "TEXT",
+                        "text": "Texte justifié.",
+                        "table": null,
+                        "spans": [],
+                        "image": null,
+                        "alignement": "JUSTIFIE"
+                    },
+                    {
+                        "id": "b1000000-0000-4000-8000-000000000004",
+                        "type": "BULLET",
+                        "text": "farine\nœufs 🥚\nsucre",
+                        "table": null,
+                        "spans": [
+                            {
+                                "start": 7,
+                                "end": 11,
+                                "colorIndex": null,
+                                "sizeStep": 0,
+                                "bold": false,
+                                "italic": true,
+                                "underline": false,
+                                "strike": false,
+                                "highlight": null,
+                                "position": 0,
+                                "taillePt": null
+                            }
+                        ],
+                        "image": null,
+                        "alignement": "CENTRE"
+                    },
+                    {
+                        "id": "b1000000-0000-4000-8000-000000000005",
+                        "type": "NUMBERED",
+                        "text": "préchauffer\nmélanger\ncuire 20 min",
+                        "table": null,
+                        "spans": [],
+                        "image": null,
+                        "alignement": null
+                    },
+                    {
+                        "id": "b1000000-0000-4000-8000-000000000006",
+                        "type": "TABLE",
+                        "text": "",
+                        "table": {
+                            "rows": [
+                                [
+                                    "Ingrédient",
+                                    "Quantité",
+                                    "Note"
+                                ],
+                                [
+                                    "Farine | T55",
+                                    "250 g",
+                                    ""
+                                ],
+                                [
+                                    "Œufs 🥚",
+                                    "3",
+                                    "frais"
+                                ]
+                            ],
+                            "headerRow": true,
+                            "cellSpans": {
+                                "0:0": [
+                                    {
+                                        "start": 0,
+                                        "end": 10,
+                                        "colorIndex": null,
+                                        "sizeStep": 0,
+                                        "bold": true,
+                                        "italic": false,
+                                        "underline": false,
+                                        "strike": false,
+                                        "highlight": null,
+                                        "position": 0,
+                                        "taillePt": null
+                                    }
+                                ],
+                                "1:1": [
+                                    {
+                                        "start": 0,
+                                        "end": 3,
+                                        "colorIndex": null,
+                                        "sizeStep": 0,
+                                        "bold": false,
+                                        "italic": false,
+                                        "underline": true,
+                                        "strike": false,
+                                        "highlight": null,
+                                        "position": 0,
+                                        "taillePt": 12
+                                    }
+                                ],
+                                "2:0": [
+                                    {
+                                        "start": 0,
+                                        "end": 4,
+                                        "colorIndex": 1,
+                                        "sizeStep": 0,
+                                        "bold": false,
+                                        "italic": false,
+                                        "underline": false,
+                                        "strike": false,
+                                        "highlight": 5,
+                                        "position": 0,
+                                        "taillePt": null
+                                    }
+                                ]
+                            }
+                        },
+                        "spans": [],
+                        "image": null,
+                        "alignement": null
+                    },
+                    {
+                        "id": "b1000000-0000-4000-8000-000000000007",
+                        "type": "IMAGE",
+                        "text": "Échantillon de couleurs",
+                        "table": null,
+                        "spans": [],
+                        "image": {
+                            "id": "5c0ed0a2-36d6-4edb-87a5-6fd61ba227ce",
+                            "key": "KroEyYrWNowpPSt5Vm9FjZPMGQJ6asJskaQ/FgSYn6c=",
+                            "mime": "image/png",
+                            "width": 2,
+                            "height": 2,
+                            "scale": 1.0,
+                            "version": 0,
+                            "largeurTelephone": 0.0,
+                            "largeurPc": 0
+                        },
+                        "alignement": null
+                    },
+                    {
+                        "id": "b1000000-0000-4000-8000-000000000008",
+                        "type": "IMAGE",
+                        "text": "",
+                        "table": null,
+                        "spans": [],
+                        "image": {
+                            "id": "5c0ed0a2-36d6-4edb-87a5-6fd61ba227ce",
+                            "key": "KroEyYrWNowpPSt5Vm9FjZPMGQJ6asJskaQ/FgSYn6c=",
+                            "mime": "image/png",
+                            "width": 2,
+                            "height": 2,
+                            "scale": 1.0,
+                            "version": 1,
+                            "largeurTelephone": 0.0,
+                            "largeurPc": 120
+                        },
+                        "alignement": null
+                    },
+                    {
+                        "id": "b1000000-0000-4000-8000-000000000009",
+                        "type": "TABLE",
+                        "text": "",
+                        "table": {
+                            "rows": [
+                                [
+                                    "sans",
+                                    "en-tête"
+                                ]
+                            ],
+                            "headerRow": false,
+                            "cellSpans": {}
+                        },
+                        "spans": [],
+                        "image": null,
+                        "alignement": null
+                    }
+                ],
+                "encrypted": null,
+                "lockOwnerId": null,
+                "lock": null,
+                "pinned": false,
+                "openedAt": 1752742800000,
+                "position": 0,
+                "imageIds": [
+                    "5c0ed0a2-36d6-4edb-87a5-6fd61ba227ce"
+                ]
+            },
+            {
+                "id": "e0000000-0000-4000-8000-000000000002",
+                "parentId": "d0000000-0000-4000-8000-000000000001",
+                "type": "NOTE",
+                "title": "Été : épinglée",
+                "colorIndex": 0,
+                "createdAt": 1736946000000,
+                "updatedAt": 1736946000000,
+                "expiresAt": null,
+                "blocks": [
+                    {
+                        "id": "b3000000-0000-4000-8000-000000000001",
+                        "type": "TEXT",
+                        "text": "Note épinglée en heure d'hiver.",
+                        "table": null,
+                        "spans": [],
+                        "image": null,
+                        "alignement": null
+                    }
+                ],
+                "encrypted": null,
+                "lockOwnerId": null,
+                "lock": null,
+                "pinned": true,
+                "openedAt": 0,
+                "position": 3,
+                "imageIds": []
+            },
+            {
+                "id": "e0000000-0000-4000-8000-000000000003",
+                "parentId": "d0000000-0000-4000-8000-000000000001",
+                "type": "NOTE",
+                "title": "abricot temporaire",
+                "colorIndex": 0,
+                "createdAt": 1752570000000,
+                "updatedAt": 1752570000000,
+                "expiresAt": 1753174800000,
+                "blocks": [
+                    {
+                        "id": "b3000000-0000-4000-8000-000000000002",
+                        "type": "BULLET",
+                        "text": "à jeter dans une semaine",
+                        "table": null,
+                        "spans": [],
+                        "image": null,
+                        "alignement": null
+                    }
+                ],
+                "encrypted": null,
+                "lockOwnerId": null,
+                "lock": null,
+                "pinned": false,
+                "openedAt": 0,
+                "position": 4,
+                "imageIds": []
+            },
+            {
+                "id": "e0000000-0000-4000-8000-000000000004",
+                "parentId": "d0000000-0000-4000-8000-000000000001",
+                "type": "NOTE",
+                "title": "",
+                "colorIndex": 0,
+                "createdAt": 1752570000000,
+                "updatedAt": 1752573600000,
+                "expiresAt": null,
+                "blocks": [
+                    {
+                        "id": "b3000000-0000-4000-8000-000000000003",
+                        "type": "TEXT",
+                        "text": "Note sans titre.",
+                        "table": null,
+                        "spans": [],
+                        "image": null,
+                        "alignement": null
+                    }
+                ],
+                "encrypted": null,
+                "lockOwnerId": null,
+                "lock": null,
+                "pinned": false,
+                "openedAt": 0,
+                "position": 5,
+                "imageIds": []
+            },
+            {
+                "id": "e0000000-0000-4000-8000-000000000005",
+                "parentId": "d0000000-0000-4000-8000-000000000003",
+                "type": "NOTE",
+                "title": "Note du coffre",
+                "colorIndex": 0,
+                "createdAt": 1752570000000,
+                "updatedAt": 1752570000000,
+                "expiresAt": null,
+                "blocks": [],
+                "encrypted": "/O3zRwJrT0EtMTaHIi0rcTcO70bX85Zu+8f9Ca0Vd465i/9SAo6+cVXpfqief+MxTq6KXh7lCK5O0lLlZ7jNBrGr9ib4SDO6Sh4pkEfizPF77Jwz1qHr6Rcst6O3r7mbfdVRERy4jlo6AU+GSHCy2XOUCxW0p3xEZmiRKiXcLIDqbc6B1BSJH7Rrw7xV18BM96dk4mN/haZ8ulUlcHYuLUEOW/aQGiZcs3Jhv+Q7nGgc+rww641QOS+C2z3DrQ14+4iA/LQ6PwvL1Ad2BFRuh582gkyP4SMwZ51EaaUYjTDT+51vlmVMAeiCUOmVp+hNn6HJH9/wmWWUHfwzBxzZFV+HmgjlZmIVcH0IPoUnSsIXBE48f4UkhZhmM8F0inP00li29NmwxkjddAzb9rKyLLpOWOfWIZZF0uccyYHQbdvT1OOppExcEsr6NK4XJI+GtDkDHifn1lEIt9AYECB181PaSCN4VpdXoObqEsnAqtpKfp1U525U8/evgCUoiPy5eLEzjzcTo7lkUMVraDB6VepypWsAMctmxtx0gMdsciBiEKsfb0EgA/Gsjpek4/IYZH4+OU3nthGeqB9YrIt2MhpyuRBb2H1p1Plq4fEoKwRjszYJkrUaycj8h3cdhe1Rcs2Fv6kKV5CE70xL96nV9iWPBkMlZM0Z9KHVh7HHvcPfY1bnGr1Mi4TMyACyuBe0HHpN4HXNQ91AfnY8ivvhBsTbO/PiuzyuYsx5LBz1upZkN7rtQo01Ds+xpevNIDVuK7lk3ZQhHd6nzat9obgSG3pm+AOPkHRXWQiS4CNmb/eBoxWTgdw1A4Mg4Y/fKjW2nidBld63xXXDU6K3QOgTopTTNCnHSHu/SwJj1KPlnabKXt2tGUFf3R2H2hQnFkxjwdFePYQMccUym49UAaf6B212/s92OyiBRw==",
+                "lockOwnerId": "d0000000-0000-4000-8000-000000000003",
+                "lock": null,
+                "pinned": false,
+                "openedAt": 0,
+                "position": 0,
+                "imageIds": [
+                    "abc419f1-070e-48b4-9680-ae9a09a969ea"
+                ]
+            },
+            {
+                "id": "e0000000-0000-4000-8000-000000000006",
+                "parentId": null,
+                "type": "NOTE",
+                "title": "Note à la racine",
+                "colorIndex": 0,
+                "createdAt": 1752570000000,
+                "updatedAt": 1752570000000,
+                "expiresAt": null,
+                "blocks": [
+                    {
+                        "id": "b3000000-0000-4000-8000-000000000004",
+                        "type": "NUMBERED",
+                        "text": "un",
+                        "table": null,
+                        "spans": [],
+                        "image": null,
+                        "alignement": null
+                    }
+                ],
+                "encrypted": null,
+                "lockOwnerId": null,
+                "lock": null,
+                "pinned": false,
+                "openedAt": 0,
+                "position": 1,
+                "imageIds": []
+            }
+        ],
+        "images": {
+            "5c0ed0a2-36d6-4edb-87a5-6fd61ba227ce": "lgz9nTqZYlga+5uI2I4NU8GeNQe5Wif2S/1EJ4/Y/+SSljV3zBKo3mzpS/Ra7rFpRMjyiKhU1mGywT03CPDeqVZ8F/nPjlLvltqH9zny2+lLtpDGrkSNsUTw496qPs5tGpw/96VNuEySWTs=",
+            "abc419f1-070e-48b4-9680-ae9a09a969ea": "9Pfqw+PVEEpMtsWPwCdhl3/lBhIo0OaXkKfns7ZmHIPWpIP5G210jlq3c8VQKQmBZLd/SY+ol35FD794b86id6gMDfnvyWs8vmv7Grwl3iQ9dRWVRHsnfIzpXoMJMTzFjTjwLrSXJGnUeUg="
+        }
+    },
+    "motsDePasse": {
+        "d0000000-0000-4000-8000-000000000003": "Coffre inventé 🔐 2026"
+    },
+    "blocsEnClair": {
+        "e0000000-0000-4000-8000-000000000005": [
+            {
+                "id": "b2000000-0000-4000-8000-000000000001",
+                "type": "TEXT",
+                "text": "Secret inventé : la clé est sous le pot de fleurs 🌷",
+                "table": null,
+                "spans": [
+                    {
+                        "start": 0,
+                        "end": 6,
+                        "colorIndex": 2,
+                        "sizeStep": 0,
+                        "bold": true,
+                        "italic": false,
+                        "underline": false,
+                        "strike": false,
+                        "highlight": null,
+                        "position": 0,
+                        "taillePt": null
+                    }
+                ],
+                "image": null,
+                "alignement": null
+            },
+            {
+                "id": "b2000000-0000-4000-8000-000000000002",
+                "type": "IMAGE",
+                "text": "Plan fictif",
+                "table": null,
+                "spans": [],
+                "image": {
+                    "id": "abc419f1-070e-48b4-9680-ae9a09a969ea",
+                    "key": "LayLZlYFG7cbUGW41ltXQZDgqx2s9mTdPmjwJ9a2jAA=",
+                    "mime": "image/png",
+                    "width": 2,
+                    "height": 2,
+                    "scale": 1.0,
+                    "version": 0,
+                    "largeurTelephone": 0.5,
+                    "largeurPc": 320
+                },
+                "alignement": null
+            }
+        ]
+    }
+}
