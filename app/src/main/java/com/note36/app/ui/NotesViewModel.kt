@@ -9,6 +9,7 @@ import androidx.lifecycle.viewModelScope
 import com.note36.app.Note36App
 import com.note36.app.data.Block
 import com.note36.app.data.BlockType
+import com.note36.app.data.Coffres
 import com.note36.app.data.Crypto
 import com.note36.app.data.FolderCount
 import com.note36.app.data.FolderStats
@@ -36,6 +37,9 @@ import kotlinx.serialization.builtins.ListSerializer
 
 /** Import en attente d'une décision de l'utilisateur. */
 const val PENDING_IMPORT = -1
+
+/** Import refusé en entier (coffre fermé, D-028) : [NotesViewModel.importMessage] dit pourquoi. */
+const val IMPORT_REFUSE = -2
 
 /** Résultat d'un déplacement d'élément. */
 enum class MoveResult {
@@ -855,6 +859,7 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
                 return@launch
             }
             val count = mergeDocument(pending.items, destination, strategy)
+            if (count == IMPORT_REFUSE) return@launch
             importMessage = when {
                 count > 0 -> "$count élément(s) ajouté(s) ou mis à jour."
                 else -> "Vos notes étaient déjà à jour : rien n'a été modifié."
@@ -974,30 +979,37 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
 
         if (result.changeCount == 0) return 0
 
-        fun protect(item: Item): Item = when {
-            owner == null || key == null -> item
-            // Un élément qui apporte son propre mot de passe reste tel quel
-            item.lock != null || item.encrypted != null -> item
-            item.isNote -> item.copy(
-                lockOwnerId = owner,
-                blocks = emptyList(),
-                encrypted = encodeBlocks(key, item.blocks)
-            )
-
-            else -> item.copy(lockOwnerId = owner)
+        // Règle des coffres (D-028), sur l'état final et sous le verrou d'écriture : ce qui entre
+        // en clair dans un coffre ouvert y est chiffré ; un coffre fermé refuse tout l'import.
+        val inserted = result.inserted
+        val replaced = result.replaced
+        var verdict: Coffres.Verdict? = null
+        repo.updateSi { list ->
+            val final = list.map { current -> replaced[current.id] ?: current } + inserted
+            val ecrits = replaced.keys + inserted.map { it.id }
+            when (val v = Coffres.verifier(final, ecrits, list.associateBy { it.id }, emptySet(), access::keyOf, access::encodeBlocks)) {
+                is Coffres.Conforme -> v.elements.also { verdict = v }
+                is Coffres.Refus -> null.also { verdict = v }
+            }
         }
-
-        val inserted = result.inserted.map(::protect)
-        val replaced = result.replaced.mapValues { (_, item) -> protect(item) }
+        val refus = verdict as? Coffres.Refus
+        if (refus != null) {
+            importMessage = if (refus.ferme) {
+                val noms = refus.porteurs.mapNotNull { repo.find(it)?.title }
+                "Ouvrez d'abord le dossier protégé" +
+                    (if (noms.isEmpty()) "" else " « ${noms.joinToString("», «")} »") +
+                    ", puis relancez l'import : rien n'a été importé."
+            } else {
+                "Sauvegarde refusée (${refus.raison.lowercase()}) : rien n'a été importé."
+            }
+            return IMPORT_REFUSE
+        }
+        val chiffres = (verdict as? Coffres.Conforme)?.chiffres.orEmpty()
 
         // Le contenu de ces éléments vient de changer : le cache en clair est périmé,
         // sinon l'éditeur afficherait l'ancienne version et l'écrirait par-dessus la fusion.
-        access.forgetContent(replaced.keys)
-        if (openNoteId in replaced.keys) openNoteId = null
-
-        repo.update { list ->
-            list.map { current -> replaced[current.id] ?: current } + inserted
-        }
+        access.forgetContent(replaced.keys + chiffres)
+        if (openNoteId in replaced.keys || openNoteId in chiffres) openNoteId = null
         repo.flush()
         rescheduleExpiryReminders()
         return result.changeCount

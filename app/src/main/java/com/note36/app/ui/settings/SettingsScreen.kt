@@ -59,6 +59,7 @@ import com.note36.app.data.SortMode
 import com.note36.app.data.ThemeMode
 import com.note36.app.data.exchange.Exporter
 import com.note36.app.ui.NotesViewModel
+import com.note36.app.ui.IMPORT_REFUSE
 import com.note36.app.ui.PENDING_IMPORT
 import com.note36.app.ui.common.ConfirmDialog
 import com.note36.app.ui.common.NouveautesDialog
@@ -205,7 +206,7 @@ fun SettingsScreen(viewModel: NotesViewModel) {
                     val count = viewModel.importParsed(candidates, chosen)
                     // PENDING_IMPORT : la question du choix de version est posée par-dessus
                     message = when {
-                        count == PENDING_IMPORT -> null
+                        count == PENDING_IMPORT || count == IMPORT_REFUSE -> null
                         count > 0 -> "$count élément(s) ajouté(s) ou mis à jour."
                         else -> "Rien de nouveau à importer."
                     }

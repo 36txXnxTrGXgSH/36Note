@@ -141,6 +141,16 @@ class NotesRepository(context: Context) {
         scheduleSave()
     }
 
+    /**
+     * Comme [update], mais [calcul] peut renoncer en rendant `null` : rien n'est alors écrit.
+     * Sert aux écritures qui se vérifient sur l'état final, sous le verrou (import, D-028).
+     */
+    fun updateSi(calcul: (List<Item>) -> List<Item>?): Boolean = synchronized(verrouEcriture) {
+        val nouvelle = calcul(_items.value) ?: return false
+        update { nouvelle }
+        true
+    }
+
     fun upsert(item: Item) = update { list ->
         val index = list.indexOfFirst { it.id == item.id }
         if (index >= 0) list.toMutableList().also { it[index] = item }

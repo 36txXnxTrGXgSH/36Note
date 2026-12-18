@@ -127,6 +127,13 @@ class HttpServer(
      * seulement arrivée jusqu'au téléphone. C'est la question qui coupe le problème en deux.
      */
     private val journal: ((Trace) -> Unit)? = null,
+    /**
+     * Le plafond de corps relevé de `/api/sync/appliquer` ([CORPS_MAX_SYNC]) est-il admis pour
+     * cette connexion (adresse distante, en-têtes) ? Décidé **avant** de réserver la mémoire du
+     * corps, pour qu'une machine non admise (réseau sans le réglage, ou sans jeton) ne puisse pas
+     * faire réserver 32 Mo par connexion. Refusé par défaut : le plafond ordinaire s'applique.
+     */
+    private val grosCorpsSync: (InetAddress?, Map<String, String>) -> Boolean = { _, _ -> false },
     private val handler: (HttpRequest) -> HttpResponse
 ) {
 
@@ -282,7 +289,8 @@ class HttpServer(
         // et pour l'application d'une synchronisation, qui transporte des images chiffrées.
         val plafond = when (cible.substringBefore('?')) {
             "/api/image" -> CORPS_MAX_IMAGE
-            "/api/sync/appliquer" -> CORPS_MAX_SYNC
+            "/api/sync/appliquer" ->
+                if (grosCorpsSync(client.inetAddress, headers)) CORPS_MAX_SYNC else CORPS_MAX
             else -> CORPS_MAX
         }
         if (taille < 0 || taille > plafond) return null

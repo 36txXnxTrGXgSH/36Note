@@ -99,7 +99,9 @@ object WebBridge {
         val routeur = WebRouter(app, appairage)
         return try {
             traces.clear()
-            val serveurLocal = HttpServer(PORT, journal = ::consigner) { routeur.traiter(it) }
+            val serveurLocal = HttpServer(PORT, journal = ::consigner, grosCorpsSync = routeur::grosCorpsSyncAdmis) {
+                routeur.traiter(it)
+            }
             serveurLocal.start()
             serveur = serveurLocal
             demarreA = System.currentTimeMillis()

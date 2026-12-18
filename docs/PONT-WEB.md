@@ -445,7 +445,9 @@ Rust), jamais par date.
 
 `appliquer` reçoit `{ecrire: [{item, empreinteAttendue | null}], supprimer: [{id,
 empreinteAttendue}], images: {id: contenu}}` (500 entrées au plus par liste, corps jusqu'à 32 Mo :
-`HttpServer.CORPS_MAX_SYNC`) et rend `{ecrits, supprimes, images}`, chacun
+`HttpServer.CORPS_MAX_SYNC`, réservé **seulement** aux connexions admises — boucle locale ou
+réglage réseau, et jeton valide : `WebRouter.grosCorpsSyncAdmis`, consulté avant de lire le
+corps ; 4 Mo sinon) et rend `{ecrits, supprimes, images}`, chacun
 `[{id, statut, empreinte?, erreur?}]` (`empreinte` : celle de l'élément sur le téléphone après coup).
 - La requête entière est refusée (400) si elle est mal formée : identifiant hors
   `[A-Za-z0-9-]{1,64}`, empreinte qui n'est pas 64 caractères hexadécimaux, même élément deux fois
@@ -463,8 +465,21 @@ empreinteAttendue}], images: {id: contenu}}` (500 entrées au plus par liste, co
     avis d'origine `synchro` (`Suppressions.ORIGINE_SYNCHRO` : il ne sera pas renvoyé au PC) ;
   - puis, jusqu'à stabilité : 409 pour un dossier supprimé qui garderait un enfant (le PC doit
     nommer tout le contenu), pour une écriture dont le parent manque ou n'est pas un dossier, et
-    pour un cycle.
-- Après : `forgetContent` des éléments écrits (le cache déchiffré servirait l'ancien contenu),
+    pour un cycle ;
+  - enfin la **règle des coffres** (D-028), sur l'état final et sous le verrou, par la fonction
+    unique `data/Coffres.verifier` — la même que l'import d'une sauvegarde : le porteur d'un
+    élément est le plus proche ancêtre (ou lui-même) qui a un `lock` ; s'il y en a un,
+    `lockOwnerId` = ce porteur et le contenu d'une note est chiffré ; sinon ni `lockOwnerId` ni
+    contenu chiffré ; un `lock` retiré ou changé n'est admis que si tous les éléments qui le
+    désignaient sont réécrits dans la même requête. Une note (ou un dossier) **en clair** entrée
+    dans un coffre **ouvert** sur le téléphone y est **chiffrée** avec sa clé (la réponse porte
+    l'empreinte de la forme chiffrée) ; coffre **fermé**, ou écart que le chiffrement ne répare
+    pas (verrou retiré avec des notes qui le désignent encore, note protégée sortie de son coffre,
+    contenu chiffré par un autre porteur) : **toute l'opération est refusée**, chaque écriture et
+    suppression de la requête reçoit 409 « Opération refusée : … » et rien n'est écrit. Seuls les
+    éléments que la requête touche sont examinés : un défaut ancien que rien ne touche ne bloque
+    pas la synchronisation.
+- Après : `forgetContent` des éléments écrits ou chiffrés au passage (le cache déchiffré servirait l'ancien contenu),
   `forget` d'un élément dont le `lock` a changé et des supprimés ; fichiers d'images que plus rien
   ne cite effacés.
 - Images : acceptées seulement si un élément écrit (ou déjà à jour) de la même requête les cite
@@ -477,18 +492,23 @@ par le pont, rien ne se règle depuis le PC.
 
 ## Tests
 
-`app/src/test/java/com/note36/app/web/` — 57 tests.
+`app/src/test/java/com/note36/app/web/` — 65 tests.
 
 - **`PontWebTest`** (42) : serveur réellement démarré sur une prise, requêtes HTTP réelles.
   Autorisation, DNS rebinding, type de contenu, notes protégées dans les deux sens (y compris le
   fait qu'un coffre fermé ne laisse **pas** lister ce qu'il contient), conflit 409, lecture seule,
   bornes, injection d'en-tête, report de la mise en forme, connexions muettes, en-têtes de
   sécurité, étiquetage des interfaces.
-- **`SyncPontTest`** (14) : `/api/sync/…` — refus hors `127.0.0.1` sans le réglage (avant le
+- **`SyncPontTest`** (22) : `/api/sync/…` — refus hors `127.0.0.1` sans le réglage (avant le
   jeton), jeton exigé, lecture et écriture refusées sans JSON ou sans le réglage de modification,
   manifeste sans titre, note protégée jamais déchiffrée, 409 par empreinte, suppressions
   (avis `synchro`, dossier non vidé, parent absent), élément protégé en clair refusé, images
-  posées, remplacées et nettoyées, requêtes mal formées.
+  posées, remplacées et nettoyées, requêtes mal formées ; cohérence des coffres (note en clair
+  dans un coffre fermé, verrou retiré ou changé, note sortie du coffre, levée de protection
+  partielle puis complète, note chiffrée créée dans le coffre, requête entière refusée par un
+  coffre fermé, note en clair chiffrée dans un coffre ouvert) ; corps de 32 Mo réservé aux
+  connexions admises. La règle elle-même est éprouvée seule par `data/CoffresTest`, et à l'import
+  par `ui/ImportCoffresTest` (FR-104).
 - **`PontWebNavigateurTest`** (1) : un **vrai Chromium** piloté par Playwright, contre le vrai
   serveur Kotlin. Appairage, ouverture d'une note, modification, enregistrement, et vérification
   qu'un coffre fermé ne fuit nulle part dans la page. Depuis la 1.4, il vérifie aussi qu'une

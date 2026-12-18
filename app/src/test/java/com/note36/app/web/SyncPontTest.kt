@@ -240,6 +240,121 @@ class SyncPontTest {
         assertNull(app.repository.find(enClair.id))
     }
 
+    // ------------------------------------------------------------ cohérence des coffres
+
+    /** Revue de FR-081, bloquant 1 : une note en clair ne peut pas naître dans un coffre fermé. */
+    @Test
+    fun `une note en clair posee dans un coffre ferme est refusee`() {
+        val (_, coffre, _) = coffre("secret")
+        val intruse = Item(id = "intruse", parentId = coffre.id, title = "Dans le coffre",
+            blocks = listOf(Block(id = "b1", text = "en clair")))
+        assertEquals(409, statutDe(appliquer(ecrire(intruse, null)), "ecrits", intruse.id))
+        assertNull(app.repository.find(intruse.id))
+        // Un sous-dossier en clair non plus.
+        val sousDossier = Item(id = "sous-dossier", parentId = coffre.id, type = ItemType.FOLDER, title = "Sous")
+        assertEquals(409, statutDe(appliquer(ecrire(sousDossier, null)), "ecrits", sousDossier.id))
+    }
+
+    /** D-028 : un écart de coffre refuse toute l'opération, y compris l'écriture sans rapport. */
+    @Test
+    fun `un coffre ferme refuse toute la requete, rien n est ecrit`() {
+        val (_, coffre, _) = coffre("secret")
+        val voisine = Item(id = "voisine", title = "Sans rapport", blocks = listOf(Block(id = "b1", text = "libre")))
+        val intruse = Item(id = "intruse", parentId = coffre.id, title = "Dans le coffre",
+            blocks = listOf(Block(id = "b1", text = "en clair")))
+        val reponse = appliquer(deuxEcritures(voisine, null, intruse, null))
+        assertEquals(409, statutDe(reponse, "ecrits", voisine.id))
+        assertEquals(409, statutDe(reponse, "ecrits", intruse.id))
+        assertNull(app.repository.find(voisine.id))
+        assertNull(app.repository.find(intruse.id))
+    }
+
+    /** D-028 : coffre ouvert sur le téléphone, la note en clair venue du PC y est chiffrée. */
+    @Test
+    fun `une note en clair posee dans un coffre ouvert y est chiffree`() {
+        val (cle, coffre, _) = coffre("secret")
+        app.access.open(coffre.id, cle)
+        val arrivee = Item(id = "arrivee", parentId = coffre.id, title = "Arrivée",
+            blocks = listOf(Block(id = "b1", text = "écrite sur le PC")))
+        val reponse = appliquer(ecrire(arrivee, null))
+        assertEquals(200, statutDe(reponse, "ecrits", arrivee.id))
+        val stockee = app.repository.find(arrivee.id)!!
+        assertEquals(coffre.id, stockee.lockOwnerId)
+        assertTrue(stockee.blocks.isEmpty())
+        assertNotNull(stockee.encrypted)
+        assertEquals("écrite sur le PC", app.access.blocksOf(stockee)!!.single().text)
+        // L'empreinte renvoyée est celle de la forme réellement stockée, chiffrée.
+        val renvoyee = reponse.getValue("ecrits").jsonArray.map { it.jsonObject }
+            .first { it.getValue("id").jsonPrimitive.content == arrivee.id }
+        assertEquals(Empreinte.de(stockee), renvoyee["empreinte"]?.jsonPrimitive?.content)
+    }
+
+    /** Revue de FR-081, bloquant 2 : retirer ou changer le verrou laisserait les notes indéchiffrables. */
+    @Test
+    fun `retirer ou changer le verrou d un coffre dont les notes le designent est refuse`() {
+        val (_, coffre, secrete) = coffre("secret")
+        val sansVerrou = coffre.copy(lock = null, lockOwnerId = null)
+        assertEquals(409, statutDe(appliquer(ecrire(sansVerrou, Empreinte.de(coffre))), "ecrits", coffre.id))
+        assertEquals(coffre.lock, app.repository.find(coffre.id)!!.lock)
+
+        val autreVerrou = coffre.copy(lock = Crypto.createLock("autre-mot-de-passe").first)
+        assertEquals(409, statutDe(appliquer(ecrire(autreVerrou, Empreinte.de(coffre))), "ecrits", coffre.id))
+        assertEquals(coffre.lock, app.repository.find(coffre.id)!!.lock)
+        assertEquals(coffre.id, app.repository.find(secrete.id)!!.lockOwnerId)
+    }
+
+    @Test
+    fun `sortir une note du coffre en gardant sa protection est refuse`() {
+        val (_, coffre, secrete) = coffre("secret")
+        val dehors = secrete.copy(parentId = null)
+        assertEquals(409, statutDe(appliquer(ecrire(dehors, Empreinte.de(secrete))), "ecrits", secrete.id))
+        assertEquals(coffre.id, app.repository.find(secrete.id)!!.parentId)
+    }
+
+    @Test
+    fun `lever la protection exige de reecrire tout le contenu dans la meme requete`() {
+        val (_, coffre, secrete) = coffre("secret")
+        val dossierLibre = coffre.copy(lock = null, lockOwnerId = null)
+        val noteLibre = secrete.copy(lockOwnerId = null, encrypted = null,
+            blocks = listOf(Block(id = "b1", text = "désormais en clair")))
+
+        // Requête partielle : l'écriture de la note est en conflit (empreinte périmée), donc le
+        // dossier ne peut pas perdre son verrou non plus.
+        val partielle = appliquer(deuxEcritures(dossierLibre, Empreinte.de(coffre), noteLibre, "0".repeat(64)))
+        assertEquals(409, statutDe(partielle, "ecrits", secrete.id))
+        assertEquals(409, statutDe(partielle, "ecrits", coffre.id))
+        assertNotNull(app.repository.find(coffre.id)!!.lock)
+        assertNotNull(app.repository.find(secrete.id)!!.encrypted)
+
+        // Tout réécrit ensemble : accepté.
+        val complete = appliquer(deuxEcritures(dossierLibre, Empreinte.de(coffre), noteLibre, Empreinte.de(secrete)))
+        assertEquals(200, statutDe(complete, "ecrits", coffre.id))
+        assertEquals(200, statutDe(complete, "ecrits", secrete.id))
+        assertNull(app.repository.find(coffre.id)!!.lock)
+        assertEquals("désormais en clair", app.repository.find(secrete.id)!!.blocks.single().text)
+    }
+
+    @Test
+    fun `une note chiffree creee dans le coffre est acceptee`() {
+        val (cle, coffre, _) = coffre("secret")
+        val nouvelle = Item(id = "nouvelle-secrete", parentId = coffre.id, title = "Autre", lockOwnerId = coffre.id,
+            encrypted = app.access.encodeBlocks(cle, listOf(Block(id = "b1", text = "chiffré par le PC"))))
+        assertEquals(200, statutDe(appliquer(ecrire(nouvelle, null)), "ecrits", nouvelle.id))
+        assertTrue(app.access.isLocked(app.repository.find(nouvelle.id)!!))
+    }
+
+    @Test
+    fun `le corps de 32 Mo n est reserve qu aux connexions admises`() {
+        val boucle = InetAddress.getByName("127.0.0.1")
+        val reseau = InetAddress.getByName("192.168.1.20")
+        assertTrue(routeur.grosCorpsSyncAdmis(boucle, mapOf("x-36-jeton" to jeton)))
+        assertFalse(routeur.grosCorpsSyncAdmis(boucle, emptyMap()))
+        assertFalse(routeur.grosCorpsSyncAdmis(reseau, mapOf("x-36-jeton" to jeton)))
+        app.settings.setSyncReseau(true)
+        assertTrue(routeur.grosCorpsSyncAdmis(reseau, mapOf("x-36-jeton" to jeton)))
+        assertFalse(routeur.grosCorpsSyncAdmis(reseau, mapOf("x-36-jeton" to "invente")))
+    }
+
     @Test
     fun `une note chiffree venue du PC remplace la forme stockee et oublie le cache`() {
         val (cle, coffre, secrete) = coffre("ancien secret")
@@ -298,6 +413,15 @@ class SyncPontTest {
         val empreinte = attendue?.let { "\"$it\"" } ?: "null"
         val imagesTexte = images.entries.joinToString(",") { (id, contenu) -> "\"$id\":\"$contenu\"" }
         return """{"ecrire":[{"item":$texte,"empreinteAttendue":$empreinte}],"images":{$imagesTexte}}"""
+    }
+
+    private fun deuxEcritures(a: Item, attenduA: String?, b: Item, attenduB: String?): String {
+        fun entree(item: Item, attendue: String?): String {
+            val texte = app.repository.json.encodeToString(Item.serializer(), item)
+            val empreinte = attendue?.let { "\"$it\"" } ?: "null"
+            return """{"item":$texte,"empreinteAttendue":$empreinte}"""
+        }
+        return """{"ecrire":[${entree(a, attenduA)},${entree(b, attenduB)}]}"""
     }
 
     private fun supprimerEntree(id: String) =

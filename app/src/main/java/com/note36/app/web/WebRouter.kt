@@ -95,6 +95,15 @@ class WebRouter(private val context: Context, private val appairage: Pairing) {
         }
     }
 
+    /**
+     * Le corps de 32 Mo de `/api/sync/appliquer` n'est réservé qu'aux connexions que la
+     * synchronisation admettrait : venues du téléphone (câble USB) ou réglage réseau actif, avec
+     * un jeton valide. Appelé par [HttpServer] avant de lire le corps.
+     */
+    fun grosCorpsSyncAdmis(distante: java.net.InetAddress?, entetes: Map<String, String>): Boolean =
+        (distante?.isLoopbackAddress == true || settings.syncReseau.value) &&
+            appairage.autorise(entetes["x-36-jeton"])
+
     private fun appairer(requete: HttpRequest): HttpResponse {
         if (requete.method != "POST") return HttpResponse.erreur(405, "Méthode refusée")
         /*

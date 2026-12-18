@@ -28,6 +28,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.note36.app.data.Changelog
 import com.note36.app.data.exchange.Exporter
 import com.note36.app.ui.NotesViewModel
+import com.note36.app.ui.IMPORT_REFUSE
 import com.note36.app.ui.PENDING_IMPORT
 import com.note36.app.ui.browser.BrowserScreen
 import com.note36.app.ui.common.ConfirmDialog
@@ -246,7 +247,8 @@ class MainActivity : FragmentActivity() {
 
     private fun notifyImport(count: Int) {
         // L'utilisateur doit d'abord choisir quelle version conserver : rien à annoncer.
-        if (count == PENDING_IMPORT) return
+        // Import refusé (coffre fermé) : la boîte de dialogue d'importMessage l'explique déjà.
+        if (count == PENDING_IMPORT || count == IMPORT_REFUSE) return
         if (count > 0) viewModelRef?.closeNote()
         val message = when {
             count <= 0 -> "Import impossible : contenu illisible ou dossier verrouillé"

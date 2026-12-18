@@ -3,6 +3,7 @@ package com.note36.app.web
 import android.content.Context
 import com.note36.app.BuildConfig
 import com.note36.app.Note36App
+import com.note36.app.data.Coffres
 import com.note36.app.data.Crypto
 import com.note36.app.data.Empreinte
 import com.note36.app.data.ImageStore
@@ -191,15 +192,17 @@ class SyncApi(context: Context) {
 
         var acceptees = emptyList<Ecriture>()
         var avant = emptyMap<String, Item>()
+        var chiffres = emptySet<String>()
         val supprimes = repo.appliquerSynchro { base ->
             avant = base.associateBy { it.id }
-            val (nouvelle, ecrites, retirees) = calculer(base, demandes, retraits, resultats)
-            acceptees = ecrites
-            nouvelle to retirees
+            val calcul = calculer(base, demandes, retraits, resultats)
+            acceptees = calcul.ecrites
+            chiffres = calcul.chiffres
+            calcul.base to calcul.supprimes
         }
 
         // Caches et clés : ce qui a été remplacé ou supprimé ne doit plus être servi de mémoire.
-        access.forgetContent(acceptees.map { it.item.id })
+        access.forgetContent(acceptees.map { it.item.id } + chiffres)
         acceptees.filter { it.ancienne != null && it.ancienne.lock != it.item.lock }
             .forEach { access.forget(listOf(it.item.id)) }
         access.forget(supprimes)
@@ -222,12 +225,20 @@ class SyncApi(context: Context) {
         return HttpResponse.json(reponse.toString())
     }
 
-    private data class Calcul(val base: List<Item>, val ecrites: List<Ecriture>, val supprimes: Set<String>)
+    private data class Calcul(
+        val base: List<Item>,
+        val ecrites: List<Ecriture>,
+        val supprimes: Set<String>,
+        /** Éléments chiffrés au passage parce qu'ils entraient en clair dans un coffre ouvert. */
+        val chiffres: Set<String>,
+    )
 
     /**
      * Sous le verrou d'écriture du dépôt : compare les empreintes à l'état réel, puis retire ce
      * qui rendrait l'arborescence incohérente (dossier supprimé qui garderait un enfant, élément
-     * écrit dont le parent manque, cycle), jusqu'à stabilité.
+     * écrit dont le parent manque, cycle), jusqu'à stabilité ; enfin applique la règle des coffres
+     * ([Coffres.verifier], D-028), qui chiffre ce qui entre en clair dans un coffre ouvert ou
+     * refuse toute l'opération.
      */
     private fun calculer(
         base: List<Item>,
@@ -298,7 +309,28 @@ class SyncApi(context: Context) {
                     change = true
                 }
             }
-            if (!change) return Calcul(final, ecrites.values.toList(), retires)
+            if (!change) break
+        }
+
+        // Arborescence saine : reste la cohérence des coffres (D-028), sur ce même état final.
+        // Un écart que le chiffrement ne répare pas refuse toute l'opération : rien n'est écrit.
+        val final = etatFinal(base, ecrites, retires)
+        return when (
+            val verdict = Coffres.verifier(final, ecrites.keys, actuels, retires, access::keyOf, access::encodeBlocks)
+        ) {
+            is Coffres.Conforme -> {
+                // La forme réellement stockée (chiffrée au passage) est celle qui sert ensuite.
+                val stockes = verdict.elements.associateBy { it.id }
+                val retenues = ecrites.values.map { e ->
+                    if (e.item.id in verdict.chiffres) Ecriture(stockes.getValue(e.item.id), e.attendue, e.ancienne) else e
+                }
+                Calcul(verdict.elements, retenues, retires, verdict.chiffres)
+            }
+            is Coffres.Refus -> {
+                val raison = "Opération refusée : ${verdict.raison} (${verdict.elements.take(5).joinToString()})"
+                (ecrites.keys + retires).forEach { resultats[it] = Resultat(it, 409, raison) }
+                Calcul(base, emptyList(), emptySet(), emptySet())
+            }
         }
     }
 

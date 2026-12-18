@@ -69,6 +69,7 @@ import com.note36.app.data.Settings
 import com.note36.app.data.SortMode
 import com.note36.app.data.exchange.Exporter
 import com.note36.app.ui.NotesViewModel
+import com.note36.app.ui.IMPORT_REFUSE
 import com.note36.app.ui.PENDING_IMPORT
 import com.note36.app.ui.common.ColorPickerDialog
 import com.note36.app.ui.common.ConfirmDialog
@@ -159,7 +160,8 @@ fun BrowserScreen(viewModel: NotesViewModel, activity: FragmentActivity?) {
                     0
                 }
                 // PENDING_IMPORT : l'application demande d'abord quelle version conserver
-                if (count != PENDING_IMPORT) {
+                // IMPORT_REFUSE : la raison s'affiche déjà dans la boîte de dialogue de l'import
+                if (count != PENDING_IMPORT && count != IMPORT_REFUSE) {
                     snackbar.showSnackbar(
                         if (count > 0) "$count élément(s) importé(s)"
                         else "Import impossible : fichier illisible ou dossier verrouillé"

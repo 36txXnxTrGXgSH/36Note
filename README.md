@@ -430,6 +430,7 @@ app/src/main/java/com/note36/app/
 │   ├── ImageStore.kt         Images : un fichier chiffré par image, une clé par image
 │   ├── Changelog.kt          Ce qui a changé, version par version — À TENIR À JOUR
 │   ├── NoteAccess.kt         Clés ouvertes et contenu déchiffré, à l'échelle de l'application
+│   ├── Coffres.kt            Règle unique des coffres (import et synchro) : rien en clair dans un coffre
 │   ├── FolderStats.kt        Comptage des notes par dossier
 │   └── exchange/             Formats d'échange, isolés du modèle
 │       ├── Exporter.kt       Markdown, Google Keep, .36note, partage via FileProvider
