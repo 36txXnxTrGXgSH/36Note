@@ -198,6 +198,11 @@ devrait changer, cela se fait sur le téléphone).
 
 ### `POST /api/supprimer`
 
+> ⚠️ **Suppression définitive.** Le téléphone n'a pas de corbeille : l'élément et tout ce qu'il
+> contient disparaissent sans retour (seul un avis de suppression reste pour la synchronisation).
+> Un automate doit demander confirmation à l'utilisateur avant d'appeler cette adresse ; le
+> connecteur IA de 36Note pour Windows ne l'expose pas (décision D-038).
+
 `{id}` → `{ok: true}`. **Définitif** sur le téléphone (pas de corbeille) ; un avis de suppression
 d'origine « pont » est laissé pour la synchronisation. 404, 423 (élément verrouillé, ou dossier
 qui contient un élément verrouillé).
