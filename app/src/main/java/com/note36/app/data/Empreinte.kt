@@ -31,8 +31,10 @@ import kotlinx.serialization.json.JsonPrimitive
  * - chaînes : `"` et `\` échappés, `\b \f \n \r \t`, les autres caractères < U+0020 en `\u00xx`
  *   minuscule, tout le reste tel quel (UTF-8) ;
  * - entiers en décimal ; nombres à virgule par la **plus courte écriture** qui se relit en la
- *   même valeur (`Float` pour les champs `Float` du modèle, `Double` sinon), sans exposant, sans
- *   zéro final ni point final, `-0` écrit `0`.
+ *   même valeur (`Float` pour `scale` et `largeurTelephone` de l'image d'un bloc, seuls champs
+ *   `Float` du modèle ; `Double` pour tout autre nombre, champs inconnus compris), sans exposant,
+ *   sans zéro final ni point final, `-0` écrit `0`.
+ * - les champs inconnus gardés par l'élément (FR-089) en font partie, comme sur le PC.
  *
  * Les octets des images n'entrent pas dans l'empreinte : [ImageRef.version] change à chaque
  * rotation et [ImageRef.key] avec le contenu.
@@ -56,7 +58,7 @@ object Empreinte {
     fun formeCanonique(item: Item): String {
         val arbre = json.encodeToJsonElement(Item.serializer(), item)
         val sansOuverture = if (arbre is JsonObject) JsonObject(arbre - CHAMP_IGNORE) else arbre
-        return StringBuilder().also { ecrire(sansOuverture, it, flottants = true) }.toString()
+        return StringBuilder().also { ecrire(sansOuverture, it, Niveau.ITEM) }.toString()
     }
 
     /**
@@ -64,7 +66,7 @@ object Empreinte {
      * Sert aux éléments venus d'une version plus récente (champs que [Item] ne connaît pas).
      */
     fun formeCanonique(element: JsonElement): String =
-        StringBuilder().also { ecrire(element, it, flottants = false) }.toString()
+        StringBuilder().also { ecrire(element, it, Niveau.AUTRE) }.toString()
 
     /**
      * Empreinte d'une liste d'éléments (décision D-032, même calcul que `synchro::empreinte_liste`
@@ -90,22 +92,33 @@ object Empreinte {
     // ---------------------------------------------------------------- écriture
 
     /**
-     * [flottants] : l'arbre vient d'un [Item] encodé, dont les seuls nombres à virgule sont des
-     * `Float` (`ImageRef.scale`, `ImageRef.largeurTelephone`) ; sinon ce sont des `Double`.
+     * Où l'on est dans l'arbre d'un [Item] encodé : seuls `scale` et `largeurTelephone` de
+     * l'image d'un bloc sont des `Float` ; tout autre nombre à virgule (champ inconnu compris) est
+     * un `Double` — la même règle que `note36-core::empreinte`.
      */
-    private fun ecrire(element: JsonElement, sortie: StringBuilder, flottants: Boolean) {
+    private enum class Niveau { ITEM, BLOCS, BLOC, IMAGE, FLOTTANT, AUTRE }
+
+    private fun niveauDe(parent: Niveau, cle: String): Niveau = when {
+        parent == Niveau.ITEM && cle == "blocks" -> Niveau.BLOCS
+        parent == Niveau.BLOC && cle == "image" -> Niveau.IMAGE
+        parent == Niveau.IMAGE && (cle == "scale" || cle == "largeurTelephone") -> Niveau.FLOTTANT
+        else -> Niveau.AUTRE
+    }
+
+    private fun ecrire(element: JsonElement, sortie: StringBuilder, niveau: Niveau) {
         when (element) {
             is JsonNull -> sortie.append("null")
             is JsonPrimitive -> when {
                 element.isString -> ecrireChaine(element.content, sortie)
                 element.content == "true" || element.content == "false" -> sortie.append(element.content)
-                else -> sortie.append(ecrireNombre(element.content, flottants))
+                else -> sortie.append(ecrireNombre(element.content, flottants = niveau == Niveau.FLOTTANT))
             }
             is JsonArray -> {
+                val enfant = if (niveau == Niveau.BLOCS) Niveau.BLOC else Niveau.AUTRE
                 sortie.append('[')
                 element.forEachIndexed { indice, valeur ->
                     if (indice > 0) sortie.append(',')
-                    ecrire(valeur, sortie, flottants)
+                    ecrire(valeur, sortie, enfant)
                 }
                 sortie.append(']')
             }
@@ -115,7 +128,7 @@ object Empreinte {
                     if (indice > 0) sortie.append(',')
                     ecrireChaine(cle, sortie)
                     sortie.append(':')
-                    ecrire(element.getValue(cle), sortie, flottants)
+                    ecrire(element.getValue(cle), sortie, niveauDe(niveau, cle))
                 }
                 sortie.append('}')
             }

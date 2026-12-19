@@ -249,7 +249,7 @@ class NotesRepository(context: Context) {
         private fun decode(vararg sources: File): List<Item> {
             sources.filter { it.exists() }.forEach { source ->
                 try {
-                    return readerJson.decodeFromString(
+                    return readerJson.lireAvecInconnus(
                         Note36Document.serializer(),
                         source.readText()
                     ).items

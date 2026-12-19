@@ -10,6 +10,7 @@ import com.note36.app.data.BlockType
 import com.note36.app.data.ImageStore
 import com.note36.app.data.Item
 import com.note36.app.data.Note36Document
+import com.note36.app.data.lireAvecInconnus
 import com.note36.app.util.AppForeground
 import java.io.File
 import java.text.SimpleDateFormat
@@ -259,7 +260,7 @@ object Exporter {
      * note est protégée.
      */
     fun installerImages(context: Context, content: String): Int = try {
-        val document = json.decodeFromString(Note36Document.serializer(), content)
+        val document = json.lireAvecInconnus(Note36Document.serializer(), content)
         document.images.count { (id, contenu) -> ImageStore.reposerChiffre(context, id, contenu) }
     } catch (t: Throwable) {
         Log.e(TAG, "Images de la sauvegarde illisibles", t)
@@ -300,7 +301,7 @@ object Exporter {
 
     /** Analyse un fichier .36note et renumérote les identifiants pour éviter les collisions. */
     fun parseNote36(content: String, targetParentId: String?): List<Item> {
-        val document = json.decodeFromString(Note36Document.serializer(), content)
+        val document = json.lireAvecInconnus(Note36Document.serializer(), content)
         val mapping = document.items.associate { it.id to UUID.randomUUID().toString() }
         val known = document.items.map { it.id }.toSet()
         return document.items.map { item ->

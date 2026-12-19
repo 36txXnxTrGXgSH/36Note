@@ -1,7 +1,11 @@
 package com.note36.app.data
 
 import java.util.UUID
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.KeepGeneratedSerializer
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
+import kotlinx.serialization.json.JsonObject
 
 /** Un élément est soit un dossier, soit une note : les deux vivent dans le même espace. */
 @Serializable
@@ -28,7 +32,9 @@ enum class BlockType { TEXT, BULLET, NUMBERED, TABLE, IMAGE }
  * [width] et [height] sont conservées pour réserver la place avant que l'image ne soit décodée :
  * sans elles, l'affichage sursaute à chaque chargement.
  */
-@Serializable
+@OptIn(ExperimentalSerializationApi::class)
+@KeepGeneratedSerializer
+@Serializable(with = ImageRef.Serialiseur::class)
 data class ImageRef(
     val id: String,
     val key: String,
@@ -62,8 +68,14 @@ data class ImageRef(
      * Le téléphone et le PC ont chacun la leur : leurs écrans n'ont ni la même taille ni les mêmes
      * proportions, et une taille commune était forcément mauvaise d'un côté (1.21).
      */
-    val largeurPc: Int = 0
+    val largeurPc: Int = 0,
+    /** Champs inconnus d'une version plus récente, réécrits tels quels (FR-089). */
+    @Transient val inconnus: JsonObject = AUCUN_INCONNU
 ) {
+    /** Champs connus par le sérialiseur généré, les autres dans [inconnus] (FR-089). */
+    internal object Serialiseur : AvecInconnus<ImageRef>(generatedSerializer(), { it.inconnus }, { v, x -> v.copy(inconnus = x) })
+
+
     /** Largeur sur hauteur ; 4/3 tant que les dimensions sont inconnues. */
     val rapport: Float get() = if (width > 0 && height > 0) width.toFloat() / height else 4f / 3f
 
@@ -103,13 +115,21 @@ data class ImageRef(
 }
 
 /** Contenu d'un tableau : une liste de lignes, chaque ligne étant une liste de cellules. */
-@Serializable
+@OptIn(ExperimentalSerializationApi::class)
+@KeepGeneratedSerializer
+@Serializable(with = TableData.Serialiseur::class)
 data class TableData(
     val rows: List<List<String>> = listOf(listOf("", ""), listOf("", "")),
     val headerRow: Boolean = true,
     /** Mises en forme des cellules, indexées « ligne:colonne ». */
-    val cellSpans: Map<String, List<StyleSpan>> = emptyMap()
+    val cellSpans: Map<String, List<StyleSpan>> = emptyMap(),
+    /** Champs inconnus d'une version plus récente, réécrits tels quels (FR-089). */
+    @Transient val inconnus: JsonObject = AUCUN_INCONNU
 ) {
+    /** Champs connus par le sérialiseur généré, les autres dans [inconnus] (FR-089). */
+    internal object Serialiseur : AvecInconnus<TableData>(generatedSerializer(), { it.inconnus }, { v, x -> v.copy(inconnus = x) })
+
+
     val rowCount: Int get() = rows.size
     val colCount: Int get() = rows.firstOrNull()?.size ?: 0
 
@@ -306,7 +326,9 @@ data class TableData(
  * se relit sans eux, et une version antérieure de 36Note ignore ces champs qu'elle ne connaît
  * pas (`ignoreUnknownKeys`) — le texte s'y affiche simplement sans gras ni italique.
  */
-@Serializable
+@OptIn(ExperimentalSerializationApi::class)
+@KeepGeneratedSerializer
+@Serializable(with = StyleSpan.Serialiseur::class)
 data class StyleSpan(
     val start: Int,
     val end: Int,
@@ -318,8 +340,14 @@ data class StyleSpan(
     val strike: Boolean = false,
     val highlight: Int? = null,
     val position: Int = 0,
-    val taillePt: Int? = null
+    val taillePt: Int? = null,
+    /** Champs inconnus d'une version plus récente, réécrits tels quels (FR-089). */
+    @Transient val inconnus: JsonObject = AUCUN_INCONNU
 ) {
+    /** Champs connus par le sérialiseur généré, les autres dans [inconnus] (FR-089). */
+    internal object Serialiseur : AvecInconnus<StyleSpan>(generatedSerializer(), { it.inconnus }, { v, x -> v.copy(inconnus = x) })
+
+
     /*
      * ⚠️ Toute nouvelle propriété doit entrer ici ET dans `memeStyleQue` : oubliée dans
      * `isEmpty`, une portion qui ne porte qu'elle serait jetée ; oubliée dans `memeStyleQue`,
@@ -357,7 +385,9 @@ enum class Attribut(val cle: String) {
 }
 
 /** Bloc élémentaire d'une note. */
-@Serializable
+@OptIn(ExperimentalSerializationApi::class)
+@KeepGeneratedSerializer
+@Serializable(with = Block.Serialiseur::class)
 data class Block(
     val id: String = UUID.randomUUID().toString(),
     val type: BlockType = BlockType.TEXT,
@@ -372,8 +402,13 @@ data class Block(
      * [Alignement]. Une chaîne et non l'énumération elle-même : une valeur inconnue (venue d'une
      * version future) se lit alors comme « à gauche » au lieu de faire échouer toute la note.
      */
-    val alignement: String? = null
-)
+    val alignement: String? = null,
+    /** Champs inconnus d'une version plus récente, réécrits tels quels (FR-089). */
+    @Transient val inconnus: JsonObject = AUCUN_INCONNU
+) {
+    /** Champs connus par le sérialiseur généré, les autres dans [inconnus] (FR-089). */
+    internal object Serialiseur : AvecInconnus<Block>(generatedSerializer(), { it.inconnus }, { v, x -> v.copy(inconnus = x) })
+}
 
 /** Alignements possibles d'un paragraphe. */
 enum class Alignement { CENTRE, DROITE, JUSTIFIE;
@@ -396,17 +431,26 @@ val TAILLES_POINTS = listOf(8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 36, 48, 72
  *   que le paramètre puisse être relevé sur les nouveaux verrous sans rendre les anciens
  *   illisibles ; les fichiers antérieurs, dépourvus du champ, reprennent l'ancienne valeur.
  */
-@Serializable
+@OptIn(ExperimentalSerializationApi::class)
+@KeepGeneratedSerializer
+@Serializable(with = LockInfo.Serialiseur::class)
 data class LockInfo(
     val salt: String,
     val check: String,
     val biometric: String? = null,
     val autoRelock: Boolean = false,
-    val iterations: Int = Crypto.LEGACY_PBKDF2_ITERATIONS
-)
+    val iterations: Int = Crypto.LEGACY_PBKDF2_ITERATIONS,
+    /** Champs inconnus d'une version plus récente, réécrits tels quels (FR-089). */
+    @Transient val inconnus: JsonObject = AUCUN_INCONNU
+) {
+    /** Champs connus par le sérialiseur généré, les autres dans [inconnus] (FR-089). */
+    internal object Serialiseur : AvecInconnus<LockInfo>(generatedSerializer(), { it.inconnus }, { v, x -> v.copy(inconnus = x) })
+}
 
 /** Dossier ou note. */
-@Serializable
+@OptIn(ExperimentalSerializationApi::class)
+@KeepGeneratedSerializer
+@Serializable(with = Item.Serialiseur::class)
 data class Item(
     val id: String = UUID.randomUUID().toString(),
     val parentId: String? = null,
@@ -443,8 +487,14 @@ data class Item(
      * Ce qu'elle divulgue se limite au **nombre** d'images d'une note protégée : ni les octets,
      * ni la clé, qui restent dans le bloc chiffré.
      */
-    val imageIds: List<String> = emptyList()
+    val imageIds: List<String> = emptyList(),
+    /** Champs inconnus d'une version plus récente, réécrits tels quels (FR-089). */
+    @Transient val inconnus: JsonObject = AUCUN_INCONNU
 ) {
+    /** Champs connus par le sérialiseur généré, les autres dans [inconnus] (FR-089). */
+    internal object Serialiseur : AvecInconnus<Item>(generatedSerializer(), { it.inconnus }, { v, x -> v.copy(inconnus = x) })
+
+
     /** Date utilisée pour le tri « récent » : dernière modification ou consultation. */
     val lastActivity: Long get() = maxOf(updatedAt, openedAt, createdAt)
 

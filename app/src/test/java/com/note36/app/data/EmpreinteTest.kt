@@ -50,6 +50,7 @@ class EmpreinteTest {
         val parNom = mutableMapOf<String, String>()
         var parItem = 0
         var parArbre = 0
+        var parInconnus = 0
         for (c in cas) {
             val nom = c.texte("nom")
             val entree = c.texte("entreeTexte")
@@ -57,15 +58,24 @@ class EmpreinteTest {
             val empreinte = c.texte("empreinte")
             assertEquals("SHA-256 du cas $nom", empreinte, Empreinte.sha256(forme))
 
-            if (!c.getValue("champsInconnus").jsonPrimitive.boolean) {
-                // Le chemin réel du téléphone : l'élément relu comme 36note.json, puis canonisé.
-                val item = lecteur.decodeFromString(Item.serializer(), entree)
+            // Le chemin réel du téléphone : l'élément relu comme 36note.json, puis canonisé — champs
+            // inconnus compris, gardés par l'Item depuis FR-089. Une valeur d'énumération inconnue
+            // (type « CARTE ») ne se relit pas : seul l'arbre la canonise.
+            val inconnus = c.getValue("champsInconnus").jsonPrimitive.boolean
+            val item = try {
+                lecteur.decodeFromString(Item.serializer(), entree)
+            } catch (e: kotlinx.serialization.SerializationException) {
+                assertTrue("cas $nom : ${e.message}", inconnus && e.message.orEmpty().contains("does not contain element"))
+                null
+            }
+            if (item != null) {
                 assertEquals("forme canonique du cas $nom", forme, Empreinte.formeCanonique(item))
                 assertEquals("empreinte du cas $nom", empreinte, Empreinte.de(item))
                 parItem++
+                if (inconnus) parInconnus++
             }
             if (c.getValue("entreeComplete").jsonPrimitive.boolean) {
-                // Champs que l'Item d'Android ne garde pas : canonisés sur l'arbre JSON lui-même.
+                // Même résultat sur l'arbre JSON lui-même.
                 val arbre = Json.parseToJsonElement(entree).jsonObject
                 val sansOuverture = JsonObject(arbre - Empreinte.CHAMP_IGNORE)
                 assertEquals("arbre du cas $nom", forme, Empreinte.formeCanonique(sansOuverture))
@@ -76,7 +86,8 @@ class EmpreinteTest {
             }
             assertTrue("cas $nom en double", parNom.put(nom, empreinte) == null)
         }
-        assertEquals(29, parItem)
+        assertEquals(29 + parInconnus, parItem)
+        assertTrue("au moins un cas à champs inconnus relu par l'Item", parInconnus >= 1)
         assertTrue(parArbre >= 3)
     }
 

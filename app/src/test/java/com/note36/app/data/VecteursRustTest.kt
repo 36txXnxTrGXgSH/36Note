@@ -6,6 +6,8 @@ import com.note36.app.data.exchange.Exporter
 import java.io.File
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -153,6 +155,13 @@ class VecteursRustTest {
         assertArrayEquals(png, ImageStore.lire(app, reference))
     }
 
+    /** [element] sans la clé [cle], à toute profondeur. */
+    private fun sans(element: JsonElement, cle: String): JsonElement = when (element) {
+        is JsonObject -> JsonObject(element.filterKeys { it != cle }.mapValues { sans(it.value, cle) })
+        is JsonArray -> JsonArray(element.map { sans(it, cle) })
+        else -> element
+    }
+
     /**
      * Le `.36note` réécrit par Rust (champs inconnus compris) se relit par le lecteur de
      * [NotesRepository] (`36note.json`) et par [Exporter] ; ses éléments sont ceux du document
@@ -174,7 +183,14 @@ class VecteursRustTest {
         if (nom == "document.json") {
             val origine = lire(File(dossier(), "origine-android/document.json"))
             val elementsAndroid = repoJson.decodeFromString(Note36Document.serializer(), origine.texte("note36Texte")).items
-            assertEquals("les éléments réécrits par Rust sont ceux d'Android", elementsAndroid, lus)
+            // Les champs que le PC ajoute (`champFuturPc`, inconnus d'Android) sont gardés depuis
+            // FR-089 ; hors d'eux, ce sont exactement les éléments d'Android.
+            val listeItems = ListSerializer(Item.serializer())
+            val arbre = repoJson.encodeToJsonElement(listeItems, lus)
+            val ou = Regex("\"ou\":\"(\\w+)\"").findAll(arbre.toString()).map { it.groupValues[1] }.toSet()
+            assertTrue("champs inconnus du PC gardés : $ou", ou.containsAll(listOf("item", "lock", "bloc")))
+            val sansInconnus = repoJson.decodeFromJsonElement(listeItems, sans(arbre, "champFuturPc"))
+            assertEquals("les éléments réécrits par Rust sont ceux d'Android", elementsAndroid, sansInconnus)
         }
 
         // Le coffre s'ouvre, et la note chiffrée donne les blocs attendus.
