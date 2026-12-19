@@ -376,8 +376,11 @@ class SyncPontTest {
 
     @Test
     fun `images posees ou remplacees seulement si un element ecrit les cite`() {
-        val contenu = Crypto.b64(ByteArray(40) { it.toByte() })
-        val autre = Crypto.b64(ByteArray(40) { (it + 1).toByte() })
+        // Chiffrées avec la clé du bloc : la rotation est un vrai changement de contenu (deux
+        // images illisibles, la locale resterait, D-037 du dépôt Windows).
+        val cle = Crypto.keyFromBytes(ByteArray(32))
+        val contenu = Crypto.encrypt(cle, "image".toByteArray())
+        val autre = Crypto.encrypt(cle, "image tournée".toByteArray())
         val note = Item(id = "album", title = "Album", imageIds = listOf("img-sync-1"),
             blocks = listOf(Block(id = "b1", type = BlockType.IMAGE,
                 image = com.note36.app.data.ImageRef(id = "img-sync-1", key = Crypto.b64(ByteArray(32))))))
@@ -429,6 +432,23 @@ class SyncPontTest {
         val r3 = appliquer(ecrire(renommee, Empreinte.de(app.repository.find("photo")!!), images = mapOf("img-sync-2" to tournee)))
         assertEquals(200, statutDe(r3, "images", "img-sync-2"))
         assertEquals(tournee, ImageStore.lireChiffre(app, "img-sync-2"))
+    }
+
+    @Test
+    fun `deux images illisibles avec la cle du bloc, la locale est gardee`() {
+        val octetsCle = ByteArray(32) { 4 }
+        val note = Item(id = "photo-2", title = "Photo", imageIds = listOf("img-sync-3"),
+            blocks = listOf(Block(id = "b1", type = BlockType.IMAGE,
+                image = com.note36.app.data.ImageRef(id = "img-sync-3", key = Crypto.b64(octetsCle)))))
+        val locale = Crypto.encrypt(Crypto.keyFromBytes(ByteArray(32) { 5 }), "locale".toByteArray())
+        appliquer(ecrire(note, null, images = mapOf("img-sync-3" to locale)))
+        assertEquals(locale, ImageStore.lireChiffre(app, "img-sync-3"))
+
+        val recue = Crypto.encrypt(Crypto.keyFromBytes(ByteArray(32) { 6 }), "reçue".toByteArray())
+        val renommee = note.copy(title = "Photo renommée")
+        val r = appliquer(ecrire(renommee, Empreinte.de(app.repository.find("photo-2")!!), images = mapOf("img-sync-3" to recue)))
+        assertEquals(200, statutDe(r, "images", "img-sync-3"))
+        assertEquals(locale, ImageStore.lireChiffre(app, "img-sync-3"))
     }
 
     @Test

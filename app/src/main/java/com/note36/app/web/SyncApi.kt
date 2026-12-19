@@ -360,7 +360,8 @@ class SyncApi(context: Context) {
      * seulement si leur **contenu déchiffré** diffère (rotation faite sur le PC), avec la clé lue
      * dans le bloc de l'élément — note protégée : coffre ouvert ; clé inconnue (coffre fermé) :
      * si l'empreinte du chiffré change (FR-107 du dépôt Windows). Une image reçue illisible avec
-     * la clé du bloc ne remplace jamais une image locale lisible.
+     * la clé du bloc ne remplace jamais une image locale lisible (409), et si la locale est
+     * illisible elle aussi, la locale est gardée (D-037 du dépôt Windows).
      */
     private fun poserImages(recues: Map<String, String>, ecrits: List<Item>): List<Resultat> {
         val citees = ecrits.flatMap { imagesDe(it) }.toSet()
@@ -398,7 +399,9 @@ class SyncApi(context: Context) {
         val ancien = runCatching { Crypto.decrypt(secrete, actuel) }.getOrNull()
         val nouveau = runCatching { Crypto.decrypt(secrete, recu) }.getOrNull()
         return when {
-            nouveau == null -> if (ancien == null) Decision.REMPLACER else Decision.ILLISIBLE
+            // Les deux illisibles avec la clé du bloc : la locale reste (comme le PC, D-037 du
+            // dépôt Windows) ; rien ne prouve que la reçue vaille mieux.
+            nouveau == null -> if (ancien == null) Decision.GARDER else Decision.ILLISIBLE
             ancien == null -> Decision.REMPLACER
             ancien.contentEquals(nouveau) -> Decision.GARDER
             else -> Decision.REMPLACER
