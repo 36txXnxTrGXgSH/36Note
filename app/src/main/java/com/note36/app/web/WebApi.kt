@@ -11,6 +11,7 @@ import com.note36.app.data.Item
 import com.note36.app.data.ItemType
 import com.note36.app.data.NoteAccess
 import com.note36.app.data.NotesRepository
+import com.note36.app.data.PageWord
 import com.note36.app.data.StyleSpan
 import com.note36.app.data.Suppressions
 import com.note36.app.data.TableData
@@ -20,6 +21,7 @@ import com.note36.app.ui.theme.Palette
 import kotlinx.serialization.builtins.ListSerializer
 import org.json.JSONArray
 import org.json.JSONObject
+import java.text.Normalizer
 
 /**
  * Les points d'entrée du pont, et **la seule frontière entre le navigateur et les notes**.
@@ -54,6 +56,7 @@ class WebApi(context: Context) {
     fun traiter(requete: HttpRequest): HttpResponse = when (requete.path) {
         "/api/etat" -> etat()
         "/api/arbre" -> arbre()
+        "/api/rechercher" -> if (requete.method == "GET") rechercher(requete) else HttpResponse.erreur(405, "Méthode refusée")
         "/api/note" -> when (requete.method) {
             "GET" -> lireNote(requete)
             "POST" -> ecrireNote(requete)
@@ -76,6 +79,8 @@ class WebApi(context: Context) {
         "/api/epingler" -> ecriture(requete) { epingler(it) }
         "/api/deplacer" -> ecriture(requete) { deplacer(it) }
         "/api/supprimer" -> ecriture(requete) { supprimer(it) }
+        "/api/ajouter" -> ecriture(requete) { ajouter(it) }
+        "/api/remplacer" -> ecriture(requete) { remplacer(it) }
         else -> HttpResponse.erreur(404, "Point d'entrée inconnu")
     }
 
@@ -91,6 +96,7 @@ class WebApi(context: Context) {
         return HttpResponse.json(
             JSONObject()
                 .put("api", VERSION_API)
+                .put("nomAppareil", nomAppareil())
                 .put("dossiers", items.count { it.isFolder })
                 .put("notes", items.count { it.isNote })
                 .put("modifiable", settings.webEdit.value)
@@ -151,6 +157,106 @@ class WebApi(context: Context) {
     private fun visible(item: Item): Boolean {
         val proprietaire = item.lockOwnerId ?: return true
         return proprietaire == item.id || !access.isLocked(item)
+    }
+
+    /**
+     * Le nom du téléphone, tel que l'utilisateur l'a réglé (Paramètres → À propos), sinon fabricant
+     * et modèle. Purement indicatif : il sert au connecteur IA à dire de quel appareil il parle.
+     */
+    private fun nomAppareil(): String {
+        val regle = try {
+            android.provider.Settings.Global.getString(app.contentResolver, "device_name")
+        } catch (e: Exception) {
+            null
+        }
+        return regle?.takeIf { it.isNotBlank() }?.let(::nettoyerTitre)
+            ?: nettoyerTitre("${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}")
+    }
+
+    /**
+     * Recherche dans les titres et le contenu des notes (API d'automatisation, FR-087).
+     *
+     * Mêmes règles de visibilité que [arbre] : rien de ce qui vit dans un coffre fermé n'est
+     * examiné, pas même son titre. Une note qui porte elle-même un verrou fermé n'est cherchée
+     * que par son titre. Comparaison sans majuscules ni accents ; extrait d'au plus
+     * [EXTRAIT_MAX] caractères autour de la première occurrence dans le contenu. Les notes dont
+     * le titre correspond viennent d'abord, puis les plus riches en occurrences.
+     */
+    private fun rechercher(requete: HttpRequest): HttpResponse {
+        val texte = requete.query["texte"].orEmpty().trim()
+        if (texte.isEmpty()) return HttpResponse.erreur(400, "Texte recherché vide")
+        if (texte.length > RECHERCHE_MAX) return HttpResponse.erreur(413, "Texte recherché trop long")
+        val limite = (requete.query["limite"]?.toIntOrNull() ?: LIMITE_PAR_DEFAUT).coerceIn(1, LIMITE_MAX)
+        val cherche = plier(texte).first
+        if (cherche.isEmpty()) return HttpResponse.erreur(400, "Texte recherché vide")
+
+        class Trouve(val item: Item, val dansTitre: Boolean, val occurrences: Int, val extrait: String?)
+
+        val trouves = repo.items.value.filter { it.isNote && visible(it) }.mapNotNull { item ->
+            val dansTitre = plier(item.title).first.contains(cherche)
+            val textes = access.blocksOf(item).orEmpty().flatMap { bloc ->
+                listOf(bloc.text) + bloc.table?.rows?.flatten().orEmpty()
+            }
+            var occurrences = 0
+            var extrait: String? = null
+            textes.filter { it.isNotEmpty() }.forEach { brut ->
+                val (plie, positions) = plier(brut)
+                var i = plie.indexOf(cherche)
+                while (i >= 0) {
+                    if (extrait == null) extrait = extraitAutour(brut, positions[i], positions[i + cherche.length - 1] + 1)
+                    occurrences++
+                    i = plie.indexOf(cherche, i + cherche.length)
+                }
+            }
+            if (!dansTitre && occurrences == 0) null else Trouve(item, dansTitre, occurrences, extrait)
+        }.sortedWith(
+            compareByDescending<Trouve> { it.dansTitre }
+                .thenByDescending { it.occurrences }
+                .thenByDescending { it.item.updatedAt }
+        )
+        val resultats = JSONArray()
+        trouves.take(limite).forEach { t ->
+            resultats.put(
+                JSONObject()
+                    .put("id", t.item.id)
+                    .put("titre", t.item.title)
+                    .put("parent", t.item.parentId ?: JSONObject.NULL)
+                    .put("dansTitre", t.dansTitre)
+                    .put("occurrences", t.occurrences)
+                    .put("extrait", t.extrait ?: JSONObject.NULL)
+            )
+        }
+        return HttpResponse.json(
+            JSONObject().put("total", trouves.size).put("resultats", resultats).toString()
+        )
+    }
+
+    /**
+     * Le texte plié (minuscules, sans accents) et, pour chaque caractère plié, sa position dans
+     * le texte d'origine : un caractère peut en donner zéro (accent combinant) ou plusieurs.
+     */
+    private fun plier(texte: String): Pair<String, IntArray> {
+        val plie = StringBuilder(texte.length)
+        val positions = ArrayList<Int>(texte.length)
+        texte.forEachIndexed { i, c ->
+            val morceau = if (c.code < 128) c.lowercaseChar().toString()
+            else Normalizer.normalize(c.toString(), Normalizer.Form.NFD).replace(MARQUES, "").lowercase()
+            morceau.forEach {
+                plie.append(it)
+                positions.add(i)
+            }
+        }
+        return plie.toString() to positions.toIntArray()
+    }
+
+    /** Au plus [EXTRAIT_MAX] caractères autour de `[debut, fin)`, sur une seule ligne. */
+    private fun extraitAutour(texte: String, debut: Int, fin: Int): String {
+        val place = EXTRAIT_MAX - 2 // de quoi poser « … » de part et d'autre
+        val avant = ((place - (fin - debut)) / 2).coerceAtLeast(0)
+        val de = (debut - avant).coerceAtLeast(0)
+        val a = minOf(texte.length, de + place)
+        val coeur = texte.substring(de, a).replace('\n', ' ').replace('\t', ' ')
+        return (if (de > 0) "…" else "") + coeur + (if (a < texte.length) "…" else "")
     }
 
     private fun lireNote(requete: HttpRequest): HttpResponse {
@@ -715,6 +821,17 @@ class WebApi(context: Context) {
         }
 
         val dossier = corps.optString("type") == "dossier"
+        // Blocs initiaux (FR-087), lus avant toute écriture.
+        val initiaux = if (corps.has("blocs") && !corps.isNull("blocs")) {
+            if (dossier) return HttpResponse.erreur(400, "Un dossier n'a pas de blocs")
+            try {
+                lireBlocs(corps.optJSONArray("blocs") ?: return HttpResponse.erreur(400, "« blocs » doit être une liste"))
+            } catch (e: IllegalArgumentException) {
+                return HttpResponse.erreur(413, e.message.orEmpty())
+            } catch (e: Exception) {
+                return HttpResponse.erreur(400, "Contenu illisible")
+            }
+        } else emptyList()
         val maintenant = System.currentTimeMillis()
         val owner = parent?.lockOwnerId
         var item = Item(
@@ -725,7 +842,11 @@ class WebApi(context: Context) {
             createdAt = maintenant,
             updatedAt = maintenant,
             lockOwnerId = owner,
-            blocks = if (dossier) emptyList() else listOf(Block(type = BlockType.TEXT, text = ""))
+            blocks = when {
+                dossier -> emptyList()
+                initiaux.isNotEmpty() -> initiaux
+                else -> listOf(Block(type = BlockType.TEXT, text = ""))
+            }
         )
         // Dans un dossier protégé, le contenu naît chiffré : jamais un passage en clair sur le
         // disque, même bref.
@@ -770,11 +891,119 @@ class WebApi(context: Context) {
         return ok()
     }
 
+    /**
+     * Épingle : `valeur` (booléen, FR-087) fixe l'état — idempotent, rien n'est écrit s'il est
+     * déjà celui-là ; sans `valeur`, bascule comme avant. La réponse dit l'état final.
+     */
     private fun epingler(corps: JSONObject): HttpResponse {
         val (item, refus) = cible(corps)
         if (item == null) return refus!!
-        repo.updateItem(item.id) { it.copy(pinned = !it.pinned) }
-        return ok()
+        val valeur = if (corps.has("valeur") && !corps.isNull("valeur")) {
+            corps.opt("valeur") as? Boolean
+                ?: return HttpResponse.erreur(400, "« valeur » doit être un booléen")
+        } else null
+        val voulu = valeur ?: !item.pinned
+        if (voulu != item.pinned) repo.updateItem(item.id) { it.copy(pinned = voulu) }
+        return HttpResponse.json(JSONObject().put("ok", true).put("epingle", voulu).toString())
+    }
+
+    /**
+     * Ajoute des blocs au début ou à la fin d'une note (FR-087), sans que le client renvoie
+     * toute la note — donc sans le 409 d'un `POST /api/note` dont la `base` aurait vieilli.
+     * Un identifiant de bloc déjà présent dans la note est remplacé par un neuf.
+     */
+    private fun ajouter(corps: JSONObject): HttpResponse {
+        val item = repo.find(corps.optString("id")) ?: return HttpResponse.erreur(404, "Note introuvable")
+        if (!item.isNote) return HttpResponse.erreur(400, "Cet élément est un dossier")
+        if (access.isLocked(item)) return HttpResponse.erreur(423, "Note verrouillée")
+        val position = corps.optString("position", "fin")
+        if (position != "fin" && position != "debut") {
+            return HttpResponse.erreur(400, "« position » vaut « fin » ou « debut »")
+        }
+        val recus = try {
+            lireBlocs(corps.optJSONArray("blocs") ?: JSONArray())
+        } catch (e: IllegalArgumentException) {
+            return HttpResponse.erreur(413, e.message.orEmpty())
+        } catch (e: Exception) {
+            return HttpResponse.erreur(400, "Contenu illisible")
+        }
+        if (recus.isEmpty()) return HttpResponse.erreur(400, "Aucun bloc à ajouter")
+        val actuels = access.blocksOf(item) ?: return HttpResponse.erreur(423, "Note verrouillée")
+        val pris = actuels.map { it.id }.toMutableSet()
+        val neufs = recus.map { bloc ->
+            (if (bloc.id in pris) bloc.copy(id = java.util.UUID.randomUUID().toString()) else bloc)
+                .also { pris += it.id }
+        }
+        val tous = if (position == "debut") neufs + actuels else actuels + neufs
+        try {
+            verifierBlocs(tous)
+        } catch (e: IllegalArgumentException) {
+            return HttpResponse.erreur(413, e.message.orEmpty())
+        }
+        access.stageBlocks(item.id, tous)
+        access.flushPendingEncrypt()
+        return HttpResponse.json(
+            JSONObject()
+                .put("ok", true)
+                .put("ajoutes", neufs.size)
+                .put("modifie", repo.find(item.id)?.updatedAt ?: 0L)
+                .toString()
+        )
+    }
+
+    /**
+     * Remplace un texte dans les paragraphes et listes d'une note (FR-087), sans tenir compte
+     * des majuscules, comme la recherche de la vue Word : même calcul (`PageWord.remplacerTout`),
+     * mises en forme recalées (`TextStyles.remap`). `tout` (vrai par défaut) : toutes les
+     * occurrences, sinon la première. Rien n'est écrit si le contenu ne change pas.
+     */
+    private fun remplacer(corps: JSONObject): HttpResponse {
+        val item = repo.find(corps.optString("id")) ?: return HttpResponse.erreur(404, "Note introuvable")
+        if (!item.isNote) return HttpResponse.erreur(400, "Cet élément est un dossier")
+        if (access.isLocked(item)) return HttpResponse.erreur(423, "Note verrouillée")
+        val chercher = corps.optString("chercher")
+        if (chercher.isEmpty()) return HttpResponse.erreur(400, "« chercher » est vide")
+        if (!corps.has("remplacer") || corps.isNull("remplacer")) {
+            return HttpResponse.erreur(400, "« remplacer » manque")
+        }
+        val par = corps.optString("remplacer")
+        if (chercher.length > TEXTE_MAX || par.length > TEXTE_MAX) {
+            return HttpResponse.erreur(413, "Texte trop long (maximum $TEXTE_MAX caractères)")
+        }
+        val tout = corps.optBoolean("tout", true)
+        val blocs = access.blocksOf(item) ?: return HttpResponse.erreur(423, "Note verrouillée")
+        val (nouveaux, nombre) = if (tout) PageWord.remplacerTout(blocs, chercher, par)
+        else remplacerPremier(blocs, chercher, par)
+        if (nombre > 0 && nouveaux != blocs) {
+            try {
+                verifierBlocs(nouveaux)
+            } catch (e: IllegalArgumentException) {
+                return HttpResponse.erreur(413, e.message.orEmpty())
+            }
+            access.stageBlocks(item.id, nouveaux)
+            access.flushPendingEncrypt()
+        }
+        return HttpResponse.json(
+            JSONObject()
+                .put("ok", true)
+                .put("remplacements", nombre)
+                .put("modifie", repo.find(item.id)?.updatedAt ?: 0L)
+                .toString()
+        )
+    }
+
+    /** La première occurrence seulement, avec les règles de `PageWord.remplacerTout`. */
+    private fun remplacerPremier(blocs: List<Block>, cherche: String, par: String): Pair<List<Block>, Int> {
+        var fait = false
+        val nouveaux = blocs.map { bloc ->
+            if (fait || bloc.type == BlockType.TABLE || bloc.type == BlockType.IMAGE) return@map bloc
+            val i = bloc.text.indexOf(cherche, ignoreCase = true)
+            if (i < 0) return@map bloc
+            fait = true
+            val texte = bloc.text.substring(0, i) + par + bloc.text.substring(i + cherche.length)
+            bloc.copy(text = texte, spans = TextStyles.remap(bloc.spans, bloc.text, texte))
+        }
+        return nouveaux to if (fait) 1 else 0
     }
 
     /**
@@ -884,6 +1113,13 @@ class WebApi(context: Context) {
     private fun lireBlocs(tableau: JSONArray): List<Block> {
         require(tableau.length() <= BLOCS_MAX) { "Trop de blocs (maximum $BLOCS_MAX)" }
         val blocs = json.decodeFromString(blockListSerializer, tableau.toString())
+        verifierBlocs(blocs)
+        return blocs
+    }
+
+    /** Les bornes d'une note entière ; `IllegalArgumentException` (message pour le client) sinon. */
+    private fun verifierBlocs(blocs: List<Block>) {
+        require(blocs.size <= BLOCS_MAX) { "Trop de blocs (maximum $BLOCS_MAX)" }
         var total = 0
         blocs.forEach { bloc ->
             total += bloc.text.length
@@ -900,7 +1136,6 @@ class WebApi(context: Context) {
             }
         }
         require(total <= TOTAL_MAX) { "Note trop volumineuse (maximum $TOTAL_MAX caractères)" }
-        return blocs
     }
 
     /**
@@ -922,5 +1157,12 @@ class WebApi(context: Context) {
         const val TOTAL_MAX = 2_000_000
         const val TITRE_MAX = 200
         const val CELLULES_STYLE_MAX = 20_000
+
+        /** `/api/rechercher` (FR-087) : résultats par défaut et au plus, longueur de l'extrait. */
+        const val LIMITE_PAR_DEFAUT = 20
+        const val LIMITE_MAX = 100
+        const val EXTRAIT_MAX = 160
+        const val RECHERCHE_MAX = 1_000
+        private val MARQUES = Regex("\\p{Mn}+")
     }
 }

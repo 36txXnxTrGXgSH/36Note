@@ -42,6 +42,12 @@ object Changelog {
                     "Pont web : ses adresses sont décrites comme une API d'automatisation, version 1 " +
                         "(docs/API-AUTOMATISATION.md), annoncée par l'état du pont, pour les scripts et " +
                         "le connecteur IA de 36Note pour Windows."
+                ),
+                LigneNote(
+                    GenreNote.NOUVEAU,
+                    "Pont web : recherche dans les notes (sans majuscules ni accents, rien d'un coffre fermé), " +
+                        "ajout et remplacement de texte sans renvoyer toute la note, note créée avec son " +
+                        "contenu, épingle posée ou retirée explicitement, nom du téléphone dans l'état du pont."
                 )
             )
         ),

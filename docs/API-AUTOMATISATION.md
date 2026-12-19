@@ -113,8 +113,9 @@ demandez un nouveau code sur le téléphone ». Pas de jeton requis.
 
 ### `GET /api/etat`
 
-`{api: 1, dossiers, notes, modifiable, verrouilles}` : version de l'API, nombres de dossiers et de
-notes, réglage « modification depuis le PC », nombre d'éléments verrouillés.
+`{api: 1, nomAppareil, dossiers, notes, modifiable, verrouilles}` : version de l'API, nom du
+téléphone (celui réglé dans Android, sinon fabricant et modèle ; indicatif), nombres de dossiers et
+de notes, réglage « modification depuis le PC », nombre d'éléments verrouillés.
 
 ### `GET /api/arbre`
 
@@ -124,6 +125,19 @@ expire, protege, verrouille, dossiers, notes}]}` — **aucun contenu**. `parent`
 mot de passe ; `verrouille` : coffre fermé sur le téléphone ; `dossiers`/`notes` : nombres
 d'enfants directs. Un élément *dans* un coffre fermé n'est pas listé (le coffre, lui, l'est,
 cadenassé).
+
+### `GET /api/rechercher?texte=<texte>&limite=<n>`
+
+Cherche `texte` (encodé dans l'URL, 1 000 caractères au plus) dans les titres et le contenu des
+notes, **sans tenir compte des majuscules ni des accents**. `limite` : 20 par défaut, de 1 à 100.
+Réponse `{total, resultats: [{id, titre, parent, dansTitre, occurrences, extrait}]}` : `total`
+compte toutes les notes trouvées, `resultats` les `limite` premières — titre correspondant
+d'abord, puis le plus d'occurrences, puis la plus récente. `occurrences` : dans le contenu
+(paragraphes, listes, légendes, cellules) ; `extrait` : **au plus 160 caractères** autour de la
+première occurrence du contenu, sur une ligne, `…` aux coupures, `null` si seul le titre
+correspond. Mêmes règles de visibilité que `/api/arbre` : rien de ce qui est dans un coffre
+fermé n'est examiné, pas même le titre ; une note fermée qui porte elle-même le verrou n'est
+cherchée que par son titre. 400 (texte vide), 413 (texte trop long), 405 (autre que `GET`).
 
 ### `GET /api/note?id=<id>`
 
@@ -157,8 +171,10 @@ Réponse `{ok: true, modifie}`. 404, 400 (dossier, blocs illisibles), 413 (borne
 
 ### `POST /api/creer`
 
-`{type: "note"|"dossier", titre, parent?, couleur?}` → `{id}`. Dans un dossier protégé ouvert,
-la note naît chiffrée ; fermé, 423. 404 (parent), 400 (parent qui n'est pas un dossier).
+`{type: "note"|"dossier", titre, parent?, couleur?, blocs?}` → `{id}`. `blocs` : contenu initial
+d'une note (sinon un paragraphe vide) ; refusé pour un dossier (400) ; bornes comme
+`/api/note` (413). Dans un dossier protégé ouvert, la note naît chiffrée ; fermé, 423. 404
+(parent), 400 (parent qui n'est pas un dossier, blocs illisibles).
 
 ### `POST /api/renommer`
 
@@ -170,7 +186,9 @@ la note naît chiffrée ; fermé, 423. 404 (parent), 400 (parent qui n'est pas u
 
 ### `POST /api/epingler`
 
-`{id}` : bascule l'épingle → `{ok: true}`. 404, 423.
+`{id, valeur?}` → `{ok: true, epingle}`. `valeur` (booléen) fixe l'état : idempotent, rien n'est
+écrit si l'élément est déjà dans cet état. Sans `valeur`, bascule (comportement d'origine).
+`epingle` : l'état final. 400 (`valeur` non booléenne), 404, 423.
 
 ### `POST /api/deplacer`
 
@@ -183,6 +201,24 @@ devrait changer, cela se fait sur le téléphone).
 `{id}` → `{ok: true}`. **Définitif** sur le téléphone (pas de corbeille) ; un avis de suppression
 d'origine « pont » est laissé pour la synchronisation. 404, 423 (élément verrouillé, ou dossier
 qui contient un élément verrouillé).
+
+### `POST /api/ajouter`
+
+Ajoute des blocs sans renvoyer toute la note (donc sans risque de 409) :
+`{id, blocs: [Block], position?: "fin"|"debut"}` (`fin` par défaut) →
+`{ok: true, ajoutes, modifie}`. Un identifiant de bloc déjà présent dans la note est remplacé par
+un neuf. 400 (dossier, `blocs` vide ou illisible, `position` inconnue), 404, 413 (bornes de la
+note entière), 423. Dans un coffre ouvert, le contenu reste chiffré.
+
+### `POST /api/remplacer`
+
+`{id, chercher, remplacer, tout?}` → `{ok: true, remplacements, modifie}`. Remplace `chercher`
+(non vide, sans tenir compte des majuscules) par `remplacer` (peut être vide) dans les
+paragraphes et listes — ni dans les tableaux, ni dans les légendes d'image —, toutes les occurrences (`tout`, vrai
+par défaut) ou la première. Les mises en forme sont recalées sur le nouveau texte (même calcul
+que la recherche de la vue Word, `PageWord.remplacerTout`). Rien n'est écrit (ni la date
+changée) s'il n'y a rien à remplacer ou si le texte reste identique. 400 (`chercher` vide,
+`remplacer` absent, dossier), 404, 413, 423.
 
 ### `POST /api/image`
 

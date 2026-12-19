@@ -1031,6 +1031,183 @@ class PontWebTest {
 
     // ------------------------------------------------------------ utilitaires
 
+    // ------------------------------------------------------------ API d'automatisation (FR-087)
+
+    private fun chercher(texte: String, limite: Int? = null): Pair<Int, String> = get(
+        "/api/rechercher?texte=" + java.net.URLEncoder.encode(texte, "UTF-8") +
+            (limite?.let { "&limite=$it" } ?: "")
+    )
+
+    private fun resultats(corps: String): List<JSONObject> {
+        val liste = JSONObject(corps).getJSONArray("resultats")
+        return (0 until liste.length()).map { liste.getJSONObject(it) }
+    }
+
+    @Test
+    fun `la recherche suit les regles de visibilite de l'arbre`() {
+        val note = creerNoteEnClair("Recette", texte = "Une PÂTE brisée maison, puis la pate encore")
+        val titre = creerNoteEnClair("Pâtes fraîches", texte = "rien d'autre")
+        val (dossier, cachee) = coffreVerrouille(secret = "la pâte secrète de grand-mère")
+
+        val (statut, corps) = chercher("pâte")
+        assertEquals(200, statut)
+        val trouves = resultats(corps)
+        // Le titre d'abord, puis le contenu ; sans majuscules ni accents.
+        assertEquals(listOf(titre.id, note.id), trouves.map { it.getString("id") })
+        assertTrue(trouves[0].getBoolean("dansTitre"))
+        assertEquals(2, trouves[1].getInt("occurrences"))
+        assertTrue(trouves[1].getString("extrait").contains("PÂTE"))
+        assertFalse("Rien d'un coffre fermé, pas même le titre", corps.contains("secrète") || corps.contains(cachee.id))
+
+        // Coffre ouvert sur le téléphone : son contenu est cherché, comme il est listé.
+        ouvrir(dossier.id, "motdepasse36")
+        assertTrue(resultats(chercher("grand-mère").second).any { it.getString("id") == cachee.id })
+    }
+
+    @Test
+    fun `la recherche borne l'extrait, la limite et refuse le vide`() {
+        val long = "a".repeat(500) + " aiguille " + "b".repeat(500)
+        repeat(3) { creerNoteEnClair("Botte $it", texte = long) }
+        val trouves = resultats(chercher("aiguille", limite = 2).second)
+        assertEquals(2, trouves.size)
+        val extrait = trouves[0].getString("extrait")
+        assertTrue("Extrait de ${extrait.length} caractères", extrait.length <= 160)
+        assertTrue(extrait.contains("aiguille") && extrait.startsWith("…") && extrait.endsWith("…"))
+        assertEquals(3, JSONObject(chercher("aiguille", limite = 2).second).getInt("total"))
+        assertEquals(400, chercher("   ").first)
+        assertEquals(405, post("/api/rechercher", "{}").first)
+    }
+
+    @Test
+    fun `epingler avec valeur est idempotent, sans valeur bascule comme avant`() {
+        val note = creerNoteEnClair("Épingle")
+        val (statut, corps) = post("/api/epingler", """{"id":"${note.id}","valeur":true}""")
+        assertEquals(200, statut)
+        assertTrue(JSONObject(corps).getBoolean("epingle"))
+        val apres = app.repository.find(note.id)!!
+        assertTrue(apres.pinned)
+        // Même valeur : rien n'est écrit, la date ne bouge pas.
+        Thread.sleep(5)
+        assertEquals(200, post("/api/epingler", """{"id":"${note.id}","valeur":true}""").first)
+        assertEquals(apres.updatedAt, app.repository.find(note.id)!!.updatedAt)
+        // Sans valeur : bascule (rétrocompatible).
+        assertFalse(JSONObject(post("/api/epingler", """{"id":"${note.id}"}""").second).getBoolean("epingle"))
+        assertFalse(app.repository.find(note.id)!!.pinned)
+        assertEquals(400, post("/api/epingler", """{"id":"${note.id}","valeur":"oui"}""").first)
+    }
+
+    private fun blocsJson(vararg textes: String): JSONArray {
+        val tableau = JSONArray()
+        textes.forEach { tableau.put(JSONObject().put("type", "TEXT").put("text", it)) }
+        return tableau
+    }
+
+    @Test
+    fun `ajouter des blocs a la fin ou au debut sans renvoyer la note`() {
+        val note = creerNoteEnClair("Journal", texte = "milieu")
+        val idMilieu = note.blocks.first().id
+        fun ajouter(position: String?, blocs: JSONArray) = post(
+            "/api/ajouter",
+            JSONObject().put("id", note.id).put("blocs", blocs)
+                .apply { if (position != null) put("position", position) }.toString()
+        )
+        assertEquals(200, ajouter(null, blocsJson("fin")).first)
+        val (statut, corps) = ajouter("debut", blocsJson("début"))
+        assertEquals(200, statut)
+        assertEquals(1, JSONObject(corps).getInt("ajoutes"))
+        val blocs = app.access.blocksOf(app.repository.find(note.id)!!)!!
+        assertEquals(listOf("début", "milieu", "fin"), blocs.map { it.text })
+        // Un identifiant déjà pris est remplacé.
+        ajouter("fin", JSONArray().put(JSONObject().put("id", idMilieu).put("text", "copie")))
+        val ids = app.access.blocksOf(app.repository.find(note.id)!!)!!.map { it.id }
+        assertEquals(ids.size, ids.distinct().size)
+
+        assertEquals(400, ajouter("ailleurs", blocsJson("x")).first)
+        assertEquals(400, ajouter("fin", JSONArray()).first)
+        assertEquals(413, ajouter("fin", blocsJson(*Array(2_001) { "b" })).first)
+    }
+
+    @Test
+    fun `ajouter dans un coffre exige qu'il soit ouvert, et reste chiffre`() {
+        val (dossier, note) = coffreVerrouille(secret = "début secret")
+        val corps = JSONObject().put("id", note.id).put("blocs", blocsJson("ajout du PC")).toString()
+        assertEquals(423, post("/api/ajouter", corps).first)
+        ouvrir(dossier.id, "motdepasse36")
+        assertEquals(200, post("/api/ajouter", corps).first)
+        val relue = app.repository.find(note.id)!!
+        assertTrue(relue.blocks.isEmpty())
+        assertFalse(relue.encrypted!!.contains("ajout"))
+        assertEquals(listOf("début secret", "ajout du PC"), app.access.blocksOf(relue)!!.map { it.text })
+    }
+
+    @Test
+    fun `remplacer recale les portions et n'ecrit rien sans changement`() {
+        val note = creerNoteEnClair("Lettre", texte = "Bonjour le monde")
+        app.repository.updateItem(note.id) {
+            it.copy(blocks = listOf(it.blocks.first().copy(spans = listOf(StyleSpan(11, 16, bold = true)))))
+        }
+        val (statut, corps) = post(
+            "/api/remplacer",
+            """{"id":"${note.id}","chercher":"BONJOUR","remplacer":"Salut"}"""
+        )
+        assertEquals(200, statut)
+        assertEquals(1, JSONObject(corps).getInt("remplacements"))
+        val bloc = app.access.blocksOf(app.repository.find(note.id)!!)!!.first()
+        assertEquals("Salut le monde", bloc.text)
+        assertEquals(listOf(StyleSpan(9, 14, bold = true)), bloc.spans)
+
+        val avant = app.repository.find(note.id)!!.updatedAt
+        Thread.sleep(5)
+        val rien = post("/api/remplacer", """{"id":"${note.id}","chercher":"absent","remplacer":"x"}""")
+        assertEquals(0, JSONObject(rien.second).getInt("remplacements"))
+        post("/api/remplacer", """{"id":"${note.id}","chercher":"monde","remplacer":"monde"}""")
+        assertEquals(avant, app.repository.find(note.id)!!.updatedAt)
+
+        val trois = creerNoteEnClair("Trois", texte = "a a a")
+        post("/api/remplacer", """{"id":"${trois.id}","chercher":"a","remplacer":"b","tout":false}""")
+        assertEquals("b a a", app.access.blocksOf(app.repository.find(trois.id)!!)!!.first().text)
+        post("/api/remplacer", """{"id":"${trois.id}","chercher":"A","remplacer":"c"}""")
+        assertEquals("b c c", app.access.blocksOf(app.repository.find(trois.id)!!)!!.first().text)
+        assertEquals(400, post("/api/remplacer", """{"id":"${trois.id}","chercher":"","remplacer":"c"}""").first)
+        assertEquals(400, post("/api/remplacer", """{"id":"${trois.id}","chercher":"b"}""").first)
+    }
+
+    @Test
+    fun `creer accepte des blocs initiaux, chiffres dans un coffre ouvert`() {
+        val (statut, corps) = post(
+            "/api/creer",
+            JSONObject().put("type", "note").put("titre", "Prête").put("blocs", blocsJson("un", "deux")).toString()
+        )
+        assertEquals(200, statut)
+        val cree = app.repository.find(JSONObject(corps).getString("id"))!!
+        assertEquals(listOf("un", "deux"), cree.blocks.map { it.text })
+
+        val (dossier, _) = coffreVerrouille(secret = "x")
+        ouvrir(dossier.id, "motdepasse36")
+        val dans = post(
+            "/api/creer",
+            JSONObject().put("titre", "Dedans").put("parent", dossier.id).put("blocs", blocsJson("caché")).toString()
+        )
+        val chiffree = app.repository.find(JSONObject(dans.second).getString("id"))!!
+        assertTrue(chiffree.blocks.isEmpty())
+        assertEquals(listOf("caché"), app.access.blocksOf(chiffree)!!.map { it.text })
+
+        assertEquals(
+            400,
+            post("/api/creer", JSONObject().put("type", "dossier").put("blocs", blocsJson("x")).toString()).first
+        )
+        assertEquals(
+            413,
+            post("/api/creer", JSONObject().put("titre", "Trop").put("blocs", blocsJson(*Array(2_001) { "b" })).toString()).first
+        )
+    }
+
+    @Test
+    fun `l'etat donne le nom de l'appareil`() {
+        val etat = JSONObject(get("/api/etat").second)
+        assertTrue(etat.getString("nomAppareil").isNotBlank())
+    }
+
     private fun creerDossier(titre: String): Item {
         val maintenant = System.currentTimeMillis()
         val item = Item(
