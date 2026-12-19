@@ -33,6 +33,19 @@ object Changelog {
     /** De la plus récente à la plus ancienne : c'est l'ordre d'affichage. */
     val versions: List<VersionNote> = listOf(
         VersionNote(
+            code = 28,
+            nom = "1.26",
+            date = "à paraître",
+            lignes = listOf(
+                LigneNote(
+                    GenreNote.NOUVEAU,
+                    "Pont web : ses adresses sont décrites comme une API d'automatisation, version 1 " +
+                        "(docs/API-AUTOMATISATION.md), annoncée par l'état du pont, pour les scripts et " +
+                        "le connecteur IA de 36Note pour Windows."
+                )
+            )
+        ),
+        VersionNote(
             code = 27,
             nom = "1.25",
             date = "20 octobre 2026",

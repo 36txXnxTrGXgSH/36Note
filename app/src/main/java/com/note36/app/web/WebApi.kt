@@ -81,10 +81,16 @@ class WebApi(context: Context) {
 
     // ---------------------------------------------------------------- lecture
 
+    /**
+     * L'état du pont. `api` est la version de l'API d'automatisation (`docs/API-AUTOMATISATION.md`) :
+     * toute modification **incompatible** d'une adresse existante l'incrémente ; un ajout (adresse,
+     * champ facultatif, champ de réponse) ne la change pas.
+     */
     private fun etat(): HttpResponse {
         val items = repo.items.value
         return HttpResponse.json(
             JSONObject()
+                .put("api", VERSION_API)
                 .put("dossiers", items.count { it.isFolder })
                 .put("notes", items.count { it.isNote })
                 .put("modifiable", settings.webEdit.value)
@@ -906,6 +912,8 @@ class WebApi(context: Context) {
 
     /** Bornes de ce qui vient du réseau ; reprises par [SyncApi]. */
     internal companion object {
+        /** Version de l'API d'automatisation, rendue par `/api/etat` (voir [etat]). */
+        const val VERSION_API = 1
         const val BLOCS_MAX = 2_000
         const val TEXTE_MAX = 200_000
         const val LIGNES_MAX = 5_000

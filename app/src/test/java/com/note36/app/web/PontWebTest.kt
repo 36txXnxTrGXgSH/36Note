@@ -161,6 +161,19 @@ class PontWebTest {
         assertTrue(titres.containsAll(listOf("Recettes", "Tarte")))
     }
 
+    /** API d'automatisation (FR-086) : sa version est annoncée, et les compteurs aussi. */
+    @Test
+    fun `l'etat annonce la version de l'API d'automatisation`() {
+        creerNoteEnClair("Une note")
+        val (statut, corps) = get("/api/etat")
+        assertEquals(200, statut)
+        val etat = JSONObject(corps)
+        assertEquals(1, etat.getInt("api"))
+        assertEquals(WebApi.VERSION_API, etat.getInt("api"))
+        assertTrue(etat.getInt("notes") >= 1)
+        assertTrue(etat.has("dossiers") && etat.has("modifiable") && etat.has("verrouilles"))
+    }
+
     @Test
     fun `une note en clair se lit et se reecrit`() {
         val note = creerNoteEnClair("Courses", texte = "pain")

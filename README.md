@@ -329,6 +329,10 @@ PC d'entreprise interdisent l'un comme l'autre — cela se règle dans leur poli
 Le pont écoute sur le **port 8037** (36Messages occupe déjà 8036 : deux serveurs sur la même prise
 et le second échoue).
 
+Les adresses du pont forment aussi une **API d'automatisation** versionnée (jeton en en-tête,
+JSON), utilisée par le connecteur IA de 36Note pour Windows : voir
+[`docs/API-AUTOMATISATION.md`](docs/API-AUTOMATISATION.md).
+
 ## Sauvegarder sur le téléphone
 
 **Réglages → Sauvegarde et transfert** propose deux gestes distincts :
