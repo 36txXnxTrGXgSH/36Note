@@ -81,6 +81,13 @@ class EmpreinteTest {
     }
 
     @Test
+    fun `empreinte de liste identique a Windows (D-032)`() {
+        val liste = mapOf("b-2" to "f".repeat(64), "a" to "1".repeat(64))
+        assertEquals("b315bc33b6ea7ef04deb3eafe545018581e9defeabd88ac3cc5e7613d48698e0", Empreinte.deListe(liste))
+        assertEquals("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", Empreinte.deListe(emptyMap()))
+    }
+
+    @Test
     fun `meme reglage json que le depot`() {
         val app = ApplicationProvider.getApplicationContext<com.note36.app.Note36App>()
         val item = Item(

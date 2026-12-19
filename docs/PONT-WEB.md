@@ -438,7 +438,7 @@ Rust), jamais par date.
 
 | Adresse | Réponse |
 |---|---|
-| `GET /api/sync/etat` | `{api: 1, appareil, version, elements: [{id, empreinte, modifie}], suppressions: [{id, supprimeLe, origine}]}` — aucun titre, aucun contenu. `appareil` : UUID tiré une fois (`Settings.identifiantAppareil`). |
+| `GET /api/sync/etat` | `{api: 1, appareil, version, nombre, empreinteListe, elements: [{id, empreinte, modifie}], suppressions: [{id, supprimeLe, origine}]}` — aucun titre, aucun contenu. `appareil` : UUID tiré une fois (`Settings.identifiantAppareil`). `nombre` et `empreinteListe` (décision D-032) : nombre d'éléments et SHA-256 de `<id>:<empreinte>\n` par identifiant croissant (`Empreinte.deListe`, même calcul que `synchro::empreinte_liste` côté Windows) ; le PC n'applique rien, et surtout aucune suppression, si la liste reçue ne leur correspond pas. |
 | `POST /api/sync/lire {ids}` | `{elements: [Item tel que stocké], absents: [ids]}` ; 500 identifiants au plus. Une note protégée part **chiffrée** (`encrypted`, `blocks` vide), même coffre ouvert. |
 | `GET /api/sync/image?id=` | le fichier `.img` tel quel (texte base64 chiffré) ; 404 s'il manque. |
 | `POST /api/sync/appliquer` | voir ci-dessous. |
@@ -475,7 +475,9 @@ corps ; 4 Mo sinon) et rend `{ecrits, supprimes, images}`, chacun
     dans un coffre **ouvert** sur le téléphone y est **chiffrée** avec sa clé (la réponse porte
     l'empreinte de la forme chiffrée) ; coffre **fermé**, ou écart que le chiffrement ne répare
     pas (verrou retiré avec des notes qui le désignent encore, note protégée sortie de son coffre,
-    contenu chiffré par un autre porteur) : **toute l'opération est refusée**, chaque écriture et
+    contenu chiffré par un autre porteur, ou — D-032 — contenu arrivé déjà chiffré qui ne se
+    déchiffre pas avec la clé de son coffre **ouvert** ; coffre fermé, il est admis tel quel) :
+    **toute l'opération est refusée**, chaque écriture et
     suppression de la requête reçoit 409 « Opération refusée : … » et rien n'est écrit. Seuls les
     éléments que la requête touche sont examinés : un défaut ancien que rien ne touche ne bloque
     pas la synchronisation.
@@ -484,8 +486,11 @@ corps ; 4 Mo sinon) et rend `{ecrits, supprimes, images}`, chacun
   ne cite effacés.
 - Images : acceptées seulement si un élément écrit (ou déjà à jour) de la même requête les cite
   (`imageIds` ou blocs), sinon 409 ; base64 d'au moins 28 octets (IV + étiquette), sinon 400 ;
-  posées si absentes (`reposerChiffre`), **remplacées** si le contenu diffère (`remplacerChiffre`,
-  temporaire puis renommage : rotation faite sur le PC).
+  posées seulement **après** la mutation admise ; posées si absentes (`reposerChiffre`),
+  **remplacées** seulement si le **contenu déchiffré** diffère (`remplacerChiffre`, temporaire
+  puis renommage : rotation faite sur le PC). La clé vient du bloc de l'élément (note protégée :
+  coffre ouvert) ; clé inconnue, l'empreinte du chiffré décide. Une image illisible avec la clé
+  du bloc ne remplace pas une image lisible : 409 pour elle (FR-107 du dépôt Windows).
 
 Ce que ces adresses ne font pas : aucun mot de passe ne circule, aucun contenu n'est déchiffré
 par le pont, rien ne se règle depuis le PC.

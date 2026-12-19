@@ -77,15 +77,19 @@ class SyncApi(context: Context) {
         // sinon l'empreinte annoncée serait celle d'un état que le PC ne recevrait jamais.
         access.flushPendingEncrypt()
         val items = repo.items.value
+        val empreintes = items.associate { it.id to Empreinte.de(it) }
         val corps = buildJsonObject {
             put("api", VERSION_API)
             put("appareil", settings.identifiantAppareil())
             put("version", BuildConfig.VERSION_NAME)
+            // D-032 : le PC vérifie qu'il a reçu la liste entière avant de rien supprimer.
+            put("nombre", empreintes.size)
+            put("empreinteListe", Empreinte.deListe(empreintes))
             putJsonArray("elements") {
                 items.forEach { item ->
                     addJsonObject {
                         put("id", item.id)
-                        put("empreinte", Empreinte.de(item))
+                        put("empreinte", empreintes.getValue(item.id))
                         put("modifie", item.updatedAt)
                     }
                 }
@@ -352,24 +356,52 @@ class SyncApi(context: Context) {
 
     /**
      * Images reçues : acceptées seulement si un élément écrit (ou déjà à jour) dans cette même
-     * requête les cite. Posées si absentes, remplacées si le contenu diffère (rotation faite sur le PC).
+     * requête les cite, donc **après** la mutation admise. Posées si absentes ; remplacées
+     * seulement si leur **contenu déchiffré** diffère (rotation faite sur le PC), avec la clé lue
+     * dans le bloc de l'élément — note protégée : coffre ouvert ; clé inconnue (coffre fermé) :
+     * si l'empreinte du chiffré change (FR-107 du dépôt Windows). Une image reçue illisible avec
+     * la clé du bloc ne remplace jamais une image locale lisible.
      */
     private fun poserImages(recues: Map<String, String>, ecrits: List<Item>): List<Resultat> {
         val citees = ecrits.flatMap { imagesDe(it) }.toSet()
+        val cles = ecrits.flatMap { access.blocksOf(it) ?: emptyList() }
+            .mapNotNull { it.image }
+            .associate { it.id to it.key }
         return recues.map { (id, contenu) ->
             when {
                 id !in citees -> Resultat(id, 409, "Image citée par aucun élément écrit")
                 !chiffreValide(contenu) -> Resultat(id, 400, "Contenu d'image invalide")
                 else -> {
                     val actuel = ImageStore.lireChiffre(contexte, id)
-                    val ecrit = when {
-                        actuel == contenu -> true
-                        actuel == null -> ImageStore.reposerChiffre(contexte, id, contenu)
-                        else -> ImageStore.remplacerChiffre(contexte, id, contenu)
+                    when (if (actuel == null) Decision.POSER else decider(actuel, contenu, cles[id])) {
+                        Decision.GARDER -> Resultat(id, 200)
+                        Decision.ILLISIBLE -> Resultat(id, 409, "Image illisible avec la clé de son élément")
+                        Decision.POSER ->
+                            if (ImageStore.reposerChiffre(contexte, id, contenu)) Resultat(id, 200)
+                            else Resultat(id, 500, "Écriture de l'image impossible")
+                        Decision.REMPLACER ->
+                            if (ImageStore.remplacerChiffre(contexte, id, contenu)) Resultat(id, 200)
+                            else Resultat(id, 500, "Écriture de l'image impossible")
                     }
-                    if (ecrit) Resultat(id, 200) else Resultat(id, 500, "Écriture de l'image impossible")
                 }
             }
+        }
+    }
+
+    private enum class Decision { GARDER, POSER, REMPLACER, ILLISIBLE }
+
+    /** Image déjà présente : faut-il la remplacer par [recu] ? */
+    private fun decider(actuel: String, recu: String, cle: String?): Decision {
+        if (actuel == recu) return Decision.GARDER
+        if (cle == null) return Decision.REMPLACER // empreintes du chiffré différentes
+        val secrete = runCatching { Crypto.keyFromBytes(Crypto.unb64(cle)) }.getOrNull() ?: return Decision.REMPLACER
+        val ancien = runCatching { Crypto.decrypt(secrete, actuel) }.getOrNull()
+        val nouveau = runCatching { Crypto.decrypt(secrete, recu) }.getOrNull()
+        return when {
+            nouveau == null -> if (ancien == null) Decision.REMPLACER else Decision.ILLISIBLE
+            ancien == null -> Decision.REMPLACER
+            ancien.contentEquals(nouveau) -> Decision.GARDER
+            else -> Decision.REMPLACER
         }
     }
 

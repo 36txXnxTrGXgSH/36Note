@@ -66,6 +66,14 @@ object Empreinte {
     fun formeCanonique(element: JsonElement): String =
         StringBuilder().also { ecrire(element, it, flottants = false) }.toString()
 
+    /**
+     * Empreinte d'une liste d'éléments (décision D-032, même calcul que `synchro::empreinte_liste`
+     * côté Windows) : SHA-256 de `<id>:<empreinte>\n` pour chaque élément, par identifiant
+     * croissant. Les identifiants sont en ASCII : l'ordre des `String` est celui des octets.
+     */
+    fun deListe(empreintes: Map<String, String>): String =
+        sha256(empreintes.toSortedMap().entries.joinToString("") { (id, valeur) -> "$id:$valeur\n" })
+
     /** SHA-256 des octets UTF-8 de [texte], en hexadécimal minuscule. */
     fun sha256(texte: String): String {
         val condensat = MessageDigest.getInstance("SHA-256").digest(texte.toByteArray(Charsets.UTF_8))

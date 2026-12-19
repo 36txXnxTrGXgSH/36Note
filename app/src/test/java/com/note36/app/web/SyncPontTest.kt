@@ -133,6 +133,11 @@ class SyncPontTest {
             .single { it.getValue("id").jsonPrimitive.content == note.id }
         assertEquals(setOf("id", "empreinte", "modifie"), element.keys)
         assertEquals(Empreinte.de(app.repository.find(note.id)!!), element.getValue("empreinte").jsonPrimitive.content)
+        // D-032 : nombre et empreinte de la liste entière.
+        val elements = etat.getValue("elements").jsonArray.map { it.jsonObject }
+        assertEquals(elements.size, etat.getValue("nombre").jsonPrimitive.int)
+        val liste = elements.associate { it.getValue("id").jsonPrimitive.content to it.getValue("empreinte").jsonPrimitive.content }
+        assertEquals(Empreinte.deListe(liste), etat.getValue("empreinteListe").jsonPrimitive.content)
         val avis = etat.getValue("suppressions").jsonArray.map { it.jsonObject }
             .single { it.getValue("id").jsonPrimitive.content == partie.id }
         assertEquals(Suppressions.ORIGINE_TELEPHONE, avis.getValue("origine").jsonPrimitive.content)
@@ -392,6 +397,38 @@ class SyncPontTest {
         // Suppression de la seule note qui la cite : le fichier part aussi.
         appliquer(supprimer(note.id, Empreinte.de(app.repository.find(note.id)!!)))
         assertNull(ImageStore.lireChiffre(app, "img-sync-1"))
+    }
+
+    @Test
+    fun `image remplacee seulement si son contenu dechiffre change`() {
+        val octetsCle = ByteArray(32) { 3 }
+        val cle = Crypto.keyFromBytes(octetsCle)
+        val note = Item(id = "photo", title = "Photo", imageIds = listOf("img-sync-2"),
+            blocks = listOf(Block(id = "b1", type = BlockType.IMAGE,
+                image = com.note36.app.data.ImageRef(id = "img-sync-2", key = Crypto.b64(octetsCle)))))
+        val origine = Crypto.encrypt(cle, "image d'origine".toByteArray())
+        appliquer(ecrire(note, null, images = mapOf("img-sync-2" to origine)))
+        assertEquals(origine, ImageStore.lireChiffre(app, "img-sync-2"))
+
+        // Même contenu rechiffré : le fichier n'est pas réécrit.
+        val renommee = note.copy(title = "Photo renommée")
+        val rechiffre = Crypto.encrypt(cle, "image d'origine".toByteArray())
+        val r1 = appliquer(ecrire(renommee, Empreinte.de(app.repository.find("photo")!!), images = mapOf("img-sync-2" to rechiffre)))
+        assertEquals(200, statutDe(r1, "images", "img-sync-2"))
+        assertEquals(origine, ImageStore.lireChiffre(app, "img-sync-2"))
+
+        // Illisible avec la clé du bloc : refusée, l'image lisible reste.
+        val etrangere = Crypto.encrypt(Crypto.keyFromBytes(ByteArray(32) { 9 }), "autre".toByteArray())
+        val encore = renommee.copy(title = "Photo")
+        val r2 = appliquer(ecrire(encore, Empreinte.de(app.repository.find("photo")!!), images = mapOf("img-sync-2" to etrangere)))
+        assertEquals(409, statutDe(r2, "images", "img-sync-2"))
+        assertEquals(origine, ImageStore.lireChiffre(app, "img-sync-2"))
+
+        // Contenu réellement changé : remplacée.
+        val tournee = Crypto.encrypt(cle, "image tournée".toByteArray())
+        val r3 = appliquer(ecrire(renommee, Empreinte.de(app.repository.find("photo")!!), images = mapOf("img-sync-2" to tournee)))
+        assertEquals(200, statutDe(r3, "images", "img-sync-2"))
+        assertEquals(tournee, ImageStore.lireChiffre(app, "img-sync-2"))
     }
 
     @Test

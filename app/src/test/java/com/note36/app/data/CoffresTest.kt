@@ -5,6 +5,9 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import javax.crypto.SecretKey
 import javax.crypto.spec.SecretKeySpec
 
@@ -12,6 +15,9 @@ import javax.crypto.spec.SecretKeySpec
  * Règle unique des coffres (D-028), vérifiée seule : le chiffrement est remplacé par une
  * étiquette lisible, pour voir exactement ce qui a été chiffré et avec quelle clé.
  */
+// Robolectric : la vérification réelle par AES-GCM passe par android.util.Base64 (Crypto).
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33])
 class CoffresTest {
 
     private val verrou = LockInfo(salt = "sel", check = "jeton")
@@ -36,7 +42,50 @@ class CoffresTest {
         final, ecrits, avant.associateBy { it.id }, retires,
         cle = { id -> cleCoffre.takeIf { ouvert && id == "coffre" } },
         chiffrer = ::chiffrer,
+        dechiffrable = { cle, charge -> charge == "chiffre" || charge.startsWith("chiffre(${cle.encoded.first()}):") },
     )
+
+    @Test
+    fun `un contenu arrive chiffre pour une autre cle est refuse coffre ouvert`() {
+        val etrangere = secrete.copy(encrypted = "chiffre(9):autre clé")
+        val final = base.map { if (it.id == "secrete") etrangere else it }
+        val verdict = verifier(final, setOf("secrete")) as Coffres.Refus
+        assertFalse(verdict.ferme)
+        assertEquals(listOf("secrete"), verdict.elements)
+        assertEquals(setOf("coffre"), verdict.porteurs)
+    }
+
+    @Test
+    fun `un contenu arrive chiffre pour la bonne cle est admis, coffre ferme admis tel quel`() {
+        val bonne = secrete.copy(encrypted = "chiffre(1):bonne clé")
+        val final = base.map { if (it.id == "secrete") bonne else it }
+        assertTrue(verifier(final, setOf("secrete")) is Coffres.Conforme)
+        val etrangere = base.map { if (it.id == "secrete") secrete.copy(encrypted = "chiffre(9):x") else it }
+        assertTrue(verifier(etrangere, setOf("secrete"), ouvert = false) is Coffres.Conforme)
+    }
+
+    @Test
+    fun `verification reelle par AES-GCM avec la cle du porteur`() {
+        val charge = Crypto.encrypt(cleCoffre, "[]")
+        val arrivee = secrete.copy(encrypted = charge)
+        val final = base.map { if (it.id == "secrete") arrivee else it }
+        val reel = { ouvert: Boolean ->
+            Coffres.verifier(
+                final, setOf("secrete"), base.associateBy { it.id },
+                cle = { id -> cleCoffre.takeIf { ouvert && id == "coffre" } },
+                chiffrer = ::chiffrer,
+            )
+        }
+        assertTrue(reel(true) is Coffres.Conforme)
+        val autreCle: SecretKey = SecretKeySpec(ByteArray(32) { 7 }, "AES")
+        val faussee = secrete.copy(encrypted = Crypto.encrypt(autreCle, "[]"))
+        val refus = Coffres.verifier(
+            base.map { if (it.id == "secrete") faussee else it }, setOf("secrete"), base.associateBy { it.id },
+            cle = { id -> cleCoffre.takeIf { id == "coffre" } },
+            chiffrer = ::chiffrer,
+        )
+        assertTrue(refus is Coffres.Refus)
+    }
 
     @Test
     fun `une note en clair entree dans un coffre ouvert y est chiffree`() {

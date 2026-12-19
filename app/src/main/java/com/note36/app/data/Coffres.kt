@@ -19,6 +19,10 @@ import javax.crypto.SecretKey
  * ce coffre ; coffre **fermé**, ou écart qu'aucun chiffrement ne répare : **refus de toute
  * l'opération**, rien n'est écrit.
  *
+ * Contenu arrivé **déjà chiffré** (décision D-032) : coffre ouvert, il doit se déchiffrer avec la
+ * clé de son porteur, sinon refus — il deviendrait illisible pour toujours. Coffre fermé, la
+ * vérification est impossible : il est admis tel quel.
+ *
  * Seuls les éléments que l'opération touche sont examinés — écrits, sous un dossier écrit ou
  * supprimé (avant ou après), ou désignant un porteur écrit ou supprimé : un défaut ancien que rien
  * ne touche ne bloque pas toute synchronisation à venir.
@@ -52,6 +56,7 @@ object Coffres {
      * @param retires éléments supprimés par l'opération.
      * @param cle clé d'un coffre ouvert pendant cette session, ou `null` s'il est fermé.
      * @param chiffrer chiffre une liste de blocs avec une clé (celui de `NoteAccess`).
+     * @param dechiffrable le contenu chiffré se déchiffre-t-il avec cette clé (AES-GCM authentifié) ?
      */
     fun verifier(
         final: List<Item>,
@@ -60,6 +65,9 @@ object Coffres {
         retires: Set<String> = emptySet(),
         cle: (String) -> SecretKey?,
         chiffrer: (SecretKey, List<Block>) -> String,
+        dechiffrable: (SecretKey, String) -> Boolean = { cleCoffre, charge ->
+            runCatching { Crypto.decrypt(cleCoffre, charge) }.isSuccess
+        },
     ): Verdict {
         val parId = final.associateBy { it.id }
         val touches = ecrits + retires
@@ -94,7 +102,20 @@ object Coffres {
             }
             val conforme = item.lockOwnerId == porteur && item.blocks.isEmpty() &&
                 (item.isFolder || item.encrypted != null)
-            if (conforme) continue
+            if (conforme) {
+                // D-032 : un contenu écrit déjà chiffré doit l'être avec la clé de son porteur.
+                val charge = item.encrypted
+                val cleOuverte = cle(porteur)
+                if (item.id in ecrits && charge != null && cleOuverte != null && !dechiffrable(cleOuverte, charge)) {
+                    return Refus(
+                        false,
+                        "Contenu chiffré illisible avec la clé du dossier protégé",
+                        listOf(item.id),
+                        setOf(porteur),
+                    )
+                }
+                continue
+            }
             // Règle 2 : seul du contenu en clair peut être mis en conformité, en le chiffrant.
             // Un contenu chiffré par un autre porteur, ou mêlé de blocs en clair, ne le peut pas.
             val enClair = item.encrypted == null && (item.isNote || item.blocks.isEmpty())
