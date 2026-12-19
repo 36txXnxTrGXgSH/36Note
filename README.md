@@ -3,8 +3,17 @@
 **Vos notes, chiffrées, sur le téléphone et sur le PC.** Un bloc-notes complet pour Android :
 dossiers en couleurs, éditeur façon Word, tableaux, images en pleine qualité, notes protégées par
 mot de passe — et vos notes ouvertes dans le navigateur de votre PC, sans rien installer dessus.
+Et désormais **36Note pour Windows**, une vraie application pour le PC qui se synchronise avec le
+téléphone.
 
-**[⬇ Télécharger l'APK](https://github.com/36txXnxTrGXgSH/36Note/releases/latest)** · **[Page de présentation](https://36txXnxTrGXgSH.github.io/36Note/)**
+**[⬇ Télécharger l'APK (Android)](https://github.com/36txXnxTrGXgSH/36Note/releases/latest)** · **[⬇ Télécharger pour Windows](https://github.com/36txXnxTrGXgSH/36Note/releases/tag/windows-v0.1.0)** · **[Page de présentation](https://36txXnxTrGXgSH.github.io/36Note/)**
+
+Ce dépôt contient les deux applications :
+
+| Dossier | Application | Détail |
+|---|---|---|
+| racine | **36Note pour Android** (Kotlin, Jetpack Compose) | ce README |
+| [`windows/`](windows/) | **36Note pour Windows** (100 % Rust natif) | [`windows/README.md`](windows/README.md) |
 
 > 🔒 **Vos notes restent sur votre téléphone** — aucun compte, aucune publicité, aucune sauvegarde
 > dans le cloud. Seule connexion vers internet : l'aperçu d'un lien que vous partagez vers 36Note,
@@ -33,6 +42,25 @@ mot de passe — et vos notes ouvertes dans le navigateur de votre PC, sans rien
 
 <sub>Les notes, dossiers et images des captures sont fictifs ; les captures sont dessinées depuis
 le code (`CapturesPresentationTest`).</sub>
+
+## 36Note pour Windows
+
+<p align="center"><img src="windows/docs/captures/vue-complete.png" width="760" alt="36Note pour Windows : portefeuille Maison, sections Cuisine, Travaux et Voyages, page Tarte aux pommes"><br><sub>36Note pour Windows : la vue complète (notes fictives)</sub></p>
+
+Une application Windows écrite entièrement en Rust, sans navigateur ni serveur :
+
+- **deux vues** : la vue complète (portefeuilles, sections, pages, ruban façon Word, tableaux,
+  images redimensionnables) et les **notes rapides** en onglets, façon bloc-notes ;
+- **synchronisation avec le téléphone** (Android **1.26** ou plus récent) : toute la base, dans les
+  deux sens, par câble USB par défaut ; les notes protégées restent chiffrées pendant le transfert ;
+  les conflits se tranchent à l'écran ;
+- **connecteur IA local** (MCP) pour que vos assistants IA lisent et écrivent vos notes, avec
+  journal et annulation ;
+- thèmes et couleurs au choix, zoom par crans, dossier des notes au choix.
+
+Installation : téléchargez `36Note-Windows-0.1.0.zip` depuis la
+[page de version `windows-v0.1.0`](https://github.com/36txXnxTrGXgSH/36Note/releases/tag/windows-v0.1.0),
+décompressez-la et lancez `installer.bat`. Tout le détail : [`windows/README.md`](windows/README.md).
 
 ## Installer
 
