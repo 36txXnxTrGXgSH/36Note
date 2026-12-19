@@ -1,0 +1,293 @@
+{
+    "format": 1,
+    "producteur": "écrit à la main (FR-115, D-040) ; vérifié par 36Note Windows et par 36Note Android",
+    "description": "Champs inconnus des portions (StyleSpan) et des blocs coupés : une frappe, une mise en forme ou « Effacer la mise en forme » ne les perd pas et ne les étend pas à une autre portion. Mêmes résultats attendus des deux côtés. Les champs inconnus se comparent comme des objets JSON (ordre des clés indifférent).",
+    "cas": [
+        {
+            "nom": "frappe-garde-une-portion-a-champ-inconnu-seul",
+            "description": "Scénario 1 de la revue de FR-089 : une portion qui ne porte qu'un champ inconnu survit à une frappe.",
+            "operation": "remap",
+            "portions": [{ "start": 0, "end": 3, "police": "Mono" }],
+            "ancien": "abcdef",
+            "nouveau": "abcdefg",
+            "attendu": [{ "start": 0, "end": 3, "police": "Mono" }]
+        },
+        {
+            "nom": "frappe-juste-apres-une-portion-en-herite",
+            "operation": "remap",
+            "portions": [{ "start": 0, "end": 3, "police": "Mono" }],
+            "ancien": "abcdef",
+            "nouveau": "abcXdef",
+            "attendu": [{ "start": 0, "end": 4, "police": "Mono" }]
+        },
+        {
+            "nom": "frappe-juste-avant-une-portion-reste-neutre",
+            "operation": "remap",
+            "portions": [{ "start": 2, "end": 4, "police": "Mono" }],
+            "ancien": "abcdef",
+            "nouveau": "abXcdef",
+            "attendu": [{ "start": 3, "end": 5, "police": "Mono" }]
+        },
+        {
+            "nom": "effacement-entre-deux-portions-sans-fusion",
+            "description": "Scénario 2 par la frappe : les deux portions se touchent après l'effacement, mais leurs champs inconnus diffèrent.",
+            "operation": "remap",
+            "portions": [
+                { "start": 0, "end": 2, "bold": true, "police": "Mono" },
+                { "start": 4, "end": 6, "bold": true }
+            ],
+            "ancien": "abcdef",
+            "nouveau": "abef",
+            "attendu": [
+                { "start": 0, "end": 2, "bold": true, "police": "Mono" },
+                { "start": 2, "end": 4, "bold": true }
+            ]
+        },
+        {
+            "nom": "effacement-entre-deux-portions-fusion-si-egales",
+            "operation": "remap",
+            "portions": [
+                { "start": 0, "end": 2, "bold": true, "police": "Mono" },
+                { "start": 4, "end": 6, "bold": true, "police": "Mono" }
+            ],
+            "ancien": "abcdef",
+            "nouveau": "abef",
+            "attendu": [{ "start": 0, "end": 4, "bold": true, "police": "Mono" }]
+        },
+        {
+            "nom": "portion-sans-largeur-vide-meme-avec-champ-inconnu",
+            "operation": "normalize",
+            "portions": [
+                { "start": 0, "end": 3, "police": "Mono" },
+                { "start": 3, "end": 3, "police": "Serif" }
+            ],
+            "attendu": [{ "start": 0, "end": 3, "police": "Mono" }]
+        },
+        {
+            "nom": "pas-de-fusion-si-une-seule-porte-un-champ-inconnu",
+            "description": "Scénario 2 de la revue : l'attribut de la première s'étendait à la seconde.",
+            "operation": "normalize",
+            "portions": [
+                { "start": 0, "end": 3, "bold": true, "police": "Mono" },
+                { "start": 3, "end": 6, "bold": true }
+            ],
+            "attendu": [
+                { "start": 0, "end": 3, "bold": true, "police": "Mono" },
+                { "start": 3, "end": 6, "bold": true }
+            ]
+        },
+        {
+            "nom": "pas-de-fusion-si-les-champs-inconnus-different",
+            "operation": "normalize",
+            "portions": [
+                { "start": 0, "end": 3, "bold": true, "police": "Mono" },
+                { "start": 3, "end": 6, "bold": true, "police": "Serif" }
+            ],
+            "attendu": [
+                { "start": 0, "end": 3, "bold": true, "police": "Mono" },
+                { "start": 3, "end": 6, "bold": true, "police": "Serif" }
+            ]
+        },
+        {
+            "nom": "fusion-si-champs-inconnus-egaux-ordre-des-cles-indifferent",
+            "operation": "normalize",
+            "portions": [
+                { "start": 0, "end": 3, "bold": true, "futur": { "x": 1, "y": [2] }, "autre": true },
+                { "start": 3, "end": 6, "bold": true, "autre": true, "futur": { "y": [2], "x": 1 } }
+            ],
+            "attendu": [{ "start": 0, "end": 6, "bold": true, "futur": { "x": 1, "y": [2] }, "autre": true }]
+        },
+        {
+            "nom": "fusion-sans-champ-inconnu-inchangee",
+            "operation": "normalize",
+            "portions": [
+                { "start": 0, "end": 3, "bold": true },
+                { "start": 3, "end": 6, "bold": true }
+            ],
+            "attendu": [{ "start": 0, "end": 6, "bold": true }]
+        },
+        {
+            "nom": "gras-retire-garde-les-champs-inconnus",
+            "description": "Scénario 3 de la revue : « Gras » recréait le morceau sans eux.",
+            "operation": "basculer",
+            "portions": [{ "start": 0, "end": 6, "bold": true, "police": "Mono" }],
+            "debut": 0,
+            "fin": 6,
+            "attribut": "gras",
+            "attendu": [{ "start": 0, "end": 6, "police": "Mono" }]
+        },
+        {
+            "nom": "gras-pose-garde-les-champs-inconnus",
+            "operation": "basculer",
+            "portions": [{ "start": 0, "end": 6, "police": "Mono" }],
+            "debut": 0,
+            "fin": 6,
+            "attribut": "gras",
+            "attendu": [{ "start": 0, "end": 6, "bold": true, "police": "Mono" }]
+        },
+        {
+            "nom": "couleur-sur-une-partie-chaque-morceau-garde-les-siens",
+            "description": "Le texte qui ne portait pas de champ inconnu n'en reçoit pas.",
+            "operation": "apply",
+            "portions": [{ "start": 0, "end": 4, "italic": true, "police": "Mono" }],
+            "debut": 2,
+            "fin": 6,
+            "changement": { "couleur": 5 },
+            "attendu": [
+                { "start": 0, "end": 2, "italic": true, "police": "Mono" },
+                { "start": 2, "end": 4, "colorIndex": 5, "italic": true, "police": "Mono" },
+                { "start": 4, "end": 6, "colorIndex": 5 }
+            ]
+        },
+        {
+            "nom": "taille-en-points-garde-les-champs-inconnus",
+            "operation": "apply",
+            "portions": [{ "start": 0, "end": 6, "sizeStep": 1, "police": "Mono" }],
+            "debut": 0,
+            "fin": 3,
+            "changement": { "taillePt": 14 },
+            "attendu": [
+                { "start": 0, "end": 3, "taillePt": 14, "police": "Mono" },
+                { "start": 3, "end": 6, "sizeStep": 1, "police": "Mono" }
+            ]
+        },
+        {
+            "nom": "effacer-la-mise-en-forme-conserve-les-champs-inconnus",
+            "operation": "clear",
+            "portions": [
+                { "start": 0, "end": 6, "bold": true, "colorIndex": 3, "police": "Mono" },
+                { "start": 6, "end": 9, "italic": true }
+            ],
+            "debut": 2,
+            "fin": 9,
+            "attendu": [
+                { "start": 0, "end": 2, "bold": true, "colorIndex": 3, "police": "Mono" },
+                { "start": 2, "end": 6, "police": "Mono" }
+            ]
+        },
+        {
+            "nom": "effacer-sans-champ-inconnu-efface-tout",
+            "operation": "clear",
+            "portions": [{ "start": 0, "end": 6, "bold": true }],
+            "debut": 0,
+            "fin": 6,
+            "attendu": []
+        },
+        {
+            "nom": "frappe-dans-une-cellule",
+            "operation": "setCell",
+            "table": {
+                "rows": [["abcdef", "x"]],
+                "headerRow": true,
+                "cellSpans": {
+                    "0:0": [
+                        { "start": 0, "end": 3, "police": "Mono" },
+                        { "start": 3, "end": 6, "bold": true, "police": "Serif" }
+                    ]
+                }
+            },
+            "ligne": 0,
+            "colonne": 0,
+            "valeur": "abcdefg",
+            "attendu": [
+                { "start": 0, "end": 3, "police": "Mono" },
+                { "start": 3, "end": 7, "bold": true, "police": "Serif" }
+            ]
+        },
+        {
+            "nom": "effacement-dans-une-cellule-sans-fusion",
+            "operation": "setCell",
+            "table": {
+                "rows": [["abcdef", "x"]],
+                "headerRow": false,
+                "cellSpans": {
+                    "0:0": [
+                        { "start": 0, "end": 2, "bold": true, "police": "Mono" },
+                        { "start": 4, "end": 6, "bold": true }
+                    ]
+                }
+            },
+            "ligne": 0,
+            "colonne": 0,
+            "valeur": "abef",
+            "attendu": [
+                { "start": 0, "end": 2, "bold": true, "police": "Mono" },
+                { "start": 2, "end": 4, "bold": true }
+            ]
+        },
+        {
+            "nom": "bloc-coupe-premiere-moitie-garde-les-champs-du-bloc",
+            "description": "D-040 : la première moitié est le bloc d'origine raccourci (même id, ses champs inconnus) ; la seconde est un bloc neuf (nouvel id, type et alignement repris, aucun champ inconnu de bloc). Les portions gardent les leurs de part et d'autre.",
+            "operation": "couper",
+            "bloc": {
+                "id": "b",
+                "type": "TEXT",
+                "text": "un\ndeux",
+                "spans": [
+                    { "start": 0, "end": 2, "police": "Mono" },
+                    { "start": 3, "end": 7, "bold": true, "police": "Serif" }
+                ],
+                "alignement": "CENTRE",
+                "champFutur": "bloc"
+            },
+            "ligne": 1,
+            "avant": {
+                "id": "b",
+                "type": "TEXT",
+                "text": "un",
+                "spans": [{ "start": 0, "end": 2, "police": "Mono" }],
+                "alignement": "CENTRE",
+                "champFutur": "bloc"
+            },
+            "apres": {
+                "type": "TEXT",
+                "text": "deux",
+                "spans": [{ "start": 0, "end": 4, "bold": true, "police": "Serif" }],
+                "alignement": "CENTRE"
+            },
+            "apresIdNeuf": true
+        },
+        {
+            "nom": "bloc-coupe-en-tete-rien-avant",
+            "operation": "couper",
+            "bloc": {
+                "id": "b",
+                "type": "BULLET",
+                "text": "un\ndeux",
+                "spans": [{ "start": 3, "end": 7, "police": "Serif" }],
+                "champFutur": "bloc"
+            },
+            "ligne": 0,
+            "avant": null,
+            "apres": {
+                "id": "b",
+                "type": "BULLET",
+                "text": "un\ndeux",
+                "spans": [{ "start": 3, "end": 7, "police": "Serif" }],
+                "champFutur": "bloc"
+            },
+            "apresIdNeuf": false
+        },
+        {
+            "nom": "bloc-coupe-apres-la-fin-rien-apres",
+            "operation": "couper",
+            "bloc": {
+                "id": "b",
+                "type": "NUMBERED",
+                "text": "un\ndeux",
+                "spans": [],
+                "champFutur": "bloc"
+            },
+            "ligne": 2,
+            "avant": {
+                "id": "b",
+                "type": "NUMBERED",
+                "text": "un\ndeux",
+                "spans": [],
+                "champFutur": "bloc"
+            },
+            "apres": null,
+            "apresIdNeuf": false
+        }
+    ]
+}

@@ -1,0 +1,58 @@
+{
+    "format": 1,
+    "producteur": "36Note Android",
+    "versionAndroid": "1.25",
+    "versionCode": 27,
+    "description": "Exporter.noteToMarkdown et Exporter.folderToMarkdown sur les éléments de document.json.",
+    "fournisseursJvm": {
+        "pbkdf2": "SunJCE",
+        "aesGcm": "Conscrypt"
+    },
+    "fuseau": "Europe/Paris",
+    "formatDate": "dd/MM/yyyy HH:mm",
+    "localeDate": "fr-FR",
+    "dateReference": "Item.updatedAt (epoch ms) ; s'il vaut 0, l'heure courante — aucun vecteur n'est dans ce cas.",
+    "notes": [
+        {
+            "id": "e0000000-0000-4000-8000-000000000001",
+            "markdown": "# Gâteau de démonstration\n\n_36Note — 15/07/2025 11:00_\n\nCafé ☕ puis 😀 sourire, H2O et x2 ; fin.\n\nTitre de paragraphe aligné à droite\n\nTexte justifié.\n\n- farine\n- œufs 🥚\n- sucre\n\n1. préchauffer\n2. mélanger\n3. cuire 20 min\n\n| Ingrédient | Quantité | Note |\n| --- | --- | --- |\n| Farine \\| T55 | 250 g |   |\n| Œufs 🥚 | 3 | frais |\n\n*(image : Échantillon de couleurs)*\n\n*(image : Image)*\n\n| sans | en-tête |\n| --- | --- |\n"
+        },
+        {
+            "id": "e0000000-0000-4000-8000-000000000002",
+            "markdown": "# Été : épinglée\n\n_36Note — 15/01/2025 14:00_\n\nNote épinglée en heure d'hiver.\n"
+        },
+        {
+            "id": "e0000000-0000-4000-8000-000000000003",
+            "markdown": "# abricot temporaire\n\n_36Note — 15/07/2025 11:00_\n\n- à jeter dans une semaine\n"
+        },
+        {
+            "id": "e0000000-0000-4000-8000-000000000004",
+            "markdown": "# Note sans titre\n\n_36Note — 15/07/2025 12:00_\n\nNote sans titre.\n"
+        },
+        {
+            "id": "e0000000-0000-4000-8000-000000000005",
+            "markdown": "# Note du coffre\n\n_36Note — 15/07/2025 11:00_\n\nSecret inventé : la clé est sous le pot de fleurs 🌷\n\n*(image : Plan fictif)*\n"
+        },
+        {
+            "id": "e0000000-0000-4000-8000-000000000006",
+            "markdown": "# Note à la racine\n\n_36Note — 15/07/2025 11:00_\n\n1. un\n"
+        }
+    ],
+    "dossiers": [
+        {
+            "id": "d0000000-0000-4000-8000-000000000001",
+            "markdownVerrouille": "# Carnet de bord\n\n## 📁 Recettes\n\n### Gâteau de démonstration\n\nCafé ☕ puis 😀 sourire, H2O et x2 ; fin.\n\nTitre de paragraphe aligné à droite\n\nTexte justifié.\n\n- farine\n- œufs 🥚\n- sucre\n\n1. préchauffer\n2. mélanger\n3. cuire 20 min\n\n| Ingrédient | Quantité | Note |\n| --- | --- | --- |\n| Farine \\| T55 | 250 g |   |\n| Œufs 🥚 | 3 | frais |\n\n*(image : Échantillon de couleurs)*\n\n*(image : Image)*\n\n| sans | en-tête |\n| --- | --- |\n\n## 📁 Zèbre (coffre)\n\n### Note du coffre\n\n_Note protégée (non exportée)_\n\n## Sans titre\n\nNote sans titre.\n\n## abricot temporaire\n\n- à jeter dans une semaine\n\n## Été : épinglée\n\nNote épinglée en heure d'hiver.\n",
+            "markdownDeverrouille": "# Carnet de bord\n\n## 📁 Recettes\n\n### Gâteau de démonstration\n\nCafé ☕ puis 😀 sourire, H2O et x2 ; fin.\n\nTitre de paragraphe aligné à droite\n\nTexte justifié.\n\n- farine\n- œufs 🥚\n- sucre\n\n1. préchauffer\n2. mélanger\n3. cuire 20 min\n\n| Ingrédient | Quantité | Note |\n| --- | --- | --- |\n| Farine \\| T55 | 250 g |   |\n| Œufs 🥚 | 3 | frais |\n\n*(image : Échantillon de couleurs)*\n\n*(image : Image)*\n\n| sans | en-tête |\n| --- | --- |\n\n## 📁 Zèbre (coffre)\n\n### Note du coffre\n\nSecret inventé : la clé est sous le pot de fleurs 🌷\n\n*(image : Plan fictif)*\n\n## Sans titre\n\nNote sans titre.\n\n## abricot temporaire\n\n- à jeter dans une semaine\n\n## Été : épinglée\n\nNote épinglée en heure d'hiver.\n"
+        },
+        {
+            "id": "d0000000-0000-4000-8000-000000000002",
+            "markdownVerrouille": "# Recettes\n\n## Gâteau de démonstration\n\nCafé ☕ puis 😀 sourire, H2O et x2 ; fin.\n\nTitre de paragraphe aligné à droite\n\nTexte justifié.\n\n- farine\n- œufs 🥚\n- sucre\n\n1. préchauffer\n2. mélanger\n3. cuire 20 min\n\n| Ingrédient | Quantité | Note |\n| --- | --- | --- |\n| Farine \\| T55 | 250 g |   |\n| Œufs 🥚 | 3 | frais |\n\n*(image : Échantillon de couleurs)*\n\n*(image : Image)*\n\n| sans | en-tête |\n| --- | --- |\n",
+            "markdownDeverrouille": "# Recettes\n\n## Gâteau de démonstration\n\nCafé ☕ puis 😀 sourire, H2O et x2 ; fin.\n\nTitre de paragraphe aligné à droite\n\nTexte justifié.\n\n- farine\n- œufs 🥚\n- sucre\n\n1. préchauffer\n2. mélanger\n3. cuire 20 min\n\n| Ingrédient | Quantité | Note |\n| --- | --- | --- |\n| Farine \\| T55 | 250 g |   |\n| Œufs 🥚 | 3 | frais |\n\n*(image : Échantillon de couleurs)*\n\n*(image : Image)*\n\n| sans | en-tête |\n| --- | --- |\n"
+        },
+        {
+            "id": "d0000000-0000-4000-8000-000000000003",
+            "markdownVerrouille": "# Zèbre (coffre)\n\n## Note du coffre\n\n_Note protégée (non exportée)_\n",
+            "markdownDeverrouille": "# Zèbre (coffre)\n\n## Note du coffre\n\nSecret inventé : la clé est sous le pot de fleurs 🌷\n\n*(image : Plan fictif)*\n"
+        }
+    ]
+}

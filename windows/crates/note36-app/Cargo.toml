@@ -1,0 +1,34 @@
+[package]
+name = "note36-app"
+description = "36Note pour Windows : vue complète façon OneNote et notes rapides façon Notepad++, interface egui native."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "36note"
+path = "src/main.rs"
+
+[dependencies]
+note36-core.workspace = true
+note36-sync.workspace = true
+eframe.workspace = true
+egui = { workspace = true, features = ["serde"] }
+ron.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+zeroize.workspace = true
+rfd.workspace = true
+anyhow.workspace = true
+image.workspace = true
+arboard.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+clipboard-win.workspace = true
+
+[build-dependencies]
+winresource.workspace = true
+
+[lints]
+workspace = true

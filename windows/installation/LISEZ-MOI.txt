@@ -1,0 +1,82 @@
+﻿36Note pour Windows
+===================
+
+Notes chiffrées : vue complète (portefeuilles) et notes rapides, compatibles avec 36Note
+Android.
+
+Contenu de l'archive
+--------------------
+  36note.exe            l'application
+  36note-mcp.exe        le connecteur pour IA locales (lancé par le client IA, pas à la main)
+  installer.bat         installation pour cet utilisateur (double-clic)
+  installer.ps1         le script lancé par installer.bat
+  desinstaller.ps1      désinstallation (aussi depuis « Applications installées »)
+  creer-raccourcis.ps1  raccourcis seuls, pour garder 36Note dans ce dossier (version portable)
+  commun.ps1            fonctions utilisées par les trois scripts
+  LISEZ-MOI.txt         ce fichier
+  SHA256SUMS.txt        empreintes SHA-256 des fichiers ci-dessus
+
+Installer
+---------
+Décompressez toute l'archive, puis double-cliquez sur installer.bat. Aucun droit
+d'administrateur n'est demandé et rien n'est téléchargé.
+
+  - Les programmes vont dans %LOCALAPPDATA%\Programs\36Note.
+  - Deux raccourcis apparaissent dans le menu Démarrer : « 36Note » (vue complète) et
+    « 36Note Rapide » (notes rapides).
+  - Pour avoir aussi les raccourcis sur le bureau, lancez depuis PowerShell :
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\installer.ps1 -Bureau
+  - 36Note apparaît dans Paramètres > Applications > Applications installées.
+
+Mettre à jour
+-------------
+Fermez 36Note (et le client IA qui utilise le connecteur), décompressez la nouvelle archive et
+relancez son installer.bat. Les programmes sont remplacés ; les notes ne sont pas touchées.
+
+Version portable (sans installation)
+------------------------------------
+Gardez le dossier décompressé où vous voulez et lancez 36note.exe. Pour avoir les raccourcis
+« 36Note » et « 36Note Rapide » dans le menu Démarrer :
+  powershell -NoProfile -ExecutionPolicy Bypass -File .\creer-raccourcis.ps1
+(-Bureau pour le bureau aussi, -Retirer pour les enlever ; relancez-le si vous déplacez le
+dossier).
+
+Désinstaller
+------------
+Paramètres > Applications > Applications installées > 36Note > Désinstaller. Les programmes, les
+raccourcis et l'entrée sont retirés.
+
+VOS NOTES SONT TOUJOURS CONSERVÉES : elles sont dans le dossier des notes choisi (par défaut
+%APPDATA%\36Note), que la désinstallation ne touche jamais. Pour les effacer aussi, supprimez ce
+dossier vous-même, après en avoir gardé une copie si besoin.
+
+Avertissement de Windows (SmartScreen)
+--------------------------------------
+36Note n'est pas signé. Au premier lancement, Windows peut afficher « Windows a protégé votre
+ordinateur » : cliquez sur « Informations complémentaires », puis « Exécuter quand même », si
+l'archive vient bien de la page de version de 36Note (windows-v0.1.0 pour cette version).
+Vérifiez au besoin son empreinte SHA-256, publiée dans cette page ; celles des programmes sont
+dans le fichier SHA256SUMS.txt de l'archive.
+
+Où sont mes notes ?
+-------------------
+Dans le dossier des notes choisi ; par défaut %APPDATA%\36Note (tapez-le dans la barre
+d'adresse de l'Explorateur). Les notes protégées par un mot de passe y restent chiffrées.
+
+Pour voir ou changer ce dossier : Fichier > « Dossier des notes... » (dans les deux vues).
+  - « Utiliser ces notes » : le dossier choisi contient déjà des notes 36Note.
+  - « Y déplacer mes notes » : les notes sont copiées, la copie est vérifiée, puis 36Note
+    redémarre sur le nouveau dossier. L'ancien dossier n'est jamais effacé : il est renommé
+    « ...ancien-<date> », et vous le supprimez vous-même quand vous avez vérifié vos notes.
+  - « Revenir au dossier par défaut » : retour à %APPDATA%\36Note, de la même façon.
+Fermez d'abord le client IA qui utilise le connecteur : le changement est refusé tant qu'un
+autre 36Note ou le connecteur utilise le dossier. Un même dossier ouvert par deux PC à la fois
+(OneDrive, Dropbox...) n'est pas pris en charge : pour partager entre PC, utilisez la
+synchronisation par dossier partagé. Si le disque du dossier choisi est débranché, 36Note le
+dit au démarrage et ne crée rien à sa place.
+
+Connecteur IA
+-------------
+36note-mcp.exe sert vos notes à une IA locale (LM Studio, Claude Desktop, client MCP...). Le
+réglage à coller dans le client est décrit par :
+  "%LOCALAPPDATA%\Programs\36Note\36note-mcp.exe" --aide

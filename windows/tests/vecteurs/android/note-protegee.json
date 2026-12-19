@@ -1,0 +1,95 @@
+{
+    "format": 1,
+    "producteur": "36Note Android",
+    "versionAndroid": "1.25",
+    "versionCode": 27,
+    "description": "Item protégé par son propre verrou ; encrypted = NoteAccess.encodeBlocks(clé, blocs).",
+    "fournisseursJvm": {
+        "pbkdf2": "SunJCE",
+        "aesGcm": "Conscrypt"
+    },
+    "motDePasse": "note-protegee-fictive-😀",
+    "cleDerivee": "VncCcW6FyQvN1kF9C2n1n6MuXIGkeQvMwE/GzUnUyag=",
+    "item": {
+        "id": "a0000000-0000-4000-8000-0000000000a1",
+        "parentId": null,
+        "type": "NOTE",
+        "title": "Note protégée inventée",
+        "colorIndex": 3,
+        "createdAt": 1767225600000,
+        "updatedAt": 1767312000000,
+        "expiresAt": null,
+        "blocks": [],
+        "encrypted": "dFVTBH93CGyRDL2JtZBDCrP806MFpqwAAi3X5YqpwCLrgY/6mRp7x8/7f5iDtSAdlFirgaPKVOTACER6bLltdQ7y77dnsxsdCtaNGe20jmwWOaUZk3u+dVnNqlx4Ce4AjIBikby64N7mYL94tGRMas3TI9c/EZyZMRQIGn0L2cD2BA2dWvBOax9ORP8y0vpEKB6ea8sv/Pw2BCfHRSUuhjMdG40qnCIZ0oVQ2et2GYHxYCd/B7H8NyL6fibQ/lsuxq+9dk9mtjINFBRagOTeBscs5KYmNiyXwav4dmasyiadKi+kCbULpj58rI4isVS0NB2/esilTRGwCKn+gAHNdCxvO4z3r4zHWnbPWTrnJsI1zoAi4mKKfCh7a8Od2CGmnuWaiF3+hYNgPIdUBBY3gZJNgveqCundkD3TeNmR3mfcXLo98N3mtBO5aDr5+STNuVUe1nvFD1tWHmGT3ZPSzowbfdrNztNLIoqWUV8n+UmSNQ5ay4CyqlyE4K7WEd1GQ1soiinjsHM5HOQQF23KJhL58HjjKB/0uCx6m43y5OdAR0MhwKrKFiyMLWKnVxe8lSZK45djY8y/q4aiRqiCnpgoqARun5COuVqtEQhVxrQLHI9yxAMC8Nf5NwhRRUC3jC+VyzN5hnbOOYZ/LWD0udogwvluC9l7w9WlC6gAdY6QNnnDjYfQ7AbYaNzOfv/UWf+fESXJrerXyyzNNVNpw5axEJFHf+vARlu894bs+0wS4BS2xvUMS1Hpwu4dpIW3PWYsATHmZMlx8zzj4e7AdzYmnt5Q1r5xVgP+9KGA+4iQ2Rd1IzH57YllPu/2rlOPEggkKHHVuNeXjw5+72VteOhsEZrXJdw72uckAUmYLINAg3vPRtW17TK/oDa7iw4ugJlfocopFq/okqlL7G6GT9uOSh+QevQt+z4yv+BARMvtvDen6A==",
+        "lockOwnerId": "a0000000-0000-4000-8000-0000000000a1",
+        "lock": {
+            "salt": "VOHID/b8LqCm1eIFVv/bkA==",
+            "check": "zZ5REWosqY442b2iqrap75SZU72A6eRSXBY1d9XsFXZnasydM+Q9VeVr2CoABiPat/E=",
+            "biometric": null,
+            "autoRelock": false,
+            "iterations": 210000
+        },
+        "pinned": false,
+        "openedAt": 0,
+        "position": 0,
+        "imageIds": []
+    },
+    "itemTexte": "{\"id\":\"a0000000-0000-4000-8000-0000000000a1\",\"parentId\":null,\"type\":\"NOTE\",\"title\":\"Note protégée inventée\",\"colorIndex\":3,\"createdAt\":1767225600000,\"updatedAt\":1767312000000,\"expiresAt\":null,\"blocks\":[],\"encrypted\":\"dFVTBH93CGyRDL2JtZBDCrP806MFpqwAAi3X5YqpwCLrgY/6mRp7x8/7f5iDtSAdlFirgaPKVOTACER6bLltdQ7y77dnsxsdCtaNGe20jmwWOaUZk3u+dVnNqlx4Ce4AjIBikby64N7mYL94tGRMas3TI9c/EZyZMRQIGn0L2cD2BA2dWvBOax9ORP8y0vpEKB6ea8sv/Pw2BCfHRSUuhjMdG40qnCIZ0oVQ2et2GYHxYCd/B7H8NyL6fibQ/lsuxq+9dk9mtjINFBRagOTeBscs5KYmNiyXwav4dmasyiadKi+kCbULpj58rI4isVS0NB2/esilTRGwCKn+gAHNdCxvO4z3r4zHWnbPWTrnJsI1zoAi4mKKfCh7a8Od2CGmnuWaiF3+hYNgPIdUBBY3gZJNgveqCundkD3TeNmR3mfcXLo98N3mtBO5aDr5+STNuVUe1nvFD1tWHmGT3ZPSzowbfdrNztNLIoqWUV8n+UmSNQ5ay4CyqlyE4K7WEd1GQ1soiinjsHM5HOQQF23KJhL58HjjKB/0uCx6m43y5OdAR0MhwKrKFiyMLWKnVxe8lSZK45djY8y/q4aiRqiCnpgoqARun5COuVqtEQhVxrQLHI9yxAMC8Nf5NwhRRUC3jC+VyzN5hnbOOYZ/LWD0udogwvluC9l7w9WlC6gAdY6QNnnDjYfQ7AbYaNzOfv/UWf+fESXJrerXyyzNNVNpw5axEJFHf+vARlu894bs+0wS4BS2xvUMS1Hpwu4dpIW3PWYsATHmZMlx8zzj4e7AdzYmnt5Q1r5xVgP+9KGA+4iQ2Rd1IzH57YllPu/2rlOPEggkKHHVuNeXjw5+72VteOhsEZrXJdw72uckAUmYLINAg3vPRtW17TK/oDa7iw4ugJlfocopFq/okqlL7G6GT9uOSh+QevQt+z4yv+BARMvtvDen6A==\",\"lockOwnerId\":\"a0000000-0000-4000-8000-0000000000a1\",\"lock\":{\"salt\":\"VOHID/b8LqCm1eIFVv/bkA==\",\"check\":\"zZ5REWosqY442b2iqrap75SZU72A6eRSXBY1d9XsFXZnasydM+Q9VeVr2CoABiPat/E=\",\"biometric\":null,\"autoRelock\":false,\"iterations\":210000},\"pinned\":false,\"openedAt\":0,\"position\":0,\"imageIds\":[]}",
+    "blocsEnClair": [
+        {
+            "id": "b0000000-0000-4000-8000-000000000001",
+            "type": "TEXT",
+            "text": "Code du portail inventé : 1234 ✅",
+            "table": null,
+            "spans": [
+                {
+                    "start": 0,
+                    "end": 4,
+                    "colorIndex": null,
+                    "sizeStep": 0,
+                    "bold": true,
+                    "italic": false,
+                    "underline": false,
+                    "strike": false,
+                    "highlight": null,
+                    "position": 0,
+                    "taillePt": null
+                }
+            ],
+            "image": null,
+            "alignement": null
+        },
+        {
+            "id": "b0000000-0000-4000-8000-000000000002",
+            "type": "BULLET",
+            "text": "première\ndeuxième 😀",
+            "table": null,
+            "spans": [],
+            "image": null,
+            "alignement": null
+        },
+        {
+            "id": "b0000000-0000-4000-8000-000000000003",
+            "type": "TABLE",
+            "text": "",
+            "table": {
+                "rows": [
+                    [
+                        "Site",
+                        "Identifiant"
+                    ],
+                    [
+                        "exemple.test",
+                        "alice"
+                    ]
+                ],
+                "headerRow": true,
+                "cellSpans": {}
+            },
+            "spans": [],
+            "image": null,
+            "alignement": null
+        }
+    ],
+    "blocsEnClairTexte": "[{\"id\":\"b0000000-0000-4000-8000-000000000001\",\"type\":\"TEXT\",\"text\":\"Code du portail inventé : 1234 ✅\",\"table\":null,\"spans\":[{\"start\":0,\"end\":4,\"colorIndex\":null,\"sizeStep\":0,\"bold\":true,\"italic\":false,\"underline\":false,\"strike\":false,\"highlight\":null,\"position\":0,\"taillePt\":null}],\"image\":null,\"alignement\":null},{\"id\":\"b0000000-0000-4000-8000-000000000002\",\"type\":\"BULLET\",\"text\":\"première\\ndeuxième 😀\",\"table\":null,\"spans\":[],\"image\":null,\"alignement\":null},{\"id\":\"b0000000-0000-4000-8000-000000000003\",\"type\":\"TABLE\",\"text\":\"\",\"table\":{\"rows\":[[\"Site\",\"Identifiant\"],[\"exemple.test\",\"alice\"]],\"headerRow\":true,\"cellSpans\":{}},\"spans\":[],\"image\":null,\"alignement\":null}]"
+}

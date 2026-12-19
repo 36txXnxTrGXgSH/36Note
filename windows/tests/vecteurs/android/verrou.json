@@ -1,0 +1,69 @@
+{
+    "format": 1,
+    "producteur": "36Note Android",
+    "versionAndroid": "1.25",
+    "versionCode": 27,
+    "description": "Crypto.createLock : sel aléatoire, 210 000 itérations, check = chiffré de « 36note-unlock-check-v1 ».",
+    "fournisseursJvm": {
+        "pbkdf2": "SunJCE",
+        "aesGcm": "Conscrypt"
+    },
+    "jetonControle": "36note-unlock-check-v1",
+    "verrous": [
+        {
+            "nom": "verrou-ascii",
+            "motDePasse": "coffre-fictif-2026",
+            "mauvaisMotDePasse": "coffre-fictif-2025",
+            "cleDerivee": "eQfvHBpNMSLlg6IAfB1RTBlOyf+rUSBu4ruuzE3wdOo=",
+            "lock": {
+                "salt": "KKM/wNTjxSasHFFp0iNWlw==",
+                "check": "rfNJCtI3l5yM0YZyWTJasPcm265ErtSzB/p8jwO/tDdTGaV0gUhsqyfX/IQOaii8gKs=",
+                "biometric": null,
+                "autoRelock": false,
+                "iterations": 210000
+            },
+            "lockTexte": "{\"salt\":\"KKM/wNTjxSasHFFp0iNWlw==\",\"check\":\"rfNJCtI3l5yM0YZyWTJasPcm265ErtSzB/p8jwO/tDdTGaV0gUhsqyfX/IQOaii8gKs=\",\"biometric\":null,\"autoRelock\":false,\"iterations\":210000}"
+        },
+        {
+            "nom": "verrou-accentue",
+            "motDePasse": "Éléphant à l'été",
+            "mauvaisMotDePasse": "Elephant a l'ete",
+            "cleDerivee": "4gpEZLNJK9++tnlu3qN2AtATJtRTg9Oa4gOXhBFRe4I=",
+            "lock": {
+                "salt": "WXBm4WiqGFs3guiyjrLzjA==",
+                "check": "2EnoLOboiNEEkCXD1FdV9mOR0QV80BzcVbpBPN+XizoPN7wKoPlbC2VaKXyRsDESS6w=",
+                "biometric": null,
+                "autoRelock": false,
+                "iterations": 210000
+            },
+            "lockTexte": "{\"salt\":\"WXBm4WiqGFs3guiyjrLzjA==\",\"check\":\"2EnoLOboiNEEkCXD1FdV9mOR0QV80BzcVbpBPN+XizoPN7wKoPlbC2VaKXyRsDESS6w=\",\"biometric\":null,\"autoRelock\":false,\"iterations\":210000}"
+        },
+        {
+            "nom": "verrou-emoji",
+            "motDePasse": "😀🔐 clé",
+            "mauvaisMotDePasse": "😀🔓 clé",
+            "cleDerivee": "eyuim7453qnMvue74JZZ2Fqk6TB7Ly4smjnWTLlHAEs=",
+            "lock": {
+                "salt": "Pdnn8MGGSWzKGE6hhm660A==",
+                "check": "jH4fsCa78kF71Yyzbb5wYuos4NKxj5ypDhlK9TQ4xnnb/J4DbBA5J11Zo4XlHBTrbFc=",
+                "biometric": null,
+                "autoRelock": false,
+                "iterations": 210000
+            },
+            "lockTexte": "{\"salt\":\"Pdnn8MGGSWzKGE6hhm660A==\",\"check\":\"jH4fsCa78kF71Yyzbb5wYuos4NKxj5ypDhlK9TQ4xnnb/J4DbBA5J11Zo4XlHBTrbFc=\",\"biometric\":null,\"autoRelock\":false,\"iterations\":210000}"
+        },
+        {
+            "nom": "verrou-ancien-sans-iterations",
+            "motDePasse": "ancien-verrou-fictif",
+            "mauvaisMotDePasse": "ancien-verrou-fictiF",
+            "cleDerivee": "GjWHRQTvxFLN+GqEyvKkT1tQ60wAZSVYhMEW82k8T84=",
+            "lock": {
+                "salt": "cdLmoYtEUsQ1gUe9Fl51zw==",
+                "check": "mWZMhcrT7HlfIHhLu4ZQGd9NFeNbszdmSTj61pD0tr1ElsVj0aM/gC9nDyfafEsZTmw=",
+                "biometric": null,
+                "autoRelock": false
+            },
+            "lockTexte": "{\"salt\":\"cdLmoYtEUsQ1gUe9Fl51zw==\",\"check\":\"mWZMhcrT7HlfIHhLu4ZQGd9NFeNbszdmSTj61pD0tr1ElsVj0aM/gC9nDyfafEsZTmw=\",\"biometric\":null,\"autoRelock\":false}"
+        }
+    ]
+}

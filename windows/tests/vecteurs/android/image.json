@@ -1,0 +1,26 @@
+{
+    "format": 1,
+    "producteur": "36Note Android",
+    "versionAndroid": "1.25",
+    "versionCode": 27,
+    "description": "ImageStore.enregistrerOctets : clé de 32 octets aléatoire (ImageRef.key), fichier images/<id>.img = texte base64 de iv ‖ chiffré ‖ étiquette.",
+    "fournisseursJvm": {
+        "pbkdf2": "SunJCE",
+        "aesGcm": "Conscrypt"
+    },
+    "png": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR42mN4ZummNbef4cuiRDW3YAAowgVyZneB9QAAAABJRU5ErkJggg==",
+    "imageRef": {
+        "id": "8cd64ea3-93b6-4fa5-aa15-8f9014227bcc",
+        "key": "Z6M0Nbii1EOWbrGutEqrP2uqsyTFyql19NiIhudhUgQ=",
+        "mime": "image/png",
+        "width": 2,
+        "height": 2,
+        "scale": 1.0,
+        "version": 0,
+        "largeurTelephone": 0.0,
+        "largeurPc": 0
+    },
+    "imageRefTexte": "{\"id\":\"8cd64ea3-93b6-4fa5-aa15-8f9014227bcc\",\"key\":\"Z6M0Nbii1EOWbrGutEqrP2uqsyTFyql19NiIhudhUgQ=\",\"mime\":\"image/png\",\"width\":2,\"height\":2,\"scale\":1.0,\"version\":0,\"largeurTelephone\":0.0,\"largeurPc\":0}",
+    "nomFichier": "8cd64ea3-93b6-4fa5-aa15-8f9014227bcc.img",
+    "contenuFichierImg": "k2xXx7Qhm8EtwYuVmu0Uz/r2aoPy3zmppZeA1IBQ2Rk/JCCOfefr7vgIDsz6O+za7VjMc98xXycaE8UIPKcZRIrlQugdJiPQVYT3mvYI8ECws6uU5sRk2oZbz+VW93we4rFc/p7iRVedZCc="
+}

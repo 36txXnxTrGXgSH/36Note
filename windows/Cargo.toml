@@ -1,0 +1,80 @@
+# Espace de travail 36Note pour Windows — bloc-notes chiffré, compagnon de 36Note Android.
+# Les noms de paquets Cargo ne peuvent pas commencer par un chiffre : les crates sont donc
+# préfixées « note36-* » ; les exécutables s'appellent bien « 36note » et « 36note-mcp ».
+# Voir docs/CAHIER-DES-CHARGES.md et docs/ARCHITECTURE.md.
+
+[workspace]
+resolver = "3"
+members = ["crates/note36-core", "crates/note36-sync", "crates/note36-ia", "crates/note36-app"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+
+[workspace.dependencies]
+note36-core = { path = "crates/note36-core" }
+note36-sync = { path = "crates/note36-sync" }
+note36-ia = { path = "crates/note36-ia" }
+
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+thiserror = "2"
+anyhow = "1"
+uuid = { version = "1", features = ["v4"] }
+base64 = "0.22"
+aes-gcm = { version = "0.10", features = ["zeroize"] }
+# Même version que celle tirée par aes-gcm : seulement pour activer l'effacement des sous-clés
+# AES à la destruction du chiffreur (FR-003).
+aes = { version = "0.8", features = ["zeroize"] }
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
+sha2 = "0.10"
+rand = "0.8"
+# Effacement des clés et des mots de passe en mémoire (D-013, FR-003).
+zeroize = "1"
+eframe = { version = "0.32", default-features = false, features = ["default_fonts", "glow", "persistence"] }
+egui = "0.32"
+# Format des fichiers d'interface d'eframe (géométrie de fenêtre par mode, FR-018) ; déjà
+# tiré par eframe avec « persistence », même version.
+ron = "0.10"
+# Surveillance du dossier des données (ReadDirectoryChangesW), FR-009 ; validée par D-013.
+notify = { version = "8", default-features = false }
+# Décodage des images des notes : JPEG, PNG, GIF, WEBP seulement (FR-037) ; validée par D-013.
+# BMP : lu seulement pour être réencodé à l'insertion (FR-063) ; déjà compilé par arboard.
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp"] }
+# Gestionnaire d'identification de Windows : jeton du pont et phrase du dossier partagé (D-011),
+# validée par D-013 ; seulement le magasin natif de Windows, aucune autre plateforme.
+keyring = { version = "3.6", default-features = false, features = ["windows-native"] }
+# Boîte de dialogue native de choix d'un dossier (dossier partagé de la synchronisation,
+# FR-109) ; validée par D-013 et D-036.
+rfd = { version = "0.15", default-features = false }
+# Presse-papiers HTML (CF_HTML) de la vue complète, FR-059 ; validée par D-013, déjà tirée par
+# egui-winit dans la même version.
+# image-data : capture d'écran collée en image (FR-063), comme egui-winit le demande déjà.
+arboard = { version = "3.7", default-features = false, features = ["image-data"] }
+# Écriture du CF_HTML aux décalages calculés par nous (FR-062, la fiche la cite) ; déjà tirée par
+# arboard dans la même version, Windows seulement.
+clipboard-win = "5.5"
+# Icônes et ressource de version des exécutables (FR-091) ; dépendance de compilation, D-013.
+winresource = "0.1"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
+dbg_macro = "warn"
+todo = "warn"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+panic = "unwind"   # D-029 : catch_unwind doit fonctionner dans la version publiée (FR-100)
+strip = "symbols"
+opt-level = 3
+
+# Les tests de chiffrement (PBKDF2 à 210 000 tours) sont interminables sans optimisation.
+[profile.dev.package."*"]
+opt-level = 2

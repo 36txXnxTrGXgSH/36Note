@@ -1,0 +1,511 @@
+//! Sources et registre de synchronisation (FR-076) : ce que le PC sait de chaque source au
+//! dernier accord.
+//!
+//! ```text
+//! <données>/sync/sources.json              liste des sources [{id, type, nom, adresse|chemin, portee}]
+//! <données>/sync/<source>/registre.json    {format, elements: {id: {empreinte, accordLe}}}
+//! <données>/sync/<source>/base/<id>.json   l'Item tel qu'au dernier accord (chiffré s'il est protégé)
+//! ```
+//!
+//! - L'**empreinte** (FR-072) de chaque élément au dernier accord dit, à la synchro suivante, de
+//!   quel côté il a changé (FR-077) ; la **base** est l'ancêtre commun de la fusion paragraphe
+//!   par paragraphe (FR-078).
+//! - [`enregistrer_accord`] n'est appelé qu'**après** une synchro entièrement réussie. Le point
+//!   de validation est l'écriture atomique de `registre.json`, faite en dernier : interrompue
+//!   avant, la synchro laisse l'ancien registre intact. Les bases sont écrites avant lui (chacune
+//!   atomiquement) ; une base qui ne correspond plus au registre (synchro interrompue entre les
+//!   deux) n'est jamais servie : [`lire_base`] vérifie son empreinte et rend `None`, la fusion se
+//!   fait alors sans ancêtre commun (conflit montré), jamais sur une base fausse.
+//! - Tout se fait sous le verrou commun du magasin ; les identifiants servent de noms de fichiers
+//!   ([`crate::mode_fichier::identifiant_valide`]).
+//! - Portée : toute la base (D-006) ; le champ `portee` est gardé pour l'avenir.
+//! - [`retirer_source`] efface `sync/<source>/` puis retire la source de la liste.
+
+#[cfg(test)]
+mod tests;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+use note36_core::empreinte::empreinte;
+use note36_core::magasin::{ErreurMagasin, Magasin, ecrire_atomique};
+use note36_core::modele::Item;
+
+use crate::mode_fichier::identifiant_valide;
+
+/// Nom de la liste des sources, dans le dossier `sync/` des données.
+pub const FICHIER_SOURCES: &str = "sources.json";
+/// Nom du registre, dans le dossier de la source.
+pub const FICHIER_REGISTRE: &str = "registre.json";
+/// Sous-dossier des bases, dans le dossier de la source.
+pub const DOSSIER_BASES: &str = "base";
+/// Le téléphone, par le pont (FR-081).
+pub const TYPE_TELEPHONE: &str = "telephone";
+/// Un dossier partagé (mode fichier, FR-079).
+pub const TYPE_DOSSIER: &str = "dossier";
+/// Toute la base (D-006), seule portée actuelle.
+pub const PORTEE_BASE: &str = "base";
+/// Version du format du registre.
+pub const FORMAT_REGISTRE: i64 = 1;
+
+/// Erreurs du registre. Aucune ne cite un contenu de note.
+#[derive(Debug, thiserror::Error)]
+pub enum ErreurRegistre {
+    #[error(transparent)]
+    Magasin(#[from] ErreurMagasin),
+
+    #[error("impossible de {action} « {} » : {source}", chemin.display())]
+    Io {
+        action: &'static str,
+        chemin: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+
+    /// `sources.json` ou un registre ne se lit pas : rien n'est écrit par-dessus.
+    #[error("fichier de synchronisation illisible : « {} »", .0.display())]
+    Illisible(PathBuf),
+
+    #[error("identifiant invalide pour la synchronisation : {0:?}")]
+    IdentifiantInvalide(String),
+
+    /// D-032 : la base ne reçoit que la forme stockée ; un élément protégé en clair est refusé.
+    #[error("élément protégé {0:?} en clair : registre non modifié")]
+    FormeEnClair(String),
+
+    #[error("type de source inconnu : {0:?}")]
+    TypeInconnu(String),
+
+    #[error("source de synchronisation inconnue : {0}")]
+    SourceInconnue(String),
+
+    #[error("source de synchronisation déjà déclarée : {0}")]
+    SourceExistante(String),
+
+    #[error("mise en JSON impossible")]
+    Serialisation,
+}
+
+pub type Resultat<T> = Result<T, ErreurRegistre>;
+
+fn io<'a>(action: &'static str, chemin: &'a Path) -> impl FnOnce(io::Error) -> ErreurRegistre + 'a {
+    move |source| ErreurRegistre::Io {
+        action,
+        chemin: chemin.to_path_buf(),
+        source,
+    }
+}
+
+fn portee_par_defaut() -> String {
+    PORTEE_BASE.to_owned()
+}
+
+fn format_par_defaut() -> i64 {
+    FORMAT_REGISTRE
+}
+
+/// Une source de synchronisation déclarée (FR-085 l'ajoute depuis l'interface).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Source {
+    /// UUID, qui sert aussi de nom au dossier `sync/<id>/`.
+    pub id: String,
+    /// [`TYPE_TELEPHONE`] ou [`TYPE_DOSSIER`].
+    #[serde(rename = "type")]
+    pub genre: String,
+    /// Nom affiché (« Téléphone · câble USB », « OneDrive »).
+    pub nom: String,
+    /// Téléphone : `hôte:port` du pont.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adresse: Option<String>,
+    /// Dossier : chemin du dossier partagé.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chemin: Option<String>,
+    #[serde(default = "portee_par_defaut")]
+    pub portee: String,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+impl Source {
+    /// Nouvelle source d'identifiant neuf, portée « toute la base ».
+    pub fn nouvelle(genre: &str, nom: impl Into<String>) -> Self {
+        Self {
+            id: note36_core::modele::nouvel_id(),
+            genre: genre.to_owned(),
+            nom: nom.into(),
+            adresse: None,
+            chemin: None,
+            portee: portee_par_defaut(),
+            extra: Map::new(),
+        }
+    }
+}
+
+/// Ce qui était convenu pour un élément au dernier accord.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Accord {
+    /// Empreinte (FR-072) de l'élément tel qu'il était des deux côtés.
+    pub empreinte: String,
+    /// Date (epoch ms) à laquelle les deux côtés sont tombés d'accord sur cette empreinte.
+    pub accord_le: i64,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// `sync/<source>/registre.json`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Registre {
+    #[serde(default = "format_par_defaut")]
+    pub format: i64,
+    #[serde(default)]
+    pub elements: BTreeMap<String, Accord>,
+    /// Identifiant de l'appareil de l'autre côté lors de l'accord (téléphone, D-037) : s'il
+    /// change (réinstallation, autre téléphone), ce registre ne vaut plus pour lui.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub appareil: Option<String>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+impl Default for Registre {
+    fn default() -> Self {
+        Self {
+            format: FORMAT_REGISTRE,
+            elements: BTreeMap::new(),
+            appareil: None,
+            extra: Map::new(),
+        }
+    }
+}
+
+fn verifier_identifiant(id: &str) -> Resultat<()> {
+    if identifiant_valide(id) {
+        Ok(())
+    } else {
+        Err(ErreurRegistre::IdentifiantInvalide(id.to_owned()))
+    }
+}
+
+fn chemin_sources(magasin: &Magasin) -> PathBuf {
+    magasin.emplacement().sync().join(FICHIER_SOURCES)
+}
+
+fn dossier_source(magasin: &Magasin, source: &str) -> Resultat<PathBuf> {
+    verifier_identifiant(source)?;
+    Ok(magasin.emplacement().sync().join(source))
+}
+
+fn chemin_base(dossier: &Path, id: &str) -> Resultat<PathBuf> {
+    verifier_identifiant(id)?;
+    Ok(dossier.join(DOSSIER_BASES).join(format!("{id}.json")))
+}
+
+/// Lit un JSON ; `None` si le fichier n'existe pas, [`ErreurRegistre::Illisible`] s'il ne se
+/// décode pas.
+fn lire_json<T: serde::de::DeserializeOwned>(chemin: &Path) -> Resultat<Option<T>> {
+    let octets = match fs::read(chemin) {
+        Ok(octets) => octets,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(io("lire", chemin)(e)),
+    };
+    let octets = octets.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&octets);
+    serde_json::from_slice(octets)
+        .map(Some)
+        .map_err(|_| ErreurRegistre::Illisible(chemin.to_path_buf()))
+}
+
+fn ecrire_json<T: Serialize>(chemin: &Path, valeur: &T) -> Resultat<()> {
+    if let Some(dossier) = chemin.parent() {
+        fs::create_dir_all(dossier).map_err(io("créer le dossier", dossier))?;
+    }
+    let octets = serde_json::to_vec_pretty(valeur).map_err(|_| ErreurRegistre::Serialisation)?;
+    ecrire_atomique(chemin, &octets)?;
+    Ok(())
+}
+
+fn lire_sources_sans_verrou(magasin: &Magasin) -> Resultat<Vec<Source>> {
+    Ok(lire_json(&chemin_sources(magasin))?.unwrap_or_default())
+}
+
+fn lire_registre_sans_verrou(dossier: &Path) -> Resultat<Registre> {
+    Ok(lire_json(&dossier.join(FICHIER_REGISTRE))?.unwrap_or_default())
+}
+
+/// Nom du fichier qui garde l'identifiant de ce PC auprès des sources, dans `sync/`.
+pub const FICHIER_APPAREIL: &str = "appareil.json";
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Appareil {
+    id: String,
+    #[serde(flatten)]
+    extra: Map<String, Value>,
+}
+
+/// Identifiant stable de ce PC (de ce dossier de données) auprès des sources : nom de ses
+/// fichiers dans un dossier partagé (`appareils/<id>.36e`, `suppressions/<id>.36e`). Créé au
+/// premier appel (`sync/appareil.json`).
+pub fn identifiant_appareil(magasin: &Magasin) -> Resultat<String> {
+    let chemin = magasin.emplacement().sync().join(FICHIER_APPAREIL);
+    let _garde = magasin.verrouiller()?;
+    if let Some(appareil) = lire_json::<Appareil>(&chemin)? {
+        verifier_identifiant(&appareil.id)?;
+        return Ok(appareil.id);
+    }
+    let appareil = Appareil {
+        id: note36_core::modele::nouvel_id(),
+        extra: Map::new(),
+    };
+    ecrire_json(&chemin, &appareil)?;
+    Ok(appareil.id)
+}
+
+/// Réglages de la synchronisation, partagés par les sources (`sync/reglages.json`).
+pub const FICHIER_REGLAGES: &str = "reglages.json";
+
+/// Intervalle de la synchronisation en tâche de fond, en minutes.
+pub const INTERVALLE_PAR_DEFAUT: u32 = 5;
+
+fn intervalle_par_defaut() -> u32 {
+    INTERVALLE_PAR_DEFAUT
+}
+
+/// Réglages mémorisés de la synchronisation (FR-084, FR-085, FR-109).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ReglagesSynchro {
+    /// « Copier sans demander ce qui n'a changé que d'un côté ».
+    pub copier_sans_demander: bool,
+    /// Dernière synchronisation réussie, par source (epoch ms).
+    pub dernieres: BTreeMap<String, i64>,
+    /// Synchronisation en tâche de fond toutes les N minutes (0 : seulement au lancement et à
+    /// la demande) ; 5 par défaut (FR-109).
+    #[serde(default = "intervalle_par_defaut")]
+    pub intervalle_minutes: u32,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+impl Default for ReglagesSynchro {
+    fn default() -> Self {
+        Self {
+            copier_sans_demander: false,
+            dernieres: BTreeMap::new(),
+            intervalle_minutes: INTERVALLE_PAR_DEFAUT,
+            extra: Map::new(),
+        }
+    }
+}
+
+/// Réglages de la synchronisation (valeurs par défaut s'il n'y en a pas encore).
+pub fn lire_reglages(magasin: &Magasin) -> Resultat<ReglagesSynchro> {
+    let _garde = magasin.verrouiller()?;
+    Ok(lire_json(&magasin.emplacement().sync().join(FICHIER_REGLAGES))?.unwrap_or_default())
+}
+
+/// Modifie les réglages sous le verrou (lecture, changement, écriture atomique).
+pub fn modifier_reglages(
+    magasin: &Magasin,
+    changer: impl FnOnce(&mut ReglagesSynchro),
+) -> Resultat<ReglagesSynchro> {
+    let chemin = magasin.emplacement().sync().join(FICHIER_REGLAGES);
+    let _garde = magasin.verrouiller()?;
+    let mut reglages: ReglagesSynchro = lire_json(&chemin)?.unwrap_or_default();
+    changer(&mut reglages);
+    ecrire_json(&chemin, &reglages)?;
+    Ok(reglages)
+}
+
+/// Inscrit l'identifiant de l'appareil de l'autre côté dans le registre de la source (D-037),
+/// après un accord.
+pub fn enregistrer_appareil(magasin: &Magasin, source: &str, appareil: &str) -> Resultat<()> {
+    let dossier = dossier_source(magasin, source)?;
+    let _garde = magasin.verrouiller()?;
+    let mut registre = lire_registre_sans_verrou(&dossier)?;
+    if registre.appareil.as_deref() == Some(appareil) {
+        return Ok(());
+    }
+    registre.appareil = Some(appareil.to_owned());
+    ecrire_json(&dossier.join(FICHIER_REGISTRE), &registre)
+}
+
+/// Sources déclarées, dans l'ordre de déclaration.
+pub fn lire_sources(magasin: &Magasin) -> Resultat<Vec<Source>> {
+    let _garde = magasin.verrouiller()?;
+    lire_sources_sans_verrou(magasin)
+}
+
+/// Déclare une source. Identifiant et type vérifiés ; un identifiant déjà pris est refusé.
+pub fn ajouter_source(magasin: &Magasin, source: Source) -> Resultat<()> {
+    verifier_identifiant(&source.id)?;
+    if source.genre != TYPE_TELEPHONE && source.genre != TYPE_DOSSIER {
+        return Err(ErreurRegistre::TypeInconnu(source.genre));
+    }
+    let _garde = magasin.verrouiller()?;
+    let mut sources = lire_sources_sans_verrou(magasin)?;
+    if sources.iter().any(|s| s.id == source.id) {
+        return Err(ErreurRegistre::SourceExistante(source.id));
+    }
+    sources.push(source);
+    ecrire_json(&chemin_sources(magasin), &sources)
+}
+
+/// Renomme une source (revue de FR-128) : seul son nom change dans la liste ; adresse, chemin,
+/// champs inconnus, registre (appareil compris) et secrets restent tels quels. Le nom est rangé
+/// tel quel : l'interface le nettoie et le borne. `false` si elle n'est pas déclarée.
+pub fn renommer_source(magasin: &Magasin, id: &str, nom: &str) -> Resultat<bool> {
+    verifier_identifiant(id)?;
+    let _garde = magasin.verrouiller()?;
+    let mut sources = lire_sources_sans_verrou(magasin)?;
+    let Some(source) = sources.iter_mut().find(|s| s.id == id) else {
+        return Ok(false);
+    };
+    if source.nom == nom {
+        return Ok(true);
+    }
+    source.nom = nom.to_owned();
+    ecrire_json(&chemin_sources(magasin), &sources)?;
+    Ok(true)
+}
+
+/// Retire une source : son dossier `sync/<source>/` (registre et bases) est effacé, puis elle
+/// quitte la liste. `false` si elle n'était pas déclarée (le dossier éventuel est effacé quand
+/// même). Si l'effacement échoue, la source reste déclarée : on peut réessayer.
+pub fn retirer_source(magasin: &Magasin, id: &str) -> Resultat<bool> {
+    let dossier = dossier_source(magasin, id)?;
+    let _garde = magasin.verrouiller()?;
+    match fs::remove_dir_all(&dossier) {
+        Ok(()) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(io("effacer", &dossier)(e)),
+    }
+    let mut sources = lire_sources_sans_verrou(magasin)?;
+    let avant = sources.len();
+    sources.retain(|s| s.id != id);
+    if sources.len() == avant {
+        return Ok(false);
+    }
+    ecrire_json(&chemin_sources(magasin), &sources)?;
+    Ok(true)
+}
+
+/// Registre de la source (vide avant la première synchro réussie).
+pub fn lire_registre(magasin: &Magasin, source: &str) -> Resultat<Registre> {
+    let dossier = dossier_source(magasin, source)?;
+    let _garde = magasin.verrouiller()?;
+    lire_registre_sans_verrou(&dossier)
+}
+
+/// Base de l'élément `id` au dernier accord avec la source, ou `None` : pas d'accord, base
+/// absente, ou base qui ne correspond pas au registre (identifiant ou empreinte différents —
+/// synchro interrompue entre l'écriture des bases et celle du registre).
+pub fn lire_base(magasin: &Magasin, source: &str, id: &str) -> Resultat<Option<Item>> {
+    let dossier = dossier_source(magasin, source)?;
+    let chemin = chemin_base(&dossier, id)?;
+    let _garde = magasin.verrouiller()?;
+    let Some(accord) = lire_registre_sans_verrou(&dossier)?.elements.remove(id) else {
+        return Ok(None);
+    };
+    let base = match lire_json::<Item>(&chemin) {
+        Ok(base) => base,
+        // Une base abîmée n'empêche pas la synchro : elle se fait sans ancêtre commun.
+        Err(ErreurRegistre::Illisible(_)) => None,
+        Err(e) => return Err(e),
+    };
+    Ok(base.filter(|item| item.id == id && empreinte(item) == accord.empreinte))
+}
+
+/// Enregistre l'accord atteint avec la source, **après** une synchro entièrement réussie.
+///
+/// `accordes` est l'état convenu complet : chaque élément tel qu'il est maintenant des deux
+/// côtés (forme stockée, chiffrée s'il est protégé). Le registre est remplacé : un élément
+/// absent de `accordes` le quitte, avec sa base. `accordLe` garde sa date si l'empreinte n'a pas
+/// changé, sinon prend `maintenant`.
+///
+/// Ordre : bases (chacune atomique), puis `registre.json` (atomique, point de validation), puis
+/// ménage des bases devenues inutiles. Interrompu avant le registre, l'ancien registre reste.
+pub fn enregistrer_accord(
+    magasin: &Magasin,
+    source: &str,
+    accordes: &[Item],
+    maintenant: i64,
+) -> Resultat<()> {
+    enregistrer_accord_partiel(magasin, source, accordes, &BTreeSet::new(), maintenant)
+}
+
+/// [`enregistrer_accord`], en gardant tels quels l'accord et la base des éléments `conserves`
+/// (conflits laissés à l'utilisateur, changements à passer en revue) : leur ancêtre commun
+/// reste celui du dernier accord. Un identifiant à la fois accordé et conservé est accordé.
+pub fn enregistrer_accord_partiel(
+    magasin: &Magasin,
+    source: &str,
+    accordes: &[Item],
+    conserves: &BTreeSet<String>,
+    maintenant: i64,
+) -> Resultat<()> {
+    let dossier = dossier_source(magasin, source)?;
+    let mut chemins = BTreeMap::new();
+    for item in accordes {
+        if item.lock_owner_id.is_some() && !item.blocks.is_empty() {
+            return Err(ErreurRegistre::FormeEnClair(item.id.clone()));
+        }
+        chemins.insert(item.id.as_str(), (chemin_base(&dossier, &item.id)?, item));
+    }
+    let _garde = magasin.verrouiller()?;
+    if !lire_sources_sans_verrou(magasin)?.iter().any(|s| s.id == source) {
+        return Err(ErreurRegistre::SourceInconnue(source.to_owned()));
+    }
+    let ancien = lire_registre_sans_verrou(&dossier)?;
+
+    let mut nouveau = Registre {
+        appareil: ancien.appareil.clone(),
+        extra: ancien.extra.clone(),
+        ..Registre::default()
+    };
+    for (id, (chemin, item)) in &chemins {
+        let valeur = empreinte(item);
+        let accord = match ancien.elements.get(*id) {
+            Some(precedent) if precedent.empreinte == valeur => precedent.clone(),
+            _ => Accord {
+                empreinte: valeur.clone(),
+                accord_le: maintenant,
+                extra: Map::new(),
+            },
+        };
+        // Une base déjà juste n'est pas réécrite.
+        let deja = matches!(lire_json::<Item>(chemin), Ok(Some(b)) if b.id == *id && empreinte(&b) == valeur);
+        if !deja {
+            ecrire_json(chemin, item)?;
+        }
+        nouveau.elements.insert((*id).to_owned(), accord);
+    }
+    for id in conserves {
+        if let Some(precedent) = ancien.elements.get(id) {
+            nouveau
+                .elements
+                .entry(id.clone())
+                .or_insert_with(|| precedent.clone());
+        }
+    }
+    ecrire_json(&dossier.join(FICHIER_REGISTRE), &nouveau)?;
+
+    // Ménage, après validation : un échec ici ne remet pas l'accord en cause.
+    let gardes: BTreeSet<String> = nouveau.elements.keys().map(|id| format!("{id}.json")).collect();
+    if let Ok(entrees) = fs::read_dir(dossier.join(DOSSIER_BASES)) {
+        for entree in entrees.flatten() {
+            let nom = entree.file_name().to_string_lossy().into_owned();
+            if nom.ends_with(".json") && !gardes.contains(&nom) {
+                let _ = fs::remove_file(entree.path());
+            }
+        }
+    }
+    Ok(())
+}

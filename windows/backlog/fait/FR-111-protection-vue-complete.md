@@ -1,0 +1,23 @@
+# FR-111 — Protection dans la vue complète
+- Priorité : P1 · Jalon : M3 · Crates : note36-app · Dépend de : FR-053, FR-054, FR-055, FR-066
+- Taille : S
+
+## Critères d'acceptation (critères 2 à 4 de FR-066)
+- [x] Menus des colonnes (portefeuille, section, page) : Protéger / Changer / Retirer via
+      `SessionRapide::demander_coffre(magasin, Genre, id)`.
+- [x] Cadenas dans les colonnes et les onglets de sections ; contenu masqué tant que fermé.
+- [x] Déplacement vers/depuis un coffre fermé : message clair, rien d'écrit (D-028).
+
+## Journal
+- 2026-12-19 Décisionnaire : créée en scindant FR-066.
+- 2026-12-19 Décisionnaire (revue 7) : ajouter — bouton « Synchroniser » de la barre de titre actif (synchro M4) ; dans un portefeuille protégé fermé, noms des sections masqués comme sur Android.
+- 2026-12-19 Dépile : fondations D-042 livrées — fil d'écriture propre à la vue complète (`onglets::ecrivain`, `Demande::Vue` / `Demande::Page`, plus aucune écriture sur le fil d'interface), module `coffres_ui` (fenêtre de protection, déverrouillage, reverrouillage) avec un seul trousseau par processus partagé par les deux modes, éditeur de page branché ; commit de la livraison « D-042 : … ».
+- 2026-12-19 Dépile (vue complète) : prise en charge.
+- 2026-12-19 Dépile (vue complète) : livré, en revue.
+  - Menus : « Protéger par mot de passe… » sur un élément sans verrou, « Changer… » et « Retirer… » sur un verrou propre, grisé (« Déjà rangé dans un dossier protégé ») sur un élément qui hérite, dans les menus des portefeuilles, des onglets de sections et des pages ; même fenêtre que le mode rapide (`EcranCoffre::pour`), opération envoyée au fil d'écriture de la vue. Écart : `SessionRapide::demander_coffre` n'est pas appelée telle quelle (elle remplit l'écran de la session rapide) ; la vue appelle la même `EcranCoffre::pour` sur sa propre fenêtre.
+  - Masquage : cadenas sur les onglets de sections protégées (déjà sur les portefeuilles et les pages) ; un élément rangé dans un dossier verrouillé n'a pas de nom à l'écran (onglet « • • • » sans menu ni renommage, fil d'Ariane, résultats de recherche) ; section ou portefeuille fermé → ruban grisé et formulaire de son coffre dans la page, colonne des pages vide (« Section protégée »).
+  - Déplacement vers ou depuis un coffre fermé : refusé avant tout envoi (« Déplacement impossible : … Déverrouillez-le d'abord. »), rien d'écrit ; le cœur le refuse aussi (D-028).
+  - Revue 7 : « Synchroniser » de la barre de titre actif (`SortieBarre::synchroniser` → `Commande::Synchroniser`, même écran que le mode rapide) ; noms des sections masqués dans un portefeuille protégé fermé.
+  - Tests (`vue_complete::tests_protection`) : `proteger_changer_retirer_depuis_les_colonnes`, `noms_masques_dans_un_portefeuille_ferme` (texte réellement dessiné par une image egui), `section_fermee_sans_ses_pages`, `deplacement_et_coffre_ferme` (36note.json identique octet pour octet), `synchroniser_actif` (clic simulé).
+  - Vérifications : `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` verts.
+- 2026-12-19 Review : ACCEPTÉE (rejoué au commit 0ec78df puis a947b7e dans un worktree : fmt, clippy `-D warnings`, `cargo test --workspace` verts ; `interface_fluide_pendant_que_le_verrou_est_tenu` rouge une fois sous la charge, vert seul) — fondations D-042 : plus aucun `Operations`/`modifier_fichier` dans le fil d'interface de la vue (seulement `vue_complete::ecriture::executer`, appelé par `onglets::ecrivain` sous `catch_unwind`) ; un seul trousseau par processus (`coffres_ui::nouveau_trousseau`, partagé par `SessionRapide` et `VueComplete`) ; page enregistrée par `a_ecrire`/`reponse` → `enregistrer_page` (`preparer_ecriture`, coffre fermé → `Verrouille`, rien d'écrit, test `page_protegee_et_trousseau_partage`) ; images posées par `Demande::Image` sur le fil (clé jamais en clair, test). FR-111 : menus, cadenas, noms masqués (texte réellement dessiné), déplacements refusés sans écriture (octet pour octet), Synchroniser actif (clic simulé) : critères couverts. Écart accepté : `EcranCoffre::pour` au lieu de `SessionRapide::demander_coffre` (même fenêtre). **Défauts reportés dans FR-118** (pas de perte silencieuse, donc non bloquants) : (1) `VueComplete::bloquee()` est vrai pendant la préparation d'une image et dans les 400 ms entre la pose du bloc IMAGE et l'envoi de la page — la fermeture affiche aussitôt « écriture impossible pour l'instant » au lieu d'attendre (essai de revue : 9 états `(en_attente, bloquee) = (true, true)` d'affilée avant l'envoi) ; (2) la page protégée quittée au reverrouillage n'est pas effacée de la mémoire comme dans le mode rapide (`effacer_texte`).

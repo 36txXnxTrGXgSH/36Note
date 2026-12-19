@@ -1,0 +1,34 @@
+# Compilation
+/target/
+**/*.rs.bk
+*.pdb
+
+# Livrables : publiés comme release, jamais dans l'historique
+/dist/
+*.zip
+*.msi
+*.exe
+
+# Données réelles : jamais dans le dépôt (les tests utilisent des notes inventées)
+*.36note
+36note.json
+36note.json.bak
+config.json
+meta-pc.json
+ia-journal.jsonl
+/images/
+
+# Secrets
+*.pfx
+*.p12
+*.key
+*mot-de-passe*
+*password*
+
+# Outils locaux
+.idea/
+.vscode/
+*.log
+
+# Motif du contrôle vie privée (agents/maintien.md point 6) : local, jamais publié
+/.vie-privee

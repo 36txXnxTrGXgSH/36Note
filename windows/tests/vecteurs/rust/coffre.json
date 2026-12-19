@@ -1,0 +1,253 @@
+{
+    "format": 1,
+    "producteur": "36Note Windows",
+    "versionWindows": "0.1.0",
+    "description": "Coffres faits par les opérations de protection de 36Note Windows (FR-065) : Operations::proteger (dossier et note, 210000 itérations), deplacer (une note entre dans le coffre et y est chiffrée ; une note porteuse de son verrou y est rangée telle quelle), changer_mot_de_passe (tout le dossier rechiffré), puis echange::exporter.",
+    "bibliotheques": {
+        "pbkdf2": "pbkdf2 0.12 + sha2 0.10 (RustCrypto)",
+        "aesGcm": "aes-gcm 0.10 (RustCrypto)"
+    },
+    "note36Texte": "{\n    \"app\": \"36Note\",\n    \"version\": 1,\n    \"exportedAt\": 1797664853305,\n    \"items\": [\n        {\n            \"id\": \"13f96a94-9c5d-4c4c-a494-48911c40cc96\",\n            \"parentId\": null,\n            \"type\": \"FOLDER\",\n            \"title\": \"Coffre inventé du PC\",\n            \"colorIndex\": 3,\n            \"createdAt\": 1797664849936,\n            \"updatedAt\": 1797664849936,\n            \"expiresAt\": null,\n            \"blocks\": [],\n            \"encrypted\": null,\n            \"lockOwnerId\": \"13f96a94-9c5d-4c4c-a494-48911c40cc96\",\n            \"lock\": {\n                \"salt\": \"7OTR1zRxUmd4shOlMj/6TA==\",\n                \"check\": \"oh+kC4z21oz1rvD0/dXYDgkqoWQHZ70d3H+i6XzE1nRmllzZ2quPsOdPoSqT6zF/S4I=\",\n                \"biometric\": null,\n                \"autoRelock\": false,\n                \"iterations\": 210000\n            },\n            \"pinned\": false,\n            \"openedAt\": 0,\n            \"position\": 0,\n            \"imageIds\": []\n        },\n        {\n            \"id\": \"873f40a3-c0fc-4bb1-a34c-0c901c20db04\",\n            \"parentId\": \"13f96a94-9c5d-4c4c-a494-48911c40cc96\",\n            \"type\": \"FOLDER\",\n            \"title\": \"Sous-dossier inventé\",\n            \"colorIndex\": 0,\n            \"createdAt\": 1797664849982,\n            \"updatedAt\": 1797664849982,\n            \"expiresAt\": null,\n            \"blocks\": [],\n            \"encrypted\": null,\n            \"lockOwnerId\": \"13f96a94-9c5d-4c4c-a494-48911c40cc96\",\n            \"lock\": null,\n            \"pinned\": false,\n            \"openedAt\": 0,\n            \"position\": 0,\n            \"imageIds\": []\n        },\n        {\n            \"id\": \"76a14dc2-737f-4d0e-8a1a-15f75b9cb72a\",\n            \"parentId\": \"13f96a94-9c5d-4c4c-a494-48911c40cc96\",\n            \"type\": \"NOTE\",\n            \"title\": \"Note du coffre\",\n            \"colorIndex\": 0,\n            \"createdAt\": 1797664850030,\n            \"updatedAt\": 1797664850030,\n            \"expiresAt\": null,\n            \"blocks\": [],\n            \"encrypted\": \"KWR7fdY+qp7GOMbtIQRy50jvK61FIfzw0WLGPdfW7G4nAwGRFl5odxwzKZCJpdOhTmbDSqxbau8AU6CCAgTSgh/q6+xQwTxtAq/pdY5FJNRX8XcExOEe5kWBX2uO59mszLt9qxhMy+m8dPPIKRyGUAWY/2grh9fy0UZ02sHSEJja3CdHCP0zQPvaByWtUAFfPI7hgYSPBiDWvmTR8cwjKhH4edAUaBIAotx0bW+6Lxnd9rhw1iZU4NxCjmceyRRF/cYD0MaBqXEI29Ex6/pLO27OpPONDeyYpjb7OclIzp5QmX3oGN3JDVtF4p23bPAB5wTcmMz8BZInTc4ezchtuXpc87iYBXb00sUvsRI/6F50yjLOacowfcwfURW4R25cOpZhk2DS5keX1xeL3rEaHpHp67+hfXolIVzRjg4hKdW+XB4xdwZwutcCyjvKY2eSqTA4gvlvz0CL0LZjSHE5aWyONOE0oKRZEapiD2TpuhnN/idLN3TCzWvLAc4UPB26TotIhO4ZXz0aDsX5WbadenEXjOpmUKofMSFwmKAGAZ0dntug4T1LTPbEXuz0EvrwaiVpWZVk0UhxmX8xvOzF917VdFgvqpy3+oLyz/lqEoSG0SM3rGvgqaJ/J8oXL9pm6fQH7ktAvw==\",\n            \"lockOwnerId\": \"13f96a94-9c5d-4c4c-a494-48911c40cc96\",\n            \"lock\": null,\n            \"pinned\": false,\n            \"openedAt\": 0,\n            \"position\": 0,\n            \"imageIds\": []\n        },\n        {\n            \"id\": \"5b8c1264-a7f8-41b5-afee-1b7cc1c43a6b\",\n            \"parentId\": \"873f40a3-c0fc-4bb1-a34c-0c901c20db04\",\n            \"type\": \"NOTE\",\n            \"title\": \"Note du sous-dossier\",\n            \"colorIndex\": 0,\n            \"createdAt\": 1797664850079,\n            \"updatedAt\": 1797664850079,\n            \"expiresAt\": null,\n            \"blocks\": [],\n            \"encrypted\": \"axndfmO055NDEkcLURlo2+Kge/m9aS1L2r0c3r5Xev/2mP3oGJA0iRCQbUazjCciQ2eIzR5p0O8R7rx/DecRmpF42ZnNmelutxNBBkL1o1KxXgQqh1DdO2eam9p+y35thA3qGzwAu57gIRJSPgWSvwGQ+27+FPG4GTgFmFzcZrli2W9tP2o2M+Grwm78yJnd9L5l8IkBEWvDXJ1mWE6sDvfvkCB9ieqLQHhz6d8MKPSm9Y5kZzgTlCxw9ReMm+qG9MuKkX2fKCX/R2xjQ7d01QIyyo45J+Jegxr0Tvh6F3Yuhv52\",\n            \"lockOwnerId\": \"13f96a94-9c5d-4c4c-a494-48911c40cc96\",\n            \"lock\": null,\n            \"pinned\": false,\n            \"openedAt\": 0,\n            \"position\": 0,\n            \"imageIds\": []\n        },\n        {\n            \"id\": \"9c08f6d3-1d88-4f11-ab6a-bb52b378cfdb\",\n            \"parentId\": \"873f40a3-c0fc-4bb1-a34c-0c901c20db04\",\n            \"type\": \"NOTE\",\n            \"title\": \"Entrée après coup\",\n            \"colorIndex\": 0,\n            \"createdAt\": 1797664850124,\n            \"updatedAt\": 1797664851819,\n            \"expiresAt\": null,\n            \"blocks\": [],\n            \"encrypted\": \"w2nRosL+9FCQzIpzAuG30qsz9PW3m9wkwUXjjkaRWkMF94s+cgPcU/lm2yo7byoPb9Aog8Fj2ySUyEAR0MQWoYn6k1ju9aRwFz1A9SU9lSo1h4UJlTWw9lPCFV9gpQDDArVqjq5+aPRS9lrOea+DIiEa4PfyFisGq8Mtd3UIdTHtTWTYMKdMFNzfjhOOWGpRTvEywVaSsfszPP+3cgtU/oXElrbu0mmwcyE=\",\n            \"lockOwnerId\": \"13f96a94-9c5d-4c4c-a494-48911c40cc96\",\n            \"lock\": null,\n            \"pinned\": false,\n            \"openedAt\": 0,\n            \"position\": 0,\n            \"imageIds\": []\n        },\n        {\n            \"id\": \"7bce82c8-5f49-4c5b-9b9d-d253015e552d\",\n            \"parentId\": \"13f96a94-9c5d-4c4c-a494-48911c40cc96\",\n            \"type\": \"NOTE\",\n            \"title\": \"Note à son propre mot de passe\",\n            \"colorIndex\": 6,\n            \"createdAt\": 1797664850166,\n            \"updatedAt\": 1797664851859,\n            \"expiresAt\": null,\n            \"blocks\": [],\n            \"encrypted\": \"3JyV7Ups3aSQVDsm82W3rrnRSwVg9VG084WCC6pZrTldQs/ZAfxkNR2u0325X/B8ORIeFkKyZ9oqKMbfLLJTvCGVyTUib8S0V3zrQJ1Upi0Z/y0dOdLxB0nLDDO9qcWrN2px2BvBi7gRoqGL+oztLsLbbjawuvOjiCn+Sdxsf2HxlyO5vdHLarRROzpLylPAp+9LJaDED/n3gTYPFR9Q31sriHdYvDQz\",\n            \"lockOwnerId\": \"7bce82c8-5f49-4c5b-9b9d-d253015e552d\",\n            \"lock\": {\n                \"salt\": \"sZf11/2JXZgCAMqgBZltlA==\",\n                \"check\": \"mnNr36ajlk9T45H9PaujOCY8WhsITd/HxUoujOw/Q7wRzsxVgNVT4Fjk9ZXZqy9rXHY=\",\n                \"biometric\": null,\n                \"autoRelock\": true,\n                \"iterations\": 210000\n            },\n            \"pinned\": false,\n            \"openedAt\": 0,\n            \"position\": 0,\n            \"imageIds\": []\n        },\n        {\n            \"id\": \"c8d1af24-dff7-4c3f-be79-968f66370946\",\n            \"parentId\": null,\n            \"type\": \"NOTE\",\n            \"title\": \"Note en clair\",\n            \"colorIndex\": 0,\n            \"createdAt\": 1797664850217,\n            \"updatedAt\": 1797664850217,\n            \"expiresAt\": null,\n            \"blocks\": [\n                {\n                    \"id\": \"26cff500-b9e9-4173-9799-a10a14d7c4be\",\n                    \"type\": \"TEXT\",\n                    \"text\": \"Lisible par tous.\",\n                    \"table\": null,\n                    \"spans\": [],\n                    \"image\": null,\n                    \"alignement\": null\n                }\n            ],\n            \"encrypted\": null,\n            \"lockOwnerId\": null,\n            \"lock\": null,\n            \"pinned\": false,\n            \"openedAt\": 0,\n            \"position\": 0,\n            \"imageIds\": []\n        }\n    ],\n    \"images\": {}\n}",
+    "note36": {
+        "app": "36Note",
+        "version": 1,
+        "exportedAt": 1797664853305,
+        "items": [
+            {
+                "id": "13f96a94-9c5d-4c4c-a494-48911c40cc96",
+                "parentId": null,
+                "type": "FOLDER",
+                "title": "Coffre inventé du PC",
+                "colorIndex": 3,
+                "createdAt": 1797664849936,
+                "updatedAt": 1797664849936,
+                "expiresAt": null,
+                "blocks": [],
+                "encrypted": null,
+                "lockOwnerId": "13f96a94-9c5d-4c4c-a494-48911c40cc96",
+                "lock": {
+                    "salt": "7OTR1zRxUmd4shOlMj/6TA==",
+                    "check": "oh+kC4z21oz1rvD0/dXYDgkqoWQHZ70d3H+i6XzE1nRmllzZ2quPsOdPoSqT6zF/S4I=",
+                    "biometric": null,
+                    "autoRelock": false,
+                    "iterations": 210000
+                },
+                "pinned": false,
+                "openedAt": 0,
+                "position": 0,
+                "imageIds": []
+            },
+            {
+                "id": "873f40a3-c0fc-4bb1-a34c-0c901c20db04",
+                "parentId": "13f96a94-9c5d-4c4c-a494-48911c40cc96",
+                "type": "FOLDER",
+                "title": "Sous-dossier inventé",
+                "colorIndex": 0,
+                "createdAt": 1797664849982,
+                "updatedAt": 1797664849982,
+                "expiresAt": null,
+                "blocks": [],
+                "encrypted": null,
+                "lockOwnerId": "13f96a94-9c5d-4c4c-a494-48911c40cc96",
+                "lock": null,
+                "pinned": false,
+                "openedAt": 0,
+                "position": 0,
+                "imageIds": []
+            },
+            {
+                "id": "76a14dc2-737f-4d0e-8a1a-15f75b9cb72a",
+                "parentId": "13f96a94-9c5d-4c4c-a494-48911c40cc96",
+                "type": "NOTE",
+                "title": "Note du coffre",
+                "colorIndex": 0,
+                "createdAt": 1797664850030,
+                "updatedAt": 1797664850030,
+                "expiresAt": null,
+                "blocks": [],
+                "encrypted": "KWR7fdY+qp7GOMbtIQRy50jvK61FIfzw0WLGPdfW7G4nAwGRFl5odxwzKZCJpdOhTmbDSqxbau8AU6CCAgTSgh/q6+xQwTxtAq/pdY5FJNRX8XcExOEe5kWBX2uO59mszLt9qxhMy+m8dPPIKRyGUAWY/2grh9fy0UZ02sHSEJja3CdHCP0zQPvaByWtUAFfPI7hgYSPBiDWvmTR8cwjKhH4edAUaBIAotx0bW+6Lxnd9rhw1iZU4NxCjmceyRRF/cYD0MaBqXEI29Ex6/pLO27OpPONDeyYpjb7OclIzp5QmX3oGN3JDVtF4p23bPAB5wTcmMz8BZInTc4ezchtuXpc87iYBXb00sUvsRI/6F50yjLOacowfcwfURW4R25cOpZhk2DS5keX1xeL3rEaHpHp67+hfXolIVzRjg4hKdW+XB4xdwZwutcCyjvKY2eSqTA4gvlvz0CL0LZjSHE5aWyONOE0oKRZEapiD2TpuhnN/idLN3TCzWvLAc4UPB26TotIhO4ZXz0aDsX5WbadenEXjOpmUKofMSFwmKAGAZ0dntug4T1LTPbEXuz0EvrwaiVpWZVk0UhxmX8xvOzF917VdFgvqpy3+oLyz/lqEoSG0SM3rGvgqaJ/J8oXL9pm6fQH7ktAvw==",
+                "lockOwnerId": "13f96a94-9c5d-4c4c-a494-48911c40cc96",
+                "lock": null,
+                "pinned": false,
+                "openedAt": 0,
+                "position": 0,
+                "imageIds": []
+            },
+            {
+                "id": "5b8c1264-a7f8-41b5-afee-1b7cc1c43a6b",
+                "parentId": "873f40a3-c0fc-4bb1-a34c-0c901c20db04",
+                "type": "NOTE",
+                "title": "Note du sous-dossier",
+                "colorIndex": 0,
+                "createdAt": 1797664850079,
+                "updatedAt": 1797664850079,
+                "expiresAt": null,
+                "blocks": [],
+                "encrypted": "axndfmO055NDEkcLURlo2+Kge/m9aS1L2r0c3r5Xev/2mP3oGJA0iRCQbUazjCciQ2eIzR5p0O8R7rx/DecRmpF42ZnNmelutxNBBkL1o1KxXgQqh1DdO2eam9p+y35thA3qGzwAu57gIRJSPgWSvwGQ+27+FPG4GTgFmFzcZrli2W9tP2o2M+Grwm78yJnd9L5l8IkBEWvDXJ1mWE6sDvfvkCB9ieqLQHhz6d8MKPSm9Y5kZzgTlCxw9ReMm+qG9MuKkX2fKCX/R2xjQ7d01QIyyo45J+Jegxr0Tvh6F3Yuhv52",
+                "lockOwnerId": "13f96a94-9c5d-4c4c-a494-48911c40cc96",
+                "lock": null,
+                "pinned": false,
+                "openedAt": 0,
+                "position": 0,
+                "imageIds": []
+            },
+            {
+                "id": "9c08f6d3-1d88-4f11-ab6a-bb52b378cfdb",
+                "parentId": "873f40a3-c0fc-4bb1-a34c-0c901c20db04",
+                "type": "NOTE",
+                "title": "Entrée après coup",
+                "colorIndex": 0,
+                "createdAt": 1797664850124,
+                "updatedAt": 1797664851819,
+                "expiresAt": null,
+                "blocks": [],
+                "encrypted": "w2nRosL+9FCQzIpzAuG30qsz9PW3m9wkwUXjjkaRWkMF94s+cgPcU/lm2yo7byoPb9Aog8Fj2ySUyEAR0MQWoYn6k1ju9aRwFz1A9SU9lSo1h4UJlTWw9lPCFV9gpQDDArVqjq5+aPRS9lrOea+DIiEa4PfyFisGq8Mtd3UIdTHtTWTYMKdMFNzfjhOOWGpRTvEywVaSsfszPP+3cgtU/oXElrbu0mmwcyE=",
+                "lockOwnerId": "13f96a94-9c5d-4c4c-a494-48911c40cc96",
+                "lock": null,
+                "pinned": false,
+                "openedAt": 0,
+                "position": 0,
+                "imageIds": []
+            },
+            {
+                "id": "7bce82c8-5f49-4c5b-9b9d-d253015e552d",
+                "parentId": "13f96a94-9c5d-4c4c-a494-48911c40cc96",
+                "type": "NOTE",
+                "title": "Note à son propre mot de passe",
+                "colorIndex": 6,
+                "createdAt": 1797664850166,
+                "updatedAt": 1797664851859,
+                "expiresAt": null,
+                "blocks": [],
+                "encrypted": "3JyV7Ups3aSQVDsm82W3rrnRSwVg9VG084WCC6pZrTldQs/ZAfxkNR2u0325X/B8ORIeFkKyZ9oqKMbfLLJTvCGVyTUib8S0V3zrQJ1Upi0Z/y0dOdLxB0nLDDO9qcWrN2px2BvBi7gRoqGL+oztLsLbbjawuvOjiCn+Sdxsf2HxlyO5vdHLarRROzpLylPAp+9LJaDED/n3gTYPFR9Q31sriHdYvDQz",
+                "lockOwnerId": "7bce82c8-5f49-4c5b-9b9d-d253015e552d",
+                "lock": {
+                    "salt": "sZf11/2JXZgCAMqgBZltlA==",
+                    "check": "mnNr36ajlk9T45H9PaujOCY8WhsITd/HxUoujOw/Q7wRzsxVgNVT4Fjk9ZXZqy9rXHY=",
+                    "biometric": null,
+                    "autoRelock": true,
+                    "iterations": 210000
+                },
+                "pinned": false,
+                "openedAt": 0,
+                "position": 0,
+                "imageIds": []
+            },
+            {
+                "id": "c8d1af24-dff7-4c3f-be79-968f66370946",
+                "parentId": null,
+                "type": "NOTE",
+                "title": "Note en clair",
+                "colorIndex": 0,
+                "createdAt": 1797664850217,
+                "updatedAt": 1797664850217,
+                "expiresAt": null,
+                "blocks": [
+                    {
+                        "id": "26cff500-b9e9-4173-9799-a10a14d7c4be",
+                        "type": "TEXT",
+                        "text": "Lisible par tous.",
+                        "table": null,
+                        "spans": [],
+                        "image": null,
+                        "alignement": null
+                    }
+                ],
+                "encrypted": null,
+                "lockOwnerId": null,
+                "lock": null,
+                "pinned": false,
+                "openedAt": 0,
+                "position": 0,
+                "imageIds": []
+            }
+        ],
+        "images": {}
+    },
+    "motsDePasse": {
+        "13f96a94-9c5d-4c4c-a494-48911c40cc96": "coffre-pc-change-invente-é🔐",
+        "7bce82c8-5f49-4c5b-9b9d-d253015e552d": "note-a-elle-inventee"
+    },
+    "blocsEnClair": {
+        "76a14dc2-737f-4d0e-8a1a-15f75b9cb72a": [
+            {
+                "id": "29fa2078-4086-41a8-a08f-16edd6e69ac3",
+                "type": "TEXT",
+                "text": "Secret inventé, derrière un émoji 🦊.",
+                "table": null,
+                "spans": [
+                    {
+                        "start": 0,
+                        "end": 6,
+                        "colorIndex": null,
+                        "sizeStep": 0,
+                        "bold": true,
+                        "italic": false,
+                        "underline": false,
+                        "strike": false,
+                        "highlight": null,
+                        "position": 0,
+                        "taillePt": null
+                    }
+                ],
+                "image": null,
+                "alignement": null
+            },
+            {
+                "id": "21bfffba-b595-4661-a9b2-47390805cc3c",
+                "type": "BULLET",
+                "text": "un\ndeux",
+                "table": null,
+                "spans": [],
+                "image": null,
+                "alignement": null
+            }
+        ],
+        "5b8c1264-a7f8-41b5-afee-1b7cc1c43a6b": [
+            {
+                "id": "5b57591a-0b17-4e63-bc39-b5a450d5c40e",
+                "type": "TABLE",
+                "text": "",
+                "table": {
+                    "rows": [
+                        [
+                            "Ville",
+                            "Prix"
+                        ],
+                        [
+                            "Lyon",
+                            "12 €"
+                        ]
+                    ],
+                    "headerRow": true,
+                    "cellSpans": {}
+                },
+                "spans": [],
+                "image": null,
+                "alignement": null
+            }
+        ],
+        "9c08f6d3-1d88-4f11-ab6a-bb52b378cfdb": [
+            {
+                "id": "530e8652-3f8a-448b-9566-ba7ca579e946",
+                "type": "TEXT",
+                "text": "Rangée ensuite.",
+                "table": null,
+                "spans": [],
+                "image": null,
+                "alignement": null
+            }
+        ],
+        "7bce82c8-5f49-4c5b-9b9d-d253015e552d": [
+            {
+                "id": "24e658d4-ddcf-49c6-a613-2da36eb8e0d0",
+                "type": "TEXT",
+                "text": "À elle seule.",
+                "table": null,
+                "spans": [],
+                "image": null,
+                "alignement": null
+            }
+        ]
+    }
+}
