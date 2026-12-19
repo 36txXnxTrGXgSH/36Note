@@ -352,17 +352,23 @@ data class StyleSpan(
      * ⚠️ Toute nouvelle propriété doit entrer ici ET dans `memeStyleQue` : oubliée dans
      * `isEmpty`, une portion qui ne porte qu'elle serait jetée ; oubliée dans `memeStyleQue`,
      * deux portions différentes fusionneraient.
+     *
+     * Les champs inconnus en font partie (D-040) : un attribut qu'une version plus récente a
+     * posé est un style que cette version ne sait pas afficher, pas une absence de style. Une
+     * portion qui ne porte que lui n'est pas vide, et deux portions ne fusionnent que si leurs
+     * champs inconnus sont égaux — sinon celui de la première s'étendrait à la seconde.
      */
     val isEmpty: Boolean
         get() = end <= start ||
             (colorIndex == null && sizeStep == 0 && !bold && !italic && !underline && !strike &&
-                highlight == null && position == 0 && taillePt == null)
+                highlight == null && position == 0 && taillePt == null && inconnus.isEmpty())
 
     /** Mêmes attributs, quelles que soient les bornes : deux portions qui se touchent fusionnent. */
     fun memeStyleQue(autre: StyleSpan): Boolean =
         colorIndex == autre.colorIndex && sizeStep == autre.sizeStep && bold == autre.bold &&
             italic == autre.italic && underline == autre.underline && strike == autre.strike &&
-            highlight == autre.highlight && position == autre.position && taillePt == autre.taillePt
+            highlight == autre.highlight && position == autre.position && taillePt == autre.taillePt &&
+            inconnus == autre.inconnus
 
     fun a(attribut: Attribut): Boolean = when (attribut) {
         Attribut.GRAS -> bold

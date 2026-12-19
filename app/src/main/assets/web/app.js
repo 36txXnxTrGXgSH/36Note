@@ -436,18 +436,50 @@ function remapPortions(spans, ancien, nouveau) {
   }).filter(Boolean));
 }
 
-/** Mêmes attributs, bornes mises à part (comme `StyleSpan.memeStyleQue`). */
+/** Les clés d'une portion que cette version connaît ; les autres viennent d'une version plus récente. */
+const CLES_PORTION = ['start', 'end', 'colorIndex', 'sizeStep', 'bold', 'italic', 'underline', 'strike',
+  'highlight', 'position', 'taillePt'];
+
+/**
+ * Champs inconnus d'un objet (portion, bloc…) : ceux qui ne sont pas dans [cles], ou `null`
+ * s'il n'y en a pas. Ils font partie du style (D-040) : on ne sait pas les afficher, mais on ne
+ * les perd pas.
+ */
+function champsInconnus(objet, cles) {
+  let sortie = null;
+  Object.keys(objet || {}).forEach((cle) => {
+    if (cles.indexOf(cle) >= 0 || objet[cle] === undefined) return;
+    if (!sortie) sortie = {};
+    sortie[cle] = objet[cle];
+  });
+  return sortie;
+}
+
+/** Deux valeurs JSON égales, l'ordre des clés mis à part (comme l'égalité de `JsonObject`). */
+function memeJson(a, b) {
+  if (a === b) return true;
+  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  const ka = Object.keys(a);
+  const kb = Object.keys(b);
+  return ka.length === kb.length && ka.every((k) => Object.prototype.hasOwnProperty.call(b, k) && memeJson(a[k], b[k]));
+}
+
+/** Mêmes attributs, bornes mises à part (comme `StyleSpan.memeStyleQue`), champs inconnus compris. */
 function memeStyle(a, b) {
   return (a.colorIndex ?? null) === (b.colorIndex ?? null) && (a.sizeStep || 0) === (b.sizeStep || 0) &&
     !!a.bold === !!b.bold && !!a.italic === !!b.italic && !!a.underline === !!b.underline && !!a.strike === !!b.strike &&
     (a.highlight ?? null) === (b.highlight ?? null) && (a.position || 0) === (b.position || 0) &&
-    (a.taillePt ?? null) === (b.taillePt ?? null);
+    (a.taillePt ?? null) === (b.taillePt ?? null) &&
+    memeJson(champsInconnus(a, CLES_PORTION) || {}, champsInconnus(b, CLES_PORTION) || {});
 }
 
+/** Portion sans effet : bornes vides, ou aucun attribut — un champ inconnu compte (D-040). */
 function portionVide(s) {
   return s.end <= s.start || ((s.colorIndex === null || s.colorIndex === undefined) && !s.sizeStep &&
     !s.bold && !s.italic && !s.underline && !s.strike &&
-    (s.highlight === null || s.highlight === undefined) && !s.position && !s.taillePt);
+    (s.highlight === null || s.highlight === undefined) && !s.position && !s.taillePt &&
+    !champsInconnus(s, CLES_PORTION));
 }
 
 /**

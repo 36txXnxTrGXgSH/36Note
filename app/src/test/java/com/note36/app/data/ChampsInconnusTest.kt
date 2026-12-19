@@ -142,12 +142,20 @@ class ChampsInconnusTest {
     }
 
     /**
-     * Mesure (FR-089) : lecture et écriture d'un `36note.json` de 2 000 notes. Ne vérifie rien :
-     * les temps sont écrits sur la sortie (`MESURE`), à comparer avec ceux du même test sur le
-     * code d'avant.
+     * Mesure (FR-089) : lecture et écriture d'un `36note.json` de 2 000 notes, **avant et après
+     * dans le même lancement de la JVM**, en alternance.
+     *
+     * « Avant » : les modèles de 837c3b4 ([com.note36.app.data.avantfr089]), lus comme alors par
+     * `decodeFromString` (`ignoreUnknownKeys`). « Après » : les modèles actuels par
+     * `lireAvecInconnus`, le chemin de `NotesRepository`. Mesurés seuls, chacun dans sa JVM, les
+     * temps variaient trop d'un lancement à l'autre pour conclure (revue de FR-089) : ici les deux
+     * voient le même état de la machine, le même JIT et le même ramasse-miettes, et l'ordre
+     * s'inverse à chaque tour pour qu'aucun ne profite d'être second.
+     *
+     * Ne vérifie que l'identité des deux écritures ; les temps sont écrits sur la sortie (`MESURE`).
      */
     @Test
-    fun `mesure lecture et ecriture de 2000 notes`() {
+    fun `mesure lecture et ecriture de 2000 notes avant et apres`() {
         val items = (0 until 2000).map { n ->
             Item(
                 id = "note-$n",
@@ -165,19 +173,44 @@ class ChampsInconnusTest {
             )
         }
         val texte = ecrire(Note36Document(items = items))
-        fun mediane(bloc: () -> Unit): Long {
-            repeat(5) { bloc() }
-            val temps = (0 until 15).map {
-                val debut = System.nanoTime()
-                bloc()
-                (System.nanoTime() - debut) / 1_000_000
-            }
-            return temps.sorted()[temps.size / 2]
+        val avantSerialiseur = com.note36.app.data.avantfr089.Note36Document.serializer()
+        val lireAvant = { json.decodeFromString(avantSerialiseur, texte) }
+        val lireApres = { relire(texte) }
+        val docAvant = lireAvant()
+        val docApres = lireApres()
+        // Même document des deux côtés : les deux écritures sont identiques à l'octet.
+        assertEquals(texte, json.encodeToString(avantSerialiseur, docAvant))
+        assertEquals(texte, ecrire(docApres))
+        val ecrireAvant = { json.encodeToString(avantSerialiseur, docAvant) }
+        val ecrireApres = { ecrire(docApres) }
+
+        fun chrono(bloc: () -> Any): Long {
+            val debut = System.nanoTime()
+            bloc()
+            return System.nanoTime() - debut
         }
-        val lecture = mediane { relire(texte) }
-        val doc = relire(texte)
-        val ecriture = mediane { ecrire(doc) }
-        println("MESURE FR-089 : 2000 notes, ${texte.length / 1024} Kio, lecture $lecture ms, écriture $ecriture ms")
-        assertEquals(2000, doc.items.size)
+        val operations = listOf(lireAvant, lireApres, ecrireAvant, ecrireApres)
+        repeat(TOURS_CHAUFFE) { operations.forEach { chrono(it) } }
+        val temps = List(operations.size) { mutableListOf<Long>() }
+        repeat(TOURS_MESURE) { tour ->
+            // Lecture puis écriture ; avant/après, puis après/avant au tour suivant.
+            for (paire in listOf(0, 2)) {
+                val ordre = if (tour % 2 == 0) listOf(paire, paire + 1) else listOf(paire + 1, paire)
+                ordre.forEach { k -> temps[k] += chrono(operations[k]) }
+            }
+        }
+        fun mediane(k: Int) = temps[k].sorted()[temps[k].size / 2] / 1_000_000.0
+        fun ecart(apres: Int, avant: Int) = (mediane(apres) / mediane(avant) - 1) * 100
+        println(
+            "MESURE FR-089 : 2000 notes, ${texte.length / 1024} Kio, $TOURS_MESURE tours alternés " +
+                "(médianes) — lecture avant %.1f ms, après %.1f ms (%+.1f %%) ; écriture avant %.1f ms, après %.1f ms (%+.1f %%)"
+                    .format(mediane(0), mediane(1), ecart(1, 0), mediane(2), mediane(3), ecart(3, 2))
+        )
+        assertEquals(2000, docApres.items.size)
+    }
+
+    private companion object {
+        const val TOURS_CHAUFFE = 10
+        const val TOURS_MESURE = 40
     }
 }

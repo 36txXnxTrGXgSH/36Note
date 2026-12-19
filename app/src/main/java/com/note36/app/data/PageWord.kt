@@ -52,6 +52,12 @@ object PageWord {
     /**
      * Coupe un bloc avant la ligne [k] : lignes [0, k) et [k, fin). Une moitié vide est `null`.
      * La seconde moitié reçoit un nouvel identifiant.
+     *
+     * Champs inconnus du bloc (D-040, même règle que `couper` sur le PC) : la première moitié est
+     * le bloc d'origine raccourci et les garde ; la seconde est un bloc neuf, sans eux — rien ne
+     * dit qu'un attribut de bloc d'une version plus récente vaille pour les deux moitiés, et le
+     * dupliquer serait pire que le laisser au bloc qui l'avait. Les portions, elles, gardent
+     * chacune les leurs, de part et d'autre de la coupure.
      */
     fun couper(bloc: Block, k: Int): Pair<Block?, Block?> {
         val toutes = lignes(bloc)

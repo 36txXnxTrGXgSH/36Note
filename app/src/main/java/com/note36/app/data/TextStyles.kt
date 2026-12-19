@@ -81,7 +81,10 @@ object TextStyles {
                         retirerSurligneur -> null
                         surligneur != null -> surligneur
                         else -> existing?.highlight
-                    }
+                    },
+                    // Les champs d'une version plus récente suivent le morceau (D-040) : poser le
+                    // gras sur une portion qui les porte ne doit pas les effacer.
+                    inconnus = existing?.inconnus ?: AUCUN_INCONNU
                 )
                 if (!piece.isEmpty) result += piece
             }
@@ -113,7 +116,13 @@ object TextStyles {
     fun basculer(spans: List<StyleSpan>, start: Int, end: Int, attribut: Attribut): List<StyleSpan> =
         apply(spans, start, end, null, null, attribut = attribut, valeur = !entierementEn(spans, start, end, attribut))
 
-    /** Retire toute mise en forme sur l'intervalle donné. */
+    /**
+     * Retire toute mise en forme sur l'intervalle donné.
+     *
+     * « Toute » : tout ce que l'utilisateur voit et peut reposer d'un bouton. Les champs inconnus
+     * d'une version plus récente restent (D-040) — cette version ne les affiche pas, l'utilisateur
+     * ne sait donc pas qu'il les efface, et ne pourrait pas les remettre.
+     */
     fun clear(spans: List<StyleSpan>, start: Int, end: Int): List<StyleSpan> {
         if (end <= start) return spans
         val result = mutableListOf<StyleSpan>()
@@ -123,6 +132,9 @@ object TextStyles {
                 else -> {
                     if (span.start < start) result += span.copy(end = start)
                     if (span.end > end) result += span.copy(start = end)
+                    if (span.inconnus.isNotEmpty()) {
+                        result += StyleSpan(maxOf(span.start, start), minOf(span.end, end), inconnus = span.inconnus)
+                    }
                 }
             }
         }

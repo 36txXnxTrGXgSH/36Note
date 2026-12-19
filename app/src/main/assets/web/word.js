@@ -387,11 +387,15 @@ const Word = (() => {
     if (style.highlight !== null && style.highlight !== undefined) span.dataset.h = String(style.highlight);
     if (style.position) span.dataset.p = String(style.position);
     if (style.taillePt) span.dataset.pt = String(style.taillePt);
+    // Champs d'une version plus récente : gardés tels quels sur le morceau (D-040), et donc
+    // conservés par « Effacer », qui ne retire que les attributs ci-dessus.
+    const inconnus = champsInconnus(style, CLES_PORTION);
+    if (inconnus) span.dataset.x = JSON.stringify(inconnus);
   }
 
   function lireDonnees(span) {
     const d = span.dataset;
-    return {
+    const connus = {
       colorIndex: d.c !== undefined ? Number(d.c) : null,
       sizeStep: d.t ? Number(d.t) : 0,
       bold: d.g === '1',
@@ -402,6 +406,15 @@ const Word = (() => {
       position: d.p ? Number(d.p) : 0,
       taillePt: d.pt ? Number(d.pt) : null
     };
+    if (!d.x) return connus;
+    let inconnus = null;
+    try {
+      inconnus = JSON.parse(d.x);
+    } catch (e) {
+      return connus;
+    }
+    // Une clé connue l'emporte toujours sur un champ inconnu du même nom.
+    return Object.assign({}, inconnus, connus);
   }
 
   /** Apparence d'un morceau mis en forme, d'après ses attributs `data-*` (même rendu que la vue blocs). */
@@ -563,7 +576,7 @@ const Word = (() => {
 
   function styleVide(s) {
     return s.colorIndex === null && !s.sizeStep && !s.bold && !s.italic && !s.underline && !s.strike &&
-      s.highlight === null && !s.position && !s.taillePt;
+      s.highlight === null && !s.position && !s.taillePt && !champsInconnus(s, CLES_PORTION);
   }
 
   /** Texte et portions d'une ligne (`<p>` ou `<li>`). */
@@ -599,7 +612,15 @@ const Word = (() => {
     return { texte: texte, portions: portions };
   }
 
-  function assembler(type, id, lignes, alignement) {
+  /** Les clés d'un bloc que cette version connaît (`Block`). */
+  const CLES_BLOC = ['id', 'type', 'text', 'table', 'spans', 'image', 'alignement'];
+
+  /**
+   * Bloc recomposé d'après ses lignes. [ancien] : le bloc de la note qui portait cet identifiant,
+   * dont on garde les champs inconnus (D-040). Un paragraphe né d'une coupure a un nouvel
+   * identifiant, donc pas d'ancien : il repart sans eux, comme `PageWord.couper`.
+   */
+  function assembler(type, id, lignes, alignement, ancien) {
     let texte = '';
     let spans = [];
     lignes.forEach((l, i) => {
@@ -608,7 +629,8 @@ const Word = (() => {
       spans = spans.concat(l.portions.map((p) => Object.assign({}, p, { start: p.start + decalage, end: p.end + decalage })));
       texte += l.texte;
     });
-    const bloc = { id: id, type: type, text: texte, spans: fusionnerPortions(spans) };
+    const bloc = Object.assign({}, champsInconnus(ancien, CLES_BLOC),
+      { id: id, type: type, text: texte, spans: fusionnerPortions(spans) });
     if (alignement) bloc.alignement = alignement;
     return bloc;
   }
@@ -621,7 +643,7 @@ const Word = (() => {
     const vus = new Set();
     let courant = null;   // { type, id, lignes, alignement }
     const pousser = () => {
-      if (courant) blocs.push(assembler(courant.type, courant.id, courant.lignes, courant.alignement));
+      if (courant) blocs.push(assembler(courant.type, courant.id, courant.lignes, courant.alignement, anciens[courant.id]));
       courant = null;
     };
 
