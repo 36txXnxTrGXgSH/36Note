@@ -138,8 +138,10 @@ d'abord, puis le plus d'occurrences, puis la plus récente. `occurrences` : dans
 (paragraphes, listes, légendes, cellules) ; `extrait` : **au plus 160 caractères** autour de la
 première occurrence du contenu, sur une ligne, `…` aux coupures, `null` si seul le titre
 correspond. Mêmes règles de visibilité que `/api/arbre` : rien de ce qui est dans un coffre
-fermé n'est examiné, pas même le titre ; une note fermée qui porte elle-même le verrou n'est
-cherchée que par son titre. 400 (texte vide), 413 (texte trop long), 405 (autre que `GET`).
+fermé n'est examiné, pas même le titre. Une note protégée, ou rangée sous un dossier protégé,
+n'est cherchée que par son titre, **même ouverte sur le téléphone** : `occurrences` 0,
+`extrait` `null`, son contenu ne quitte jamais le téléphone par cette route.
+400 (texte vide), 413 (texte trop long), 405 (autre que `GET`).
 
 ### `GET /api/note?id=<id>`
 
@@ -254,7 +256,8 @@ du tableau), 413 (trop de cellules), 423.
 
 Colle une grille dans un tableau à partir d'une cellule : `{id, bloc, ligne, colonne, cellules:
 [[{texte, couleur?}]]}` → `{ok: true, lignes, colonnes, modifie}`. Le tableau s'agrandit au
-besoin. 400, 413, 423.
+besoin ; sa largeur est celle de sa plus longue ligne (un tableau irrégulier ne perd aucune
+cellule, ses lignes plus courtes sont complétées de cellules vides). 400, 413, 423.
 
 ### `POST /api/image-taille`
 

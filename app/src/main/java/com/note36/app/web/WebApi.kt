@@ -177,8 +177,10 @@ class WebApi(context: Context) {
      * Recherche dans les titres et le contenu des notes (API d'automatisation, FR-087).
      *
      * Mêmes règles de visibilité que [arbre] : rien de ce qui vit dans un coffre fermé n'est
-     * examiné, pas même son titre. Une note qui porte elle-même un verrou fermé n'est cherchée
-     * que par son titre. Comparaison sans majuscules ni accents ; extrait d'au plus
+     * examiné, pas même son titre. Un élément protégé, ou rangé sous un dossier protégé, n'est
+     * cherché que par son titre, **même ouvert sur le téléphone** (FR-114) : son contenu n'est
+     * ni lu ni cité, aucun extrait ne quitte le téléphone (le connecteur IA les écarterait de
+     * toute façon, moindre privilège). Comparaison sans majuscules ni accents ; extrait d'au plus
      * [EXTRAIT_MAX] caractères autour de la première occurrence dans le contenu. Les notes dont
      * le titre correspond viennent d'abord, puis les plus riches en occurrences.
      */
@@ -192,9 +194,13 @@ class WebApi(context: Context) {
 
         class Trouve(val item: Item, val dansTitre: Boolean, val occurrences: Int, val extrait: String?)
 
-        val trouves = repo.items.value.filter { it.isNote && visible(it) }.mapNotNull { item ->
+        val items = repo.items.value
+        val parId = items.associateBy { it.id }
+        val trouves = items.filter { it.isNote && visible(it) }.mapNotNull { item ->
             val dansTitre = plier(item.title).first.contains(cherche)
-            val textes = access.blocksOf(item).orEmpty().flatMap { bloc ->
+            // Protégé (ou sous un dossier protégé) : le titre seul, même ouvert (FR-114).
+            val textes = if (protegeOuDansUnCoffre(item, parId)) emptyList()
+            else access.blocksOf(item).orEmpty().flatMap { bloc ->
                 listOf(bloc.text) + bloc.table?.rows?.flatten().orEmpty()
             }
             var occurrences = 0
@@ -229,6 +235,21 @@ class WebApi(context: Context) {
         return HttpResponse.json(
             JSONObject().put("total", trouves.size).put("resultats", resultats).toString()
         )
+    }
+
+    /**
+     * L'élément est-il protégé, lui ou l'un de ses dossiers parents ? Ouvert ou non sur le
+     * téléphone. `lockOwnerId` suffit d'ordinaire (le contenu d'un coffre le porte), la remontée
+     * des parents couvre un élément rangé là sans lui ; un cycle de parents s'arrête.
+     */
+    private fun protegeOuDansUnCoffre(item: Item, parId: Map<String, Item>): Boolean {
+        var courant: Item? = item
+        val vus = HashSet<String>()
+        while (courant != null && vus.add(courant.id)) {
+            if (courant.isProtected) return true
+            courant = courant.parentId?.let(parId::get)
+        }
+        return false
     }
 
     /**
@@ -676,7 +697,10 @@ class WebApi(context: Context) {
 
         val depuisLigne = corps.optInt("ligne", -1)
         val depuisColonne = corps.optInt("colonne", -1)
-        if (depuisLigne !in 0 until table.rowCount || depuisColonne !in 0 until table.colCount) {
+        // La plus longue ligne, pas la première (`colCount`) : un tableau irrégulier (autre version,
+        // fichier retouché) ne doit perdre aucune cellule au collage (D-043, comme le PC).
+        val largeurTable = table.rows.maxOfOrNull { it.size } ?: 0
+        if (depuisLigne !in 0 until table.rowCount || depuisColonne !in 0 until largeurTable) {
             return HttpResponse.erreur(400, "Cellule hors du tableau")
         }
         val grille = corps.optJSONArray("cellules") ?: return HttpResponse.erreur(400, "Rien à coller")
@@ -687,7 +711,7 @@ class WebApi(context: Context) {
         if (depuisLigne + grille.length() > LIGNES_MAX) return HttpResponse.erreur(413, "Tableau trop haut (maximum $LIGNES_MAX lignes)")
         if (depuisColonne + largeurCollee > COLONNES_MAX) return HttpResponse.erreur(413, "Tableau trop large (maximum $COLONNES_MAX colonnes)")
 
-        val colonnes = maxOf(table.colCount, depuisColonne + largeurCollee)
+        val colonnes = maxOf(largeurTable, depuisColonne + largeurCollee)
         val lignes = table.rows.map { ligne -> MutableList(colonnes) { c -> ligne.getOrElse(c) { "" } } }.toMutableList()
         while (lignes.size < depuisLigne + grille.length()) lignes += MutableList(colonnes) { "" }
         val portions = table.cellSpans.toMutableMap()

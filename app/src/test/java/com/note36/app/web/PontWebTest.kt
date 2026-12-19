@@ -805,6 +805,34 @@ class PontWebTest {
         assertTrue(table.spansAt(2, 1).isEmpty())
     }
 
+    /** D-043 (FR-114) : largeur = la plus longue ligne, pas la première ; même cas que le PC. */
+    @Test
+    fun `coller dans un tableau irregulier ne perd aucune cellule`() {
+        /** Colle `texte` en (ligne, colonne) d'une note neuve au tableau [[a],[b,c,d]]. */
+        fun collerDansIrregulier(ligne: Int, colonne: Int, texte: String): Pair<Int, Item> {
+            val note = creerNoteEnClair("Irrégulier")
+            val bloc = Block(
+                type = BlockType.TABLE,
+                table = TableData(rows = listOf(listOf("a"), listOf("b", "c", "d")), headerRow = false)
+            )
+            app.repository.updateItem(note.id) { it.copy(blocks = listOf(bloc)) }
+            val cellules = JSONArray().put(JSONArray().put(JSONObject().put("texte", texte)))
+            val (statut, _) = post(
+                "/api/coller",
+                JSONObject().put("id", note.id).put("bloc", bloc.id).put("ligne", ligne).put("colonne", colonne)
+                    .put("cellules", cellules).toString()
+            )
+            return statut to note
+        }
+        val (statut, note) = collerDansIrregulier(0, 0, "x")
+        assertEquals(200, statut)
+        assertEquals(listOf(listOf("x", "", ""), listOf("b", "c", "d")), tableauDe(note).rows)
+        // Une cellule hors de la première ligne mais dans la plus longue n'est pas refusée.
+        val (statutLoin, autre) = collerDansIrregulier(1, 2, "y")
+        assertEquals(200, statutLoin)
+        assertEquals(listOf(listOf("a", "", ""), listOf("b", "c", "y")), tableauDe(autre).rows)
+    }
+
     @Test
     fun `un collage qui depasserait la largeur maximale est refuse`() {
         val (note, bloc) = noteAvecTableau()
@@ -1059,9 +1087,54 @@ class PontWebTest {
         assertTrue(trouves[1].getString("extrait").contains("PÂTE"))
         assertFalse("Rien d'un coffre fermé, pas même le titre", corps.contains("secrète") || corps.contains(cachee.id))
 
-        // Coffre ouvert sur le téléphone : son contenu est cherché, comme il est listé.
+        // Coffre ouvert sur le téléphone : la note est listée, mais cherchée par son titre seul
+        // (FR-114) ; son contenu n'est ni cherché ni cité.
         ouvrir(dossier.id, "motdepasse36")
-        assertTrue(resultats(chercher("grand-mère").second).any { it.getString("id") == cachee.id })
+        val (_, parContenu) = chercher("grand-mère")
+        assertTrue(resultats(parContenu).none { it.getString("id") == cachee.id })
+        assertFalse(parContenu.contains("secrète"))
+    }
+
+    @Test
+    fun `la recherche ne cite jamais le contenu d'un element protege, meme ouvert`() {
+        // Note d'un coffre ouvert : trouvée par son titre, sans occurrence ni extrait.
+        val (dossier, cachee) = coffreVerrouille(secret = "Secret de la pâte feuilletée")
+        ouvrir(dossier.id, "motdepasse36")
+        val (statut, corps) = chercher("secret")
+        assertEquals(200, statut)
+        val trouvee = resultats(corps).single { it.getString("id") == cachee.id }
+        assertTrue(trouvee.getBoolean("dansTitre"))
+        assertEquals(0, trouvee.getInt("occurrences"))
+        assertTrue(trouvee.isNull("extrait"))
+        assertFalse("Aucun extrait du coffre ouvert", corps.contains("feuilletée"))
+
+        // Note porteuse de son propre verrou, ouverte : même règle.
+        val (info, cle) = Crypto.createLock("motdepasse36")
+        val porteuse = creerNoteEnClair("Carnet chiffré")
+        app.repository.updateItem(porteuse.id) {
+            it.copy(
+                lock = info,
+                lockOwnerId = porteuse.id,
+                blocks = emptyList(),
+                encrypted = app.access.encodeBlocks(cle, listOf(Block(type = BlockType.TEXT, text = "code du portail 4512"))),
+            )
+        }
+        ouvrir(porteuse.id, "motdepasse36")
+        assertNotNull(app.access.blocksOf(app.repository.find(porteuse.id)!!))
+        assertTrue(resultats(chercher("portail").second).none { it.getString("id") == porteuse.id })
+        val parTitre = chercher("carnet").second
+        val fiche = resultats(parTitre).single { it.getString("id") == porteuse.id }
+        assertTrue(fiche.isNull("extrait"))
+        assertFalse(parTitre.contains("4512"))
+
+        // Note en clair rangée sous un dossier protégé (sans lockOwnerId) : le parent suffit.
+        val enClair = creerNoteEnClair("Liste", parent = dossier.id, texte = "farine et beurre doux")
+        assertTrue(resultats(chercher("beurre").second).none { it.getString("id") == enClair.id })
+        // Témoin : la même note hors du coffre est cherchée dans son contenu, avec extrait.
+        val temoin = creerNoteEnClair("Témoin", texte = "farine et beurre doux")
+        val trouveTemoin = resultats(chercher("beurre").second).single()
+        assertEquals(temoin.id, trouveTemoin.getString("id"))
+        assertTrue(trouveTemoin.getString("extrait").contains("beurre"))
     }
 
     @Test

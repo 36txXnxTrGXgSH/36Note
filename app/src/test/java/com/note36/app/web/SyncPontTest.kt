@@ -448,6 +448,44 @@ class SyncPontTest {
         assertFalse(ImageStore.fichier(app, "img-sync-5").exists())
     }
 
+    /**
+     * FR-114 (revue de FR-112) : la mutation elle-même échoue (exception sous le verrou, après la
+     * pose des images nouvelles) : rien n'est écrit, et l'image nouvelle est effacée — aucune
+     * orpheline. Échec simulé : le coffre est « ouvert » avec une clé AES invalide, si bien que
+     * chiffrer la note en clair qui y arrive lève une exception au milieu de la mutation.
+     */
+    @Test
+    fun `mutation en echec, les images nouvelles sont effacees`() {
+        val (cleCoffre, coffre, _) = coffre("secret")
+        app.access.open(coffre.id, Crypto.keyFromBytes(ByteArray(5) { 1 }))
+        val cle = Crypto.keyFromBytes(ByteArray(32) { 9 })
+        val contenu = Crypto.encrypt(cle, "image perdue".toByteArray())
+        val note = Item(id = "en-echec", parentId = coffre.id, title = "Avec image", imageIds = listOf("img-sync-6"),
+            blocks = listOf(Block(id = "b1", type = BlockType.IMAGE,
+                image = com.note36.app.data.ImageRef(id = "img-sync-6", key = Crypto.b64(ByteArray(32) { 9 })))))
+        val avant = app.repository.items.value
+        val dossierImages = ImageStore.fichier(app, "img-sync-6").parentFile!!
+        val fichiersAvant = dossierImages.listFiles()?.map { it.name }?.toSet().orEmpty()
+
+        val (statut, _) = post("/api/sync/appliquer", ecrire(note, null, images = mapOf("img-sync-6" to contenu)))
+        assertEquals(500, statut)
+        // Rien n'est écrit…
+        assertNull(app.repository.find(note.id))
+        assertEquals(avant, app.repository.items.value)
+        // … et l'image posée avant la mutation est effacée, sans fichier temporaire laissé.
+        assertNull(ImageStore.lireChiffre(app, "img-sync-6"))
+        assertFalse(ImageStore.fichier(app, "img-sync-6").exists())
+        assertEquals(fichiersAvant, dossierImages.listFiles()?.map { it.name }?.toSet().orEmpty())
+
+        // Témoin : avec la vraie clé, la même requête passe et l'image reste.
+        app.access.closeAll()
+        app.access.open(coffre.id, cleCoffre)
+        val reprise = appliquer(ecrire(note, null, images = mapOf("img-sync-6" to contenu)))
+        assertEquals(200, statutDe(reprise, "ecrits", note.id))
+        assertEquals(200, statutDe(reprise, "images", "img-sync-6"))
+        assertEquals(contenu, ImageStore.lireChiffre(app, "img-sync-6"))
+    }
+
     @Test
     fun `image remplacee seulement si son contenu dechiffre change`() {
         val octetsCle = ByteArray(32) { 3 }
