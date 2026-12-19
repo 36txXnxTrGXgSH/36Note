@@ -35,8 +35,65 @@ object Changelog {
         VersionNote(
             code = 28,
             nom = "1.26",
-            date = "à paraître",
+            date = "19 décembre 2026",
             lignes = listOf(
+                LigneNote(
+                    GenreNote.NOUVEAU,
+                    "Synchronisation avec 36Note pour Windows : le PC et le téléphone échangent toute la base " +
+                        "(dossiers, notes, images) et ne se transmettent que ce qui a changé. Elle passe par " +
+                        "l'accès depuis un PC, ouvert sur le téléphone et appairé avec son code ; le PC ne peut " +
+                        "rien modifier sans « Autoriser la modification depuis le PC »."
+                ),
+                LigneNote(
+                    GenreNote.NOUVEAU,
+                    "Par défaut, la synchronisation ne passe que par le câble USB. Le Wi-Fi ou le Bluetooth " +
+                        "ne sont admis qu'après avoir activé « Autoriser la synchronisation par le Wi-Fi ou le " +
+                        "Bluetooth », qui prévient que la liaison n'est pas chiffrée. Dans tous les cas, le PC " +
+                        "doit présenter le jeton obtenu avec le code d'appairage."
+                ),
+                LigneNote(
+                    GenreNote.NOUVEAU,
+                    "Les notes protégées voyagent toujours chiffrées : le téléphone ne les déchiffre jamais " +
+                        "pour les envoyer au PC, même quand leur dossier est ouvert."
+                ),
+                LigneNote(
+                    GenreNote.CORRIGE,
+                    "Correction de sécurité : un import .36note pouvait, dans certains cas, laisser une note en " +
+                        "clair à l'intérieur d'un dossier protégé (défaut présent jusqu'à la 1.25). Désormais, ce " +
+                        "qui arrive dans un dossier protégé ouvert y est chiffré ; s'il est fermé, l'import est " +
+                        "refusé en entier et rien n'est écrit (« Ouvrez d'abord le dossier protégé »). La " +
+                        "synchronisation suit la même règle."
+                ),
+                LigneNote(
+                    GenreNote.AMELIORE,
+                    "Suppressions : le téléphone garde pendant 180 jours la trace des éléments supprimés, pour " +
+                        "qu'une suppression soit reportée sur le PC au lieu que l'élément y réapparaisse. Cette " +
+                        "liste est écrite de façon sûre, même si le téléphone s'éteint pendant l'écriture. Un " +
+                        "élément supprimé sur le PC l'est définitivement sur le téléphone à la synchronisation."
+                ),
+                LigneNote(
+                    GenreNote.AMELIORE,
+                    "Le PC et le téléphone calculent exactement la même empreinte de chaque élément, nombres à " +
+                        "virgule compris : une note identique des deux côtés n'est jamais prise pour une note " +
+                        "modifiée ni renvoyée pour rien."
+                ),
+                LigneNote(
+                    GenreNote.CORRIGE,
+                    "Synchronisation avec le PC : une image n'est remplacée que si son contenu a vraiment changé ; " +
+                        "si l'image reçue et celle du téléphone sont toutes deux illisibles, celle du téléphone " +
+                        "est gardée."
+                ),
+                LigneNote(
+                    GenreNote.CORRIGE,
+                    "Synchronisation avec le PC : une image arrivée avec une note est écrite avant la note ; " +
+                        "si elle ne peut pas l'être, la note attend la synchronisation suivante au lieu " +
+                        "d'arriver sans son image."
+                ),
+                LigneNote(
+                    GenreNote.AMELIORE,
+                    "Ce qu'une version plus récente de 36Note (téléphone ou PC) ajoute à une note est conservé " +
+                        "tel quel, même quand vous modifiez ou mettez en forme cette note avec cette version."
+                ),
                 LigneNote(
                     GenreNote.NOUVEAU,
                     "Pont web : ses adresses sont décrites comme une API d'automatisation, version 1 " +
@@ -45,15 +102,15 @@ object Changelog {
                 ),
                 LigneNote(
                     GenreNote.NOUVEAU,
-                    "Pont web : recherche dans les notes (sans majuscules ni accents, rien d'un coffre fermé), " +
-                        "ajout et remplacement de texte sans renvoyer toute la note, note créée avec son " +
-                        "contenu, épingle posée ou retirée explicitement, nom du téléphone dans l'état du pont."
+                    "Pont web : recherche dans les notes (sans majuscules ni accents ; rien d'un coffre fermé, " +
+                        "et seulement le titre d'une note protégée, même ouverte), ajout et remplacement de " +
+                        "texte sans renvoyer toute la note, note créée avec son contenu, épingle posée ou " +
+                        "retirée explicitement, nom du téléphone dans l'état du pont."
                 ),
                 LigneNote(
                     GenreNote.CORRIGE,
-                    "Synchronisation avec le PC : une image arrivée avec une note est écrite avant la note ; " +
-                        "si elle ne peut pas l'être, la note attend la synchronisation suivante au lieu " +
-                        "d'arriver sans son image."
+                    "Pont web : coller des cellules dans un tableau dont les lignes n'ont pas toutes la même " +
+                        "longueur ne fait plus perdre de cellules."
                 )
             )
         ),
