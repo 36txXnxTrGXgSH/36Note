@@ -403,6 +403,52 @@ class SyncPontTest {
     }
 
     @Test
+    fun `image impossible a ecrire, ni note ni image, la synchro suivante apporte les deux`() {
+        val cle = Crypto.keyFromBytes(ByteArray(32) { 7 })
+        val contenu = Crypto.encrypt(cle, "image du PC".toByteArray())
+        val note = Item(id = "avec-image", title = "Avec image", imageIds = listOf("img-sync-4"),
+            blocks = listOf(Block(id = "b1", type = BlockType.IMAGE,
+                image = com.note36.app.data.ImageRef(id = "img-sync-4", key = Crypto.b64(ByteArray(32) { 7 })))))
+        val voisine = Item(id = "sans-image", title = "Sans image", blocks = listOf(Block(id = "b1", text = "texte")))
+        // Échec simulé : le dossier des images remplacé par un fichier, aucune écriture possible.
+        val dossier = ImageStore.fichier(app, "img-sync-4").parentFile!!
+        dossier.deleteRecursively()
+        dossier.writeText("bouchon")
+        val corps = deuxEcritures(note, null, voisine, null).dropLast(1) + ",\"images\":{\"img-sync-4\":\"$contenu\"}}"
+        val echec = appliquer(corps)
+        assertEquals(500, statutDe(echec, "ecrits", note.id))
+        assertEquals(500, statutDe(echec, "images", "img-sync-4"))
+        assertNull(app.repository.find(note.id))
+        // L'élément sans image, lui, est écrit.
+        assertEquals(200, statutDe(echec, "ecrits", voisine.id))
+        assertNotNull(app.repository.find(voisine.id))
+
+        dossier.delete()
+        dossier.mkdirs()
+        val reprise = appliquer(ecrire(note, null, images = mapOf("img-sync-4" to contenu)))
+        assertEquals(200, statutDe(reprise, "ecrits", note.id))
+        assertEquals(200, statutDe(reprise, "images", "img-sync-4"))
+        assertNotNull(app.repository.find(note.id))
+        assertEquals(contenu, ImageStore.lireChiffre(app, "img-sync-4"))
+    }
+
+    @Test
+    fun `image nouvelle d un element refuse, retiree aussitot`() {
+        val cle = Crypto.keyFromBytes(ByteArray(32) { 8 })
+        val contenu = Crypto.encrypt(cle, "image refusée".toByteArray())
+        // Le téléphone a déjà un élément de cet identifiant : la création venue du PC est un 409.
+        app.repository.upsert(Item(id = "deja-la", title = "Déjà là", blocks = listOf(Block(id = "b1", text = "x"))))
+        val note = Item(id = "deja-la", title = "Du PC", imageIds = listOf("img-sync-5"),
+            blocks = listOf(Block(id = "b1", type = BlockType.IMAGE,
+                image = com.note36.app.data.ImageRef(id = "img-sync-5", key = Crypto.b64(ByteArray(32) { 8 })))))
+        val r = appliquer(ecrire(note, null, images = mapOf("img-sync-5" to contenu)))
+        assertEquals(409, statutDe(r, "ecrits", note.id))
+        assertEquals(409, statutDe(r, "images", "img-sync-5"))
+        assertNull(ImageStore.lireChiffre(app, "img-sync-5"))
+        assertFalse(ImageStore.fichier(app, "img-sync-5").exists())
+    }
+
+    @Test
     fun `image remplacee seulement si son contenu dechiffre change`() {
         val octetsCle = ByteArray(32) { 3 }
         val cle = Crypto.keyFromBytes(octetsCle)

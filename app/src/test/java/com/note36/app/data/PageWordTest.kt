@@ -2,6 +2,7 @@ package com.note36.app.data
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** Les opérations de la vue Word sur les blocs (téléphone). */
@@ -127,5 +128,61 @@ class PageWordTest {
     fun `une image s'aligne au centre ou a droite`() {
         val image = Block(id = "i", type = BlockType.IMAGE)
         assertEquals("CENTRE", PageWord.aligner(listOf(image), "i", 0, 0, Alignement.CENTRE).single().alignement)
+    }
+
+    /** L'ancien calcul, occurrence par occurrence (texte recopié et portions recalées à chaque fois). */
+    private fun remplacerReference(texte0: String, spans0: List<StyleSpan>, cherche: String, par: String): Pair<String, List<StyleSpan>> {
+        var texte = texte0
+        var portions = spans0
+        var i = texte.indexOf(cherche, ignoreCase = true)
+        while (i >= 0) {
+            val nouveau = texte.substring(0, i) + par + texte.substring(i + cherche.length)
+            portions = TextStyles.remap(portions, texte, nouveau)
+            texte = nouveau
+            i = texte.indexOf(cherche, i + par.length, ignoreCase = true)
+        }
+        return texte to portions
+    }
+
+    @Test
+    fun `remplacer en une passe donne exactement l'ancien calcul, portions comprises`() {
+        val textes = listOf(
+            "bonjour Bonjour BONJOUR", "aaaa aaaa", "abab abba", "Être été ÊTRE", "ab", "xabcabcx", "ligne\nLIGNE\nligne",
+        )
+        val remplacements = listOf(
+            "bonjour" to "bonsoir", "a" to "aa", "aa" to "a", "ab" to "", "ab" to "ba", "été" to "ÉTÉ",
+            "abc" to "abcabc", "ligne" to "L", "x" to "x", "Bonjour" to "bonjour",
+        )
+        val portions = { t: String ->
+            listOf(
+                listOf(StyleSpan(0, minOf(3, t.length), bold = true)),
+                listOf(StyleSpan(1, minOf(5, t.length), italic = true), StyleSpan(minOf(6, t.length), t.length, colorIndex = 2)),
+                (0 until t.length step 2).map { StyleSpan(it, minOf(it + 1, t.length), underline = true) },
+                emptyList(),
+            )
+        }
+        var cas = 0
+        for (texte in textes) for ((cherche, par) in remplacements) for (spans in portions(texte)) {
+            val (attendu, attendues) = remplacerReference(texte, spans, cherche, par)
+            val (obtenu, obtenues, _) = PageWord.remplacerDansTexte(texte, spans, cherche, par)
+            assertEquals("« $texte » : $cherche → $par", attendu, obtenu)
+            assertEquals("portions de « $texte » : $cherche → $par, $spans", attendues, obtenues)
+            cas++
+        }
+        assertEquals(textes.size * remplacements.size * 4, cas)
+    }
+
+    @Test
+    fun `remplacer dans un long texte aux milliers d'occurrences reste rapide`() {
+        val texte = "un mot, ".repeat(25_000) // 200 000 caractères, 25 000 occurrences
+        val bloc = Block(type = BlockType.TEXT, text = texte, spans = listOf(StyleSpan(0, 2, bold = true), StyleSpan(texte.length - 4, texte.length, italic = true)))
+        val debut = System.nanoTime()
+        val (blocs, n) = PageWord.remplacerTout(listOf(bloc), "mot", "terme")
+        val millisecondes = (System.nanoTime() - debut) / 1_000_000
+        assertEquals(25_000, n)
+        assertEquals("un terme, ".repeat(25_000), blocs.single().text)
+        assertEquals(StyleSpan(0, 2, bold = true), blocs.single().spans.first())
+        assertEquals(blocs.single().text.length, blocs.single().spans.last().end)
+        assertTrue("$millisecondes ms", millisecondes < 2_000)
     }
 }

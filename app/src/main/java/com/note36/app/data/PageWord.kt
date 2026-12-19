@@ -202,19 +202,64 @@ object PageWord {
         var total = 0
         val nouveaux = blocs.map { bloc ->
             if (bloc.type == BlockType.TABLE || bloc.type == BlockType.IMAGE) return@map bloc
-            var texte = bloc.text
-            var portions = bloc.spans
-            var i = texte.indexOf(cherche, ignoreCase = true)
-            while (i >= 0) {
-                val nouveau = texte.substring(0, i) + par + texte.substring(i + cherche.length)
-                portions = TextStyles.remap(portions, texte, nouveau)
-                texte = nouveau
-                total++
-                i = texte.indexOf(cherche, i + par.length, ignoreCase = true)
-            }
+            val (texte, portions, n) = remplacerDansTexte(bloc.text, bloc.spans, cherche, par)
+            total += n
             if (texte == bloc.text) bloc else bloc.copy(text = texte, spans = portions)
         }
         return nouveaux to total
+    }
+
+    /**
+     * Toutes les occurrences de [cherche] (sans tenir compte des majuscules) dans [source], en
+     * **une passe** : le texte d'arrivée se construit dans un `StringBuilder` au lieu d'être
+     * recopié à chaque occurrence (un long texte aux milliers d'occurrences restait sinon des
+     * secondes au pont). Les portions suivent chaque remplacement exactement comme
+     * [TextStyles.remap] entre le texte d'avant et celui d'après, l'un après l'autre ; la
+     * recherche reprend après le texte inséré. Rend le texte, les portions et le nombre.
+     */
+    internal fun remplacerDansTexte(
+        source: String,
+        spans: List<StyleSpan>,
+        cherche: String,
+        par: String,
+    ): Triple<String, List<StyleSpan>, Int> {
+        if (cherche.isEmpty()) return Triple(source, spans, 0)
+        var q = source.indexOf(cherche, 0, ignoreCase = true)
+        if (q < 0) return Triple(source, spans, 0)
+        val m = cherche.length
+        val p = par.length
+        val sortie = StringBuilder(source.length)
+        var reste = 0
+        var portions = spans
+        var n = 0
+        while (q >= 0) {
+            // Texte courant = sortie + source[reste..] ; l'occurrence y commence en i.
+            val dejaFait = sortie.length
+            val i = dejaFait + (q - reste)
+            val avantLong = dejaFait + source.length - reste
+            val inchange = m == p && source.regionMatches(q, par, 0, m)
+            if (portions.isNotEmpty() && !inchange) {
+                val debutReste = reste
+                val avant = { x: Int -> if (x < dejaFait) sortie[x] else source[debutReste + x - dejaFait] }
+                val apres = { x: Int ->
+                    when {
+                        x < i -> avant(x)
+                        x < i + p -> par[x - i]
+                        else -> avant(x - p + m)
+                    }
+                }
+                // Tout ce qui précède l'occurrence et tout ce qui la suit est commun.
+                portions = TextStyles.remapPar(
+                    portions, avantLong, avantLong - m + p, i, avantLong - (i + m), avant, apres
+                )
+            }
+            sortie.append(source, reste, q).append(par)
+            reste = q + m
+            n++
+            q = source.indexOf(cherche, reste, ignoreCase = true)
+        }
+        sortie.append(source, reste, source.length)
+        return Triple(sortie.toString(), portions, n)
     }
 
     /** Nombre d'occurrences dans les blocs de texte et de liste. */

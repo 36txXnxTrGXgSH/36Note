@@ -191,18 +191,29 @@ class SyncApi(context: Context) {
             imagesRecues[id] = contenu
         }
 
+        // Images nouvelles posées AVANT la mutation (FR-112, comme le PC en FR-107) : une image
+        // qui ne s'écrit pas fait refuser les éléments qui la citent.
+        val nouvelles = poserNouvelles(imagesRecues, demandes, resultats)
+        val posees = nouvelles.filterValues { it.statut == 200 }.keys
+
         // Le chiffrement en attente est écrit avant de comparer les empreintes.
         access.flushPendingEncrypt()
 
         var acceptees = emptyList<Ecriture>()
         var avant = emptyMap<String, Item>()
         var chiffres = emptySet<String>()
-        val supprimes = repo.appliquerSynchro { base ->
-            avant = base.associateBy { it.id }
-            val calcul = calculer(base, demandes, retraits, resultats)
-            acceptees = calcul.ecrites
-            chiffres = calcul.chiffres
-            calcul.base to calcul.supprimes
+        val supprimes = try {
+            repo.appliquerSynchro { base ->
+                avant = base.associateBy { it.id }
+                val calcul = calculer(base, demandes, retraits, resultats)
+                acceptees = calcul.ecrites
+                chiffres = calcul.chiffres
+                calcul.base to calcul.supprimes
+            }
+        } catch (t: Throwable) {
+            // Mutation en échec : aucune image nouvelle ne reste sans sa note.
+            effacerSansElement(posees)
+            throw t
         }
 
         // Caches et clés : ce qui a été remplacé ou supprimé ne doit plus être servi de mémoire.
@@ -213,7 +224,19 @@ class SyncApi(context: Context) {
 
         // Une image peut accompagner un élément accepté ou déjà à jour (envoi repris après coup).
         val ecritsOk = demandes.map { it.first }.filter { resultats[it.id]?.statut == 200 }
-        val reponseImages = poserImages(imagesRecues, ecritsOk)
+        // Images nouvelles dont l'élément a été refusé : retirées, ni image sans note.
+        val citeesOk = ecritsOk.flatMap { imagesDe(it) }.toSet()
+        effacerSansElement(posees - citeesOk)
+        // Remplacements : après la mutation, avec la clé lue dans le bloc de l'élément écrit.
+        val autres = poserImages(imagesRecues.filterKeys { it !in nouvelles }, ecritsOk).associateBy { it.id }
+        val reponseImages = imagesRecues.keys.map { id ->
+            val nouvelle = nouvelles[id]
+            when {
+                nouvelle == null -> autres.getValue(id)
+                nouvelle.statut == 200 && id !in citeesOk -> Resultat(id, 409, "Image citée par aucun élément écrit")
+                else -> nouvelle
+            }
+        }
         nettoyerImages(avant, acceptees, supprimes)
 
         val apres = repo.items.value.associateBy { it.id }
@@ -355,7 +378,8 @@ class SyncApi(context: Context) {
     }
 
     /**
-     * Images reçues : acceptées seulement si un élément écrit (ou déjà à jour) dans cette même
+     * Images reçues déjà présentes sur le téléphone (les nouvelles sont posées avant la mutation,
+     * [poserNouvelles]) : acceptées seulement si un élément écrit (ou déjà à jour) dans cette même
      * requête les cite, donc **après** la mutation admise. Posées si absentes ; remplacées
      * seulement si leur **contenu déchiffré** diffère (rotation faite sur le PC), avec la clé lue
      * dans le bloc de l'élément — note protégée : coffre ouvert ; clé inconnue (coffre fermé) :
@@ -387,6 +411,45 @@ class SyncApi(context: Context) {
                 }
             }
         }
+    }
+
+    /**
+     * Images **nouvelles** (aucun fichier sur le téléphone) citées par un élément à écrire :
+     * posées avant la mutation, par écriture atomique. Si l'une ne s'écrit pas, les éléments qui
+     * la citent sont retirés de [demandes] et refusés (500) : ni note sans image, ni image sans
+     * note ; la synchronisation suivante les renverra ensemble. Rend identifiant → résultat.
+     */
+    private fun poserNouvelles(
+        recues: Map<String, String>,
+        demandes: MutableList<Pair<Item, String?>>,
+        resultats: MutableMap<String, Resultat>,
+    ): Map<String, Resultat> {
+        val citees = demandes.flatMap { imagesDe(it.first) }.toSet()
+        val traitees = linkedMapOf<String, Resultat>()
+        for ((id, contenu) in recues) {
+            if (id !in citees || !chiffreValide(contenu) || ImageStore.fichier(contexte, id).exists()) continue
+            traitees[id] = if (ImageStore.remplacerChiffre(contexte, id, contenu)) Resultat(id, 200)
+            else Resultat(id, 500, "Écriture de l'image impossible")
+        }
+        val echecs = traitees.filterValues { it.statut != 200 }.keys
+        if (echecs.isNotEmpty()) {
+            demandes.removeAll { (item, _) ->
+                val refuse = imagesDe(item).any { it in echecs }
+                if (refuse) {
+                    resultats[item.id] = Resultat(item.id, 500, "Écriture d'une de ses images impossible : réessayez")
+                }
+                refuse
+            }
+        }
+        return traitees
+    }
+
+    /** Efface celles de [ids] qu'aucun élément du dépôt ne cite. */
+    private fun effacerSansElement(ids: Set<String>) {
+        if (ids.isEmpty()) return
+        val citees = repo.items.value.flatMap { imagesDe(it) }.toSet()
+        val orphelines = ids - citees
+        if (orphelines.isNotEmpty()) ImageStore.effacer(contexte, orphelines)
     }
 
     private enum class Decision { GARDER, POSER, REMPLACER, ILLISIBLE }

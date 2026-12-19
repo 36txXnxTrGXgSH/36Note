@@ -135,20 +135,38 @@ object TextStyles {
      */
     fun remap(spans: List<StyleSpan>, oldText: String, newText: String): List<StyleSpan> {
         if (spans.isEmpty() || oldText == newText) return spans
+        return remapPar(spans, oldText.length, newText.length, 0, 0, oldText::get, newText::get)
+    }
 
-        var prefix = 0
-        val minLength = minOf(oldText.length, newText.length)
-        while (prefix < minLength && oldText[prefix] == newText[prefix]) prefix++
+    /**
+     * [remap] sans construire les deux textes : leurs longueurs, l'accès à leurs caractères, et ce
+     * que l'appelant sait déjà être commun — au moins [prefixeConnu] caractères au début et
+     * [suffixeConnu] à la fin. Même résultat que [remap] sur les textes complets ; sert au
+     * remplacement en une passe de [PageWord.remplacerTout], qui sinon recomparerait tout le
+     * texte à chaque occurrence.
+     */
+    internal fun remapPar(
+        spans: List<StyleSpan>,
+        oldLength: Int,
+        newLength: Int,
+        prefixeConnu: Int,
+        suffixeConnu: Int,
+        oldChar: (Int) -> Char,
+        newChar: (Int) -> Char,
+    ): List<StyleSpan> {
+        val minLength = minOf(oldLength, newLength)
+        var prefix = prefixeConnu.coerceIn(0, minLength)
+        while (prefix < minLength && oldChar(prefix) == newChar(prefix)) prefix++
 
-        var suffix = 0
+        var suffix = suffixeConnu.coerceIn(0, minLength - prefix)
         while (suffix < minLength - prefix &&
-            oldText[oldText.length - 1 - suffix] == newText[newText.length - 1 - suffix]
+            oldChar(oldLength - 1 - suffix) == newChar(newLength - 1 - suffix)
         ) {
             suffix++
         }
 
-        val removedEnd = oldText.length - suffix          // fin de la zone supprimée (exclue)
-        val delta = newText.length - oldText.length
+        val removedEnd = oldLength - suffix          // fin de la zone supprimée (exclue)
+        val delta = newLength - oldLength
 
         /**
          * Convention d'usage dans un éditeur : le texte tapé juste après une portion mise en
@@ -163,8 +181,8 @@ object TextStyles {
 
         return normalize(
             spans.mapNotNull { span ->
-                val start = move(span.start).coerceIn(0, newText.length)
-                val end = move(span.end).coerceIn(0, newText.length)
+                val start = move(span.start).coerceIn(0, newLength)
+                val end = move(span.end).coerceIn(0, newLength)
                 if (end <= start) null else span.copy(start = start, end = end)
             }
         )

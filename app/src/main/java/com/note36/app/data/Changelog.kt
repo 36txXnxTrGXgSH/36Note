@@ -48,6 +48,12 @@ object Changelog {
                     "Pont web : recherche dans les notes (sans majuscules ni accents, rien d'un coffre fermé), " +
                         "ajout et remplacement de texte sans renvoyer toute la note, note créée avec son " +
                         "contenu, épingle posée ou retirée explicitement, nom du téléphone dans l'état du pont."
+                ),
+                LigneNote(
+                    GenreNote.CORRIGE,
+                    "Synchronisation avec le PC : une image arrivée avec une note est écrite avant la note ; " +
+                        "si elle ne peut pas l'être, la note attend la synchronisation suivante au lieu " +
+                        "d'arriver sans son image."
                 )
             )
         ),

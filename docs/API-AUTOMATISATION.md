@@ -31,8 +31,10 @@ tenue de la même façon.
 
 ## Sécurité
 
-Ces règles valent pour toutes les adresses ; elles sont appliquées par `WebRouter` avant tout
-appel à `WebApi`, dans cet ordre.
+Ces règles valent pour toutes les adresses, dans cet ordre. Les règles 1 et 2 sont appliquées
+par `WebRouter` avant tout appel à `WebApi` ; les règles 3 et 4 par `WebApi.ecriture` pour
+chaque écriture (`WebRouter.appairer` pour le type de l'appairage, `SyncApi` pour
+`/api/sync/appliquer`) ; la règle 5 par chaque adresse de `WebApi`.
 
 1. **`Host`** : une adresse IP (IPv4, IPv6 entre crochets) ou `localhost`, port facultatif. Un nom
    de domaine est refusé en **403** « Hôte refusé » (défense contre le *DNS rebinding*).
