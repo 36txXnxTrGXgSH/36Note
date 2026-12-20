@@ -1113,3 +1113,70 @@ fn une_panique_libere_la_note_et_le_fil_continue() {
     assert_eq!(note_sur_disque(&m, &id).title, "Survivant");
     assert!(s.echec_ecriture.is_none());
 }
+
+/// FR-129 : sur l'accueil (aucun onglet), la liste des notes est centrée sous le titre, à
+/// toute largeur de fenêtre, dans les quatre thèmes et à tout zoom du texte (50 à 300 %).
+#[test]
+fn accueil_liste_centree_sous_le_titre_a_toute_largeur() {
+    let (_d, m) = magasin("accueil-centre");
+    let trousseau = Trousseau::nouveau();
+    let ops = Operations::new(&m, &trousseau);
+    ops.creer_note_rapide("À faire").unwrap();
+    ops.creer_note_rapide("Courses du samedi").unwrap();
+    let mut s = lancer(&m);
+    while !s.onglets.is_empty() {
+        s.fermer(0);
+    }
+    attendre(&mut s, &m);
+    s.rafraichir(&m);
+    assert!(s.liste.len() >= 2);
+
+    let ctx = egui::Context::default();
+    for (prereglage, zoom, largeur) in crate::theme::Prereglage::TOUS.into_iter().flat_map(|p| {
+        [0.5_f32, 1.0, 3.0]
+            .into_iter()
+            .flat_map(move |z| [480.0_f32, 900.0, 1600.0, 2400.0].map(|l| (p, z, l)))
+    }) {
+        let theme = prereglage.theme(crate::mode::Mode::Rapide);
+        crate::redaction::definir_zoom(&ctx, zoom);
+        let entree = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(largeur, 600.0))),
+            ..Default::default()
+        };
+        let mut milieu_panneau = 0.0;
+        let mut sortie = None;
+        // Deux images : la première mesure, la seconde place.
+        for _ in 0..2 {
+            sortie = Some(ctx.run(entree.clone(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    milieu_panneau = ui.max_rect().center().x;
+                    s.afficher_contenu(ui, &m, &theme);
+                });
+            }));
+        }
+        let mut centres = Vec::new();
+        for forme in &sortie.unwrap().shapes {
+            if let egui::epaint::Shape::Text(t) = &forme.shape {
+                let texte = t.galley.text().to_owned();
+                if texte == "Notes rapides" || texte.contains(" — ") {
+                    let rect = t.galley.rect.translate(t.pos.to_vec2());
+                    centres.push((texte, rect.center().x, rect));
+                }
+            }
+        }
+        assert!(
+            centres.len() >= 3,
+            "{largeur} : titre et notes attendus, vu {centres:?}"
+        );
+        for (texte, x, rect) in &centres {
+            assert!(
+                (x - milieu_panneau).abs() <= 2.0,
+                "{prereglage:?}, zoom {zoom}, {largeur} points : « {texte} » centré à {x}, milieu {milieu_panneau}"
+            );
+            assert!(
+                rect.left() >= 0.0 && rect.right() <= largeur,
+                "{texte} hors fenêtre"
+            );
+        }
+    }
+}

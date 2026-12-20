@@ -344,3 +344,129 @@ fn revenir_au_defaut_depuis_l_alerte_oublie_le_repere() {
         "rien créé à sa place"
     );
 }
+
+// ---- Version portable (FR-131) ----
+
+/// Dossier « clé USB » factice avec l'exécutable portable (jamais lancé ici).
+fn cle_usb(banc: &Banc) -> PathBuf {
+    let cle = banc.racine.join("Cle-USB");
+    fs::create_dir_all(&cle).unwrap();
+    cle.join("36Note-Portable-0.1.0.exe")
+}
+
+#[test]
+fn portable_dossier_a_cote_de_l_exe_sans_repere() {
+    let banc = Banc::nouveau("portable");
+    // Un repère existe dans le profil : la version portable ne le lit pas.
+    fs::create_dir_all(banc.defaut()).unwrap();
+    let repere = banc.defaut().join(FICHIER_REPERE);
+    fs::write(&repere, br#"{"dossier": "Z:\\ailleurs"}"#).unwrap();
+    let exe = cle_usb(&banc);
+    let (emplacement, demarrage) = Demarrage::portable(crate::portable::resoudre(None, Some(&exe)));
+    let attendu = exe.parent().unwrap().join("36Note-donnees");
+    assert_eq!(emplacement.as_ref().map(|e| e.racine()), Some(attendu.as_path()));
+    assert_eq!(demarrage.defaut, None);
+    assert_eq!(demarrage.variables, (None, None));
+    assert_eq!(demarrage.bilan, None);
+    assert_eq!(
+        demarrage.dossier_interface(emplacement.as_ref()),
+        Some(attendu.clone())
+    );
+
+    let mut dossier = DossierNotes::new(demarrage, Suite::default());
+    assert_eq!(dossier.avis, None);
+    let magasin = dossier.ouvrir_magasin(emplacement).unwrap();
+    drop(magasin);
+    assert_eq!(dossier.actuel.as_deref(), Some(attendu.as_path()));
+    // Présence (D-053) dans 36Note-donnees ; le profil n'a pas bougé.
+    assert!(attendu.join(note36_core::magasin::FICHIER_PRESENCE).exists());
+    assert_eq!(fs::read_dir(banc.defaut()).unwrap().count(), 1);
+    assert_eq!(
+        fs::read_to_string(&repere).unwrap(),
+        r#"{"dossier": "Z:\\ailleurs"}"#
+    );
+    assert_eq!(dossier.origine(), "version portable");
+    assert_eq!(dossier.pied(), crate::portable::CONSEIL);
+}
+
+#[test]
+fn portable_dossier_des_notes_explique_et_ne_change_rien() {
+    let banc = Banc::nouveau("portable-explication");
+    let exe = cle_usb(&banc);
+    let (emplacement, demarrage) = Demarrage::portable(crate::portable::resoudre(None, Some(&exe)));
+    let mut dossier = DossierNotes::new(demarrage, Suite::default());
+    let _magasin = dossier.ouvrir_magasin(emplacement).unwrap();
+    assert_eq!(
+        dossier.changement_possible().err(),
+        Some(crate::portable::EXPLICATION)
+    );
+    assert!(crate::portable::EXPLICATION.starts_with("Version portable"));
+    assert!(crate::portable::EXPLICATION.contains("36Note-donnees à côté du programme"));
+    dossier.ouvrir();
+    // La fenêtre se dessine (explication + « Fermer ») sans rien lancer.
+    let ctx = egui::Context::default();
+    let theme = Prereglage::Sombre.theme(Mode::Complete);
+    for _ in 0..3 {
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            let _ = dossier.afficher(ctx, &theme, None, (false, false));
+        });
+    }
+    assert!(matches!(dossier.etat, Etat::Accueil));
+    dossier.analyser(banc.racine.join("ailleurs"));
+    assert!(matches!(
+        &dossier.etat,
+        Etat::Analyse { resultat: Err(r), .. } if r == crate::portable::EXPLICATION
+    ));
+    dossier.confirmer();
+    assert!(!dossier.occupe(), "rien ne démarre");
+    assert!(!banc.racine.join("ailleurs").exists());
+}
+
+#[test]
+fn portable_la_variable_garde_la_priorite() {
+    let banc = Banc::nouveau("portable-variable");
+    let exe = cle_usb(&banc);
+    let essai = banc.racine.join("essai");
+    let (emplacement, demarrage) = Demarrage::portable(crate::portable::resoudre(
+        Some(essai.clone().into_os_string()),
+        Some(&exe),
+    ));
+    assert_eq!(emplacement.as_ref().map(|e| e.racine()), Some(essai.as_path()));
+    assert_eq!(demarrage.origine, Some(Origine::Variable));
+    let dossier = DossierNotes::new(demarrage, Suite::default());
+    assert_eq!(dossier.origine(), "imposé par la variable NOTE36_DONNEES");
+    assert!(!exe.parent().unwrap().join("36Note-donnees").exists());
+}
+
+#[test]
+fn portable_dossier_en_lecture_seule_avis_et_aucun_magasin() {
+    let banc = Banc::nouveau("portable-lecture-seule");
+    let exe = cle_usb(&banc);
+    let cible = exe.parent().unwrap().join("36Note-donnees");
+    fs::write(&cible, b"").unwrap();
+    let (emplacement, demarrage) = Demarrage::portable(crate::portable::resoudre(None, Some(&exe)));
+    assert!(emplacement.is_none());
+    assert_eq!(demarrage.origine, None);
+    // L'état des fenêtres reste dirigé vers 36Note-donnees (jamais vers le profil).
+    assert_eq!(demarrage.dossier_interface(None), Some(cible.clone()));
+    let mut dossier = DossierNotes::new(demarrage, Suite::default());
+    assert!(matches!(&dossier.avis, Some(Avis::Portable(m)) if m.contains("pas accessible en écriture")));
+    assert!(dossier.ouvrir_magasin(None).is_none());
+    // « Continuer sans enregistrer » ferme l'avis ; « Quitter » demande la fermeture.
+    let demandes = images_jusqu_a(&mut dossier, None, (false, false), |_, _| true);
+    assert!(!demandes.fermer);
+    assert!(dossier.avis.is_some());
+    // Rien d'autre n'existe à côté de l'exe que le fichier qui bloque.
+    assert_eq!(fs::read_dir(exe.parent().unwrap()).unwrap().count(), 1);
+}
+
+#[test]
+fn version_normale_sans_portable_dossier_interface_inchange() {
+    let demarrage = Demarrage::default();
+    assert_eq!(demarrage.dossier_interface(None), None);
+    let e = Emplacement::dans(r"C:\inventé\36Note");
+    assert_eq!(
+        demarrage.dossier_interface(Some(&e)),
+        Some(PathBuf::from(r"C:\inventé\36Note"))
+    );
+}

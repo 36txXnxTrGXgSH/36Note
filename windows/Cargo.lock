@@ -1440,7 +1440,7 @@ checksum = "2bf50223579dc7cdcfb3bfcacf7069ff68243f8c363f62ffa99cf000a6b9c451"
 
 [[package]]
 name = "note36-app"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "arboard",
@@ -1460,7 +1460,7 @@ dependencies = [
 
 [[package]]
 name = "note36-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -1478,7 +1478,7 @@ dependencies = [
 
 [[package]]
 name = "note36-ia"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "note36-core",
@@ -1491,8 +1491,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "note36-installeur"
+version = "0.1.1"
+dependencies = [
+ "eframe",
+ "egui",
+ "note36-core",
+ "thiserror 2.0.21",
+ "windows-registry",
+ "winresource",
+]
+
+[[package]]
 name = "note36-sync"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "keyring",
  "note36-core",
@@ -2929,6 +2941,35 @@ name = "windows-link"
 version = "0.101.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f4e57b2aae53a240c62b65069a63eaf8d5fa747f5d0d8e670c5210a98847bce4"
+
+[[package]]
+name = "windows-registry"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "02752bf7fbdcce7f2a27a742f798510f3e5ad88dbe84871e5168e2120c3d5720"
+dependencies = [
+ "windows-link 0.2.1",
+ "windows-result",
+ "windows-strings",
+]
+
+[[package]]
+name = "windows-result"
+version = "0.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7781fa89eaf60850ac3d2da7af8e5242a5ea78d1a11c49bf2910bb5a73853eb5"
+dependencies = [
+ "windows-link 0.2.1",
+]
+
+[[package]]
+name = "windows-strings"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7837d08f69c77cf6b07689544538e017c1bfcf57e34b4c0ff58e6c2cd3b37091"
+dependencies = [
+ "windows-link 0.2.1",
+]
 
 [[package]]
 name = "windows-sys"

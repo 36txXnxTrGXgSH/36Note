@@ -25,8 +25,6 @@ use note36_core::magasin::{ErreurMagasin, Magasin};
 use crate::theme::Theme;
 
 /// Nature d'une ligne : elle décide de la pastille affichée.
-// « Amélioré » et « Corrigé » serviront dès la deuxième version (agent Package).
-#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Genre {
     Nouveau,
@@ -71,47 +69,78 @@ pub struct Entree {
 }
 
 /// Toutes les versions, **la plus récente en tête** (ordre d'affichage).
-pub const NOUVEAUTES: &[Entree] = &[Entree {
-    version: "0.1.0",
-    date: "19 décembre 2026",
-    lignes: &[
-        Ligne {
-            genre: Genre::Nouveau,
-            texte: "Première version de 36Note pour Windows, compagnon de 36Note sur le téléphone : \
+pub const NOUVEAUTES: &[Entree] = &[
+    Entree {
+        version: "0.1.1",
+        date: "20 décembre 2026",
+        lignes: &[
+            Ligne {
+                genre: Genre::Nouveau,
+                texte: "Installation par un seul fichier, 36Note-Setup-0.1.1.exe : il pose 36Note, \
+                        ses raccourcis et son entrée dans « Applications installées », d’où il se \
+                        désinstalle. Une installation faite avec l’archive de la version 0.1.0 est \
+                        mise à jour par-dessus.",
+            },
+            Ligne {
+                genre: Genre::Nouveau,
+                texte: "Version portable en un seul fichier, 36Note-Portable-0.1.1.exe : les notes \
+                        vivent à côté du programme, dans 36Note-donnees ; le code du téléphone et la \
+                        phrase du dossier partagé sont à retaper à chaque lancement.",
+            },
+            Ligne {
+                genre: Genre::Ameliore,
+                texte: "Accueil des notes rapides : la liste des notes est centrée sous le titre.",
+            },
+            Ligne {
+                genre: Genre::Corrige,
+                texte: "Une source de synchro dont le code du téléphone ou la phrase du dossier \
+                        manque n’est plus en erreur : « Saisir le code… » ou « Saisir la phrase… » \
+                        les redemande, sans retirer la source.",
+            },
+        ],
+    },
+    Entree {
+        version: "0.1.0",
+        date: "19 décembre 2026",
+        lignes: &[
+            Ligne {
+                genre: Genre::Nouveau,
+                texte: "Première version de 36Note pour Windows, compagnon de 36Note sur le téléphone : \
                     deux raccourcis, « 36Note » pour la vue complète et « 36Note Rapide » pour les \
                     notes rapides.",
-        },
-        Ligne {
-            genre: Genre::Nouveau,
-            texte: "Les deux icônes de la barre de titre font passer d’une vue à l’autre ; chacune \
+            },
+            Ligne {
+                genre: Genre::Nouveau,
+                texte: "Les deux icônes de la barre de titre font passer d’une vue à l’autre ; chacune \
                     retrouve sa taille et sa place.",
-        },
-        Ligne {
-            genre: Genre::Nouveau,
-            texte: "Chaque vue a son thème de couleurs : Sombre, Clair, Nuit bleue ou Sépia.",
-        },
-        Ligne {
-            genre: Genre::Nouveau,
-            texte: "Synchronisation avec le téléphone (36Note Android 1.26) ou par un dossier \
+            },
+            Ligne {
+                genre: Genre::Nouveau,
+                texte: "Chaque vue a son thème de couleurs : Sombre, Clair, Nuit bleue ou Sépia.",
+            },
+            Ligne {
+                genre: Genre::Nouveau,
+                texte: "Synchronisation avec le téléphone (36Note Android 1.26) ou par un dossier \
                     chiffré ; chaque source porte le nom qu’on lui donne, renommable.",
-        },
-        Ligne {
-            genre: Genre::Nouveau,
-            texte: "Zoom du texte par crans réguliers, de 50 à 300 %, avec une barre de zoom en \
+            },
+            Ligne {
+                genre: Genre::Nouveau,
+                texte: "Zoom du texte par crans réguliers, de 50 à 300 %, avec une barre de zoom en \
                     bas de la fenêtre.",
-        },
-        Ligne {
-            genre: Genre::Nouveau,
-            texte: "Dans la vue complète, les images s’agrandissent ou rétrécissent aux poignées \
+            },
+            Ligne {
+                genre: Genre::Nouveau,
+                texte: "Dans la vue complète, les images s’agrandissent ou rétrécissent aux poignées \
                     et se déplacent à la souris.",
-        },
-        Ligne {
-            genre: Genre::Nouveau,
-            texte: "Fichier > « Dossier des notes… » : vos notes peuvent vivre dans le dossier de \
+            },
+            Ligne {
+                genre: Genre::Nouveau,
+                texte: "Fichier > « Dossier des notes… » : vos notes peuvent vivre dans le dossier de \
                     votre choix.",
-        },
-    ],
-}];
+            },
+        ],
+    },
+];
 
 /// Version de l'application en cours.
 pub const VERSION_COURANTE: &str = env!("CARGO_PKG_VERSION");

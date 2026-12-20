@@ -11,6 +11,7 @@
 //!   « Modifié » (texte en attente), « Erreur d'enregistrement », « Protégée — verrouillée ».
 //! - Note active modifiée par l'IA (FR-047) : « modifiée par l'IA il y a 2 min » à gauche,
 //!   cliquable vers la ligne du journal (`afficher` rend vrai au clic).
+//! - Version portable (FR-131) : « portable » entre le zoom et l'état.
 //! - Tout à droite, le réglage du zoom du texte (`zoom::curseur`, FR-123) : « − », curseur,
 //!   « + », pourcentage (clic = 100 %).
 //! - Historique d'annulation remis à zéro (texte remplacé de l'extérieur, FR-041) : « Historique
@@ -131,6 +132,11 @@ pub fn texte_droite(infos: &Infos) -> String {
     t
 }
 
+/// Mention de la version portable (FR-131), affichée entre le zoom et l'état.
+pub fn mention_portable(portable: bool) -> Option<&'static str> {
+    portable.then_some(crate::portable::MENTION)
+}
+
 /// Dessine la barre en bas de la fenêtre ; rend vrai si la mention « modifiée par l'IA » a été
 /// cliquée.
 pub fn afficher(ctx: &egui::Context, theme: &Theme, infos: &Infos) -> bool {
@@ -156,6 +162,15 @@ pub fn afficher(ctx: &egui::Context, theme: &Theme, infos: &Infos) -> bool {
                         // Réglage du zoom du texte, tout à droite (FR-123).
                         crate::zoom::curseur(ui, theme, TAILLE_TEXTE, crate::zoom::LARGEUR_RAPIDE);
                         ui.add_space(12.0);
+                        if let Some(mention) = mention_portable(crate::portable::ACTIF) {
+                            ui.label(
+                                RichText::new(mention)
+                                    .font(police.clone())
+                                    .color(theme.texte_attenue),
+                            )
+                            .on_hover_text(crate::portable::EXPLICATION);
+                            ui.add_space(12.0);
+                        }
                         let couleur = match infos.etat {
                             Some(EtatNote::Erreur) => theme.erreur,
                             _ => theme.texte_secondaire,
@@ -210,6 +225,12 @@ pub fn afficher(ctx: &egui::Context, theme: &Theme, infos: &Infos) -> bool {
 mod tests {
     use super::*;
     use note36_core::rapide::blocs_depuis_texte;
+
+    #[test]
+    fn mention_de_la_version_portable() {
+        assert_eq!(mention_portable(true), Some("portable"));
+        assert_eq!(mention_portable(false), None);
+    }
 
     fn doc(texte: &str) -> Document {
         Document::depuis_blocs(blocs_depuis_texte(texte))

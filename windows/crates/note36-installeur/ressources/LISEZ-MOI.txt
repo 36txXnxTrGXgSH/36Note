@@ -1,0 +1,50 @@
+﻿36Note pour Windows
+===================
+
+Notes chiffrées : vue complète (portefeuilles) et notes rapides, compatibles avec 36Note
+Android.
+
+Ce dossier
+----------
+  36note.exe        l'application
+  36note-mcp.exe    le connecteur pour IA locales (lancé par le client IA, pas à la main)
+  desinstaller.exe  la désinstallation (aussi depuis « Applications installées »)
+  LISEZ-MOI.txt     ce fichier
+
+Ces fichiers ont été posés par 36Note-Setup.exe, pour cet utilisateur seulement, sans droits
+d'administrateur. Les raccourcis « 36Note » (vue complète) et « 36Note Rapide » (notes
+rapides) sont dans le menu Démarrer, et sur le bureau si la case était cochée.
+
+Mettre à jour
+-------------
+Fermez 36Note (et le client IA qui utilise le connecteur), puis lancez le nouveau
+36Note-Setup.exe. Les programmes sont remplacés d'un coup ; les notes ne sont pas touchées.
+Tant que 36Note ou le connecteur tourne, la mise à jour est refusée et rien n'est changé.
+
+Désinstaller
+------------
+Paramètres > Applications > Applications installées > 36Note > Désinstaller (ou
+desinstaller.exe de ce dossier). Les programmes, les raccourcis et l'entrée sont retirés.
+
+VOS NOTES SONT TOUJOURS CONSERVÉES : elles sont dans le dossier des notes choisi (par défaut
+%APPDATA%\36Note), que la désinstallation ne touche jamais. Pour les effacer aussi, supprimez ce
+dossier vous-même, après en avoir gardé une copie si besoin.
+
+Où sont mes notes ?
+-------------------
+Dans le dossier des notes choisi ; par défaut %APPDATA%\36Note (tapez-le dans la barre
+d'adresse de l'Explorateur). Les notes protégées par un mot de passe y restent chiffrées. Pour
+voir ou changer ce dossier : Fichier > « Dossier des notes... » (dans les deux vues).
+
+Avertissement de Windows (SmartScreen)
+--------------------------------------
+36Note n'est pas signé. Au premier lancement de 36Note-Setup.exe, Windows peut afficher
+« Windows a protégé votre ordinateur » : cliquez sur « Informations complémentaires », puis
+« Exécuter quand même », si le fichier vient bien de la page de version de 36Note. Vérifiez au
+besoin son empreinte SHA-256, publiée dans cette page.
+
+Connecteur IA
+-------------
+36note-mcp.exe sert vos notes à une IA locale (LM Studio, Claude Desktop, client MCP...). Le
+réglage à coller dans le client est décrit par :
+  "%LOCALAPPDATA%\Programs\36Note\36note-mcp.exe" --aide

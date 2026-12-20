@@ -10,6 +10,11 @@ publish.workspace = true
 name = "36note"
 path = "src/main.rs"
 
+[features]
+# Version portable (D-056, FR-131) : données dans « 36Note-donnees » à côté de l'exe, rien dans
+# le profil ; publiée sous le nom « 36Note-Portable-<version>.exe ».
+portable = []
+
 [dependencies]
 note36-core.workspace = true
 note36-sync.workspace = true

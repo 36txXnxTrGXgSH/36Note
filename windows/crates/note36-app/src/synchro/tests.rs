@@ -604,14 +604,14 @@ fn telephone_code_et_adresse_verifies() {
             .contains("injoignable")
     );
     assert_eq!(registre::lire_sources(magasin).unwrap().len(), 1);
-    // Une source téléphone sans jeton : non appairée.
+    // Une source téléphone sans jeton : son code est à saisir (D-057).
     let mut source = Source::nouvelle(TYPE_TELEPHONE, "Téléphone");
     source.adresse = Some(sources::adresse_cable());
     assert_eq!(sources::libelle(&source), "Téléphone · câble USB");
-    assert!(matches!(
+    assert_eq!(
         sources::verifier(magasin, secrets.as_ref(), &source),
-        EtatSource::Erreur(_)
-    ));
+        EtatSource::SecretASaisir("Code du téléphone à saisir".into())
+    );
     source.adresse = Some("192.168.1.20:8037".into());
     assert_eq!(sources::libelle(&source), "Téléphone · Wi-Fi");
 }
@@ -771,6 +771,21 @@ fn resume_de_l_etat() {
             2,
             false,
             &bilans(vec![faite(0, 0), BilanFond::Erreur("x".into())]),
+            false
+        ),
+        Resume::Erreur
+    );
+    // D-057 : une source dont le code ou la phrase est à saisir.
+    let a_saisir = || BilanFond::SecretASaisir("Phrase du dossier à saisir".into());
+    assert_eq!(
+        Resume::de(2, false, &bilans(vec![faite(0, 0), a_saisir()]), false).libelle(),
+        "Code ou phrase à saisir"
+    );
+    assert_eq!(
+        Resume::de(
+            2,
+            false,
+            &bilans(vec![a_saisir(), BilanFond::Erreur("x".into())]),
             false
         ),
         Resume::Erreur
@@ -1584,4 +1599,217 @@ fn fr128_revue_nom_appareil_du_pont() {
             .count(),
         40
     );
+}
+
+// --- Version portable : secrets en mémoire, à ressaisir à chaque lancement (D-057) ---
+
+/// D-057 : la version portable relancée ne connaît plus la phrase du dossier partagé. La source
+/// reste déclarée, sans erreur obscure : la tâche de fond ne tente rien et dit « Code ou phrase à
+/// saisir » ; la phrase ressaisie (vérifiée) est rangée sous le même identifiant, registre et
+/// bases gardés, et la synchronisation reprend sans repartir de zéro.
+#[test]
+fn d057_relance_portable_phrase_a_ressaisir_source_et_bases_gardees() {
+    let banc = Banc::nouveau();
+    let magasin = &banc.contexte.magasin;
+    let partage = banc.racine.join("partage");
+    // Première séance : dossier ajouté, une note synchronisée.
+    let premiere = secrets();
+    let source = sources::ajouter_dossier(
+        magasin,
+        premiere.as_ref(),
+        "Clé",
+        partage.to_str().unwrap(),
+        "phrase inventée",
+        "phrase inventée",
+    )
+    .unwrap();
+    banc.poser(vec![note("n1", &["du PC"], 1)]);
+    assert!(matches!(
+        fond::passer_source(magasin, Arc::clone(&premiere), &source, true),
+        BilanFond::Faite { appliques: 1, .. }
+    ));
+    let registre_avant = registre::lire_registre(magasin, &source.id).unwrap();
+    assert!(registre::lire_base(magasin, &source.id, "n1").unwrap().is_some());
+    let sources_avant = registre::lire_sources(magasin).unwrap();
+
+    // Relance : coffre de secrets neuf (SecretsEnMemoire, comme `portable::secrets(true)`).
+    let seance = secrets();
+    let attendu = EtatSource::SecretASaisir("Phrase du dossier à saisir".into());
+    assert_eq!(sources::verifier(magasin, seance.as_ref(), &source), attendu);
+    let bilan = fond::passer_source(magasin, Arc::clone(&seance), &source, true);
+    assert_eq!(
+        bilan,
+        BilanFond::SecretASaisir("Phrase du dossier à saisir".into())
+    );
+    assert_eq!(bilan.etat(), attendu);
+    let bilans: BTreeMap<String, BilanFond> = [(source.id.clone(), bilan)].into();
+    assert_eq!(Resume::de(1, false, &bilans, false), Resume::SecretASaisir);
+    assert_eq!(registre::lire_sources(magasin).unwrap(), sources_avant);
+    assert_eq!(
+        registre::lire_registre(magasin, &source.id).unwrap(),
+        registre_avant
+    );
+
+    // Mauvaise phrase : refusée, rien de retenu.
+    let erreur = sources::ressaisir(seance.as_ref(), &source, "mauvaise").unwrap_err();
+    assert!(erreur.contains("incorrecte"), "{erreur}");
+    assert!(seance.lire(&cle_phrase(&source.id)).unwrap().is_none());
+    // Dossier débranché : refusé, rien de retenu.
+    let mut ailleurs = source.clone();
+    ailleurs.chemin = Some(banc.racine.join("absent").to_string_lossy().into_owned());
+    let erreur = sources::ressaisir(seance.as_ref(), &ailleurs, "phrase inventée").unwrap_err();
+    assert!(erreur.contains("rien n’a été fait"), "{erreur}");
+    assert!(seance.lire(&cle_phrase(&source.id)).unwrap().is_none());
+
+    // Bonne phrase : même source, même registre, la synchronisation reprend (rien à refaire).
+    let message = sources::ressaisir(seance.as_ref(), &source, "phrase inventée").unwrap();
+    assert_eq!(message, "Source reconnectée\u{a0}: Dossier · Clé");
+    assert_eq!(
+        sources::verifier(magasin, seance.as_ref(), &source),
+        EtatSource::Connectee
+    );
+    assert_eq!(registre::lire_sources(magasin).unwrap(), sources_avant);
+    assert_eq!(
+        registre::lire_registre(magasin, &source.id).unwrap(),
+        registre_avant
+    );
+    assert_eq!(
+        fond::passer_source(magasin, Arc::clone(&seance), &source, true),
+        BilanFond::Faite {
+            appliques: 0,
+            conflits: 0,
+            a_revoir: 0,
+            suppressions_retenues: 0,
+            refuses: 0
+        }
+    );
+}
+
+/// D-057 : le téléphone relancé sans jeton demande son code ; un code mal formé ou un pont
+/// injoignable ne retiennent rien et ne créent aucune source.
+#[test]
+fn d057_telephone_sans_jeton_code_a_ressaisir() {
+    let banc = Banc::nouveau();
+    let magasin = &banc.contexte.magasin;
+    let seance = secrets();
+    let mut source = Source::nouvelle(TYPE_TELEPHONE, "Tablette");
+    source.adresse = Some("127.0.0.1:1".into());
+    registre::ajouter_source(magasin, source.clone()).unwrap();
+    let nombre = registre::lire_sources(magasin).unwrap().len();
+    assert_eq!(
+        fond::passer_source(magasin, Arc::clone(&seance), &source, true),
+        BilanFond::SecretASaisir("Code du téléphone à saisir".into())
+    );
+    assert_eq!(
+        sources::ressaisir(seance.as_ref(), &source, "12a456").unwrap_err(),
+        "Le code affiché sur le téléphone a six chiffres"
+    );
+    let erreur = sources::ressaisir(seance.as_ref(), &source, "123456").unwrap_err();
+    assert!(erreur.contains("injoignable"), "{erreur}");
+    assert!(
+        seance
+            .lire(&note36_sync::secrets::cle_jeton(&source.id))
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(registre::lire_sources(magasin).unwrap().len(), nombre);
+}
+
+/// D-057 : la fenêtre « Sources » de la version portable dit que jeton et phrase ne sont pas
+/// retenus (rien dans la version normale) ; la carte d'une source sans phrase propose « Saisir
+/// la phrase… », qui ouvre le champ.
+#[test]
+fn d057_fenetre_des_sources_avis_portable_et_saisie() {
+    let banc = Banc::nouveau();
+    let magasin = &banc.contexte.magasin;
+    let partage = banc.racine.join("partage");
+    sources::ajouter_dossier(
+        magasin,
+        secrets().as_ref(),
+        "Clé",
+        partage.to_str().unwrap(),
+        "phrase inventée",
+        "phrase inventée",
+    )
+    .unwrap();
+    let id = registre::lire_sources(magasin)
+        .unwrap()
+        .into_iter()
+        .find(|s| s.genre == TYPE_DOSSIER)
+        .unwrap()
+        .id;
+    let avis = crate::portable::AVIS_SECRETS;
+    assert!(
+        avis.contains("jamais écrits") && avis.contains("À chaque lancement"),
+        "{avis}"
+    );
+    for portable in [false, true] {
+        let ctx = egui::Context::default();
+        let mut synchronisation = sources::Synchronisation::new(secrets());
+        synchronisation.definir_portable(portable);
+        synchronisation.ouvrir(Arc::clone(magasin), &ctx);
+        // Les vérifications tournent sur des fils : attendre la pastille de la source.
+        let debut = Instant::now();
+        let textes = loop {
+            let textes = image_sources_evenements(&ctx, &mut synchronisation, vec![]);
+            if textes.iter().any(|t| t == "Saisir la phrase…") {
+                break textes;
+            }
+            assert!(debut.elapsed() < Duration::from_secs(20), "{textes:?}");
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        let present = textes.iter().any(|t| t.starts_with("Version portable"));
+        assert_eq!(present, portable, "{textes:?}");
+        assert!(
+            textes.iter().any(|t| t == "Phrase du dossier à saisir"),
+            "{textes:?}"
+        );
+        synchronisation.commencer_ressaisie(&id);
+        let textes = image_sources_evenements(&ctx, &mut synchronisation, vec![]);
+        assert!(textes.iter().any(|t| t == "Phrase"), "{textes:?}");
+        assert!(textes.iter().any(|t| t == "Valider"), "{textes:?}");
+        assert!(!textes.iter().any(|t| t == "Saisir la phrase…"), "{textes:?}");
+    }
+}
+
+/// D-057 : le résumé « Code ou phrase à saisir » laissé par la tâche de fond s'efface dès que la
+/// vérification de la source réussit après la saisie (sans attendre le passage suivant).
+#[test]
+fn d057_resume_a_saisir_efface_apres_la_saisie() {
+    let banc = Banc::nouveau();
+    let magasin = &banc.contexte.magasin;
+    registre::retirer_source(magasin, &banc.contexte.source).unwrap();
+    let partage = banc.racine.join("partage");
+    let source = sources::ajouter_dossier(
+        magasin,
+        secrets().as_ref(),
+        "Clé",
+        partage.to_str().unwrap(),
+        "phrase inventée",
+        "phrase inventée",
+    )
+    .unwrap();
+    // Séance suivante : la phrase n'est plus connue.
+    let seance = secrets();
+    let ctx = egui::Context::default();
+    let theme = Prereglage::Sombre.theme(Mode::Complete);
+    let mut synchronisation = sources::Synchronisation::new(Arc::clone(&seance));
+    let debut = Instant::now();
+    while synchronisation.resume() != Resume::SecretASaisir {
+        synchronisation.tache_de_fond(Some(magasin), &ctx, &theme);
+        assert!(
+            debut.elapsed() < Duration::from_secs(20),
+            "{:?}",
+            synchronisation.resume()
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    sources::ressaisir(seance.as_ref(), &source, "phrase inventée").unwrap();
+    synchronisation.ouvrir(Arc::clone(magasin), &ctx);
+    let debut = Instant::now();
+    while synchronisation.resume() == Resume::SecretASaisir {
+        image_sources_evenements(&ctx, &mut synchronisation, vec![]);
+        assert!(debut.elapsed() < Duration::from_secs(20));
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }

@@ -470,3 +470,33 @@ Demande de l'utilisateur : un seul dépôt, avec le détail des deux application
 - Avant le commit : liens privés retirés, `target/` exclu, contrôle vie privée sur l'arbre
   entier (motif de `agents/maintien.md` point 6 : chemins du poste, nom et adresse du compte ;
   résultat vide).
+
+## D-056 (2026-12-19) — un installeur `.exe` et une version portable `.exe` (remplace la forme de D-012)
+Demande de l'utilisateur : « simplement un .exe et une version portable ».
+- **`36Note-Setup-<version>.exe`** : installeur d'un seul fichier, écrit en Rust (nouvelle crate
+  `note36-installeur`, `unsafe` toujours interdit), qui embarque `36note.exe` et `36note-mcp.exe`.
+  Il fait ce que fait `installer.ps1` aujourd'hui, sans PowerShell : copie dans
+  `%LOCALAPPDATA%\Programs\36Note` sans droits d'administrateur, raccourcis « 36Note » et
+  « 36Note Rapide » (menu Démarrer, bureau en option cochée), entrée dans « Applications
+  installées » (HKCU), désinstallation par le même exe copié en `desinstaller.exe`. Mise à jour
+  par-dessus : refuse tant que 36Note ou le connecteur tourne (message clair). Jamais touche aux
+  notes, ni à l'installation, ni à la désinstallation. Petite fenêtre egui, mêmes thème et
+  icône.
+- **`36Note-Portable-<version>.exe`** : un seul fichier, construit avec la fonction de
+  compilation `portable` de `note36-app` (pas de détection par le nom du fichier). Les notes,
+  réglages, journaux et état des fenêtres vivent dans `36Note-donnees\` **à côté de l'exe** ;
+  rien n'est écrit ailleurs (ni `%APPDATA%`, ni registre, ni raccourci), hors dossier temporaire.
+  `NOTE36_DONNEES` garde la priorité (essais). « Dossier des notes… » y est remplacé par une
+  explication. Le connecteur IA n'est pas dans la version portable (documenté).
+- Les pages de version portent ces deux `.exe` et leurs empreintes ; l'archive zip et les
+  scripts PowerShell ne sont plus publiés (les scripts restent dans le dépôt tant que
+  l'installeur `.exe` n'a pas repris tous leurs essais, puis sont retirés).
+- Toujours pas de signature de code : SmartScreen documenté.
+
+## D-057 (2026-12-20) — version portable : secrets en mémoire seulement
+En portable, le jeton d'appairage du pont et la phrase du dossier partagé restent **en mémoire**
+pour la session : à retaper (code à 6 chiffres, phrase) après chaque lancement. Une clé USB passe
+d'un PC à l'autre ; un secret dans un fichier à côté de l'exe serait lisible partout (D-011), et
+le Gestionnaire d'identification écrirait sur le PC hôte (D-056). Documenté dans le README et
+affiché dans la fenêtre « Sources » de la version portable. Les derniers dossiers des sélecteurs
+de fichiers natifs (registre, géré par Windows) sont une limite connue, documentée.

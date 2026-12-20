@@ -1,0 +1,28 @@
+[package]
+name = "note36-installeur"
+description = "Installeur de 36Note pour Windows en un seul exécutable : installe, met à jour et désinstalle 36Note pour l'utilisateur courant (FR-130, D-056)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# Publié sous le nom « 36Note-Setup-<version>.exe » ; copié dans le dossier installé sous le nom
+# « desinstaller.exe ». Les deux programmes embarqués : voir build.rs (NOTE36_BINAIRES).
+[[bin]]
+name = "36note-installeur"
+path = "src/main.rs"
+
+[dependencies]
+note36-core.workspace = true
+eframe.workspace = true
+egui.workspace = true
+thiserror.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-registry.workspace = true
+
+[build-dependencies]
+winresource.workspace = true
+
+[lints]
+workspace = true

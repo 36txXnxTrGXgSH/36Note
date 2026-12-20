@@ -129,16 +129,10 @@ fn erreurs_typees_par_statut() {
 
 #[test]
 fn injoignable_et_reponses_illisibles() {
-    // Port fermé : on réserve un port puis on le libère.
-    let port = TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
-    let client = ClientPont::avec_jeton(
-        AdressePont::analyser(&format!("127.0.0.1:{port}")).unwrap(),
-        JETON,
-    );
+    // Port fermé : le port 1, où rien n'écoute. (Un port réservé puis libéré pouvait être
+    // repris aussitôt par le faux pont d'un autre test lancé en parallèle : échec intermittent
+    // vu à la revue de FR-131.)
+    let client = ClientPont::avec_jeton(AdressePont::analyser("127.0.0.1:1").unwrap(), JETON);
     assert!(matches!(client.etat_sync(), Err(ErreurPont::Injoignable(_))));
 
     let pont = FauxPont::lancer(|requete| match requete.chemin.as_str() {

@@ -13,6 +13,8 @@ note36-ia   (binaire 36note-mcp)    serveur MCP stdio pour IA locales (cible PC 
 note36-sync                          empreintes, avis de suppression, conflits, mode fichier, pont
    │  └─ dépend de note36-core
 note36-core                          modèle compatible Android, chiffrement, stockage, échanges
+note36-installeur (binaire 36note-installeur, publié 36Note-Setup-<version>.exe)
+   └─ dépend de note36-core (repère du dossier des notes, version) ; embarque 36note et 36note-mcp
 ```
 
 ## Règles
@@ -254,6 +256,42 @@ note36-core                          modèle compatible Android, chiffrement, st
 - Lancement avec une `Alerte` : fenêtre « Dossier des notes introuvable » (Réessayer =
   redémarrage, Choisir le dossier…, Continuer avec le dossier par défaut, Quitter) ; un autre
   36Note en plein changement (exclusivité tenue) : rien n'est ouvert, fenêtre qui le dit.
+
+### `note36-app::portable` — version portable en un seul `.exe` (FR-131, D-056)
+- Fonction de compilation `portable` de `note36-app` (`portable::ACTIF`), jamais déduite du nom
+  du fichier ; publiée sous le nom `36Note-Portable-<version>.exe`.
+- `portable::resoudre(NOTE36_DONNEES, exe)` : la variable garde la priorité ; sinon
+  `<dossier de l'exe>\36Note-donnees`, créé au premier lancement, avec un essai d'écriture
+  (fichier `.essai-ecriture-<pid>` aussitôt effacé). `APPDATA` n'est pas lu, le repère
+  `emplacement.json` (D-051) n'est ni lu ni écrit, `Emplacement::resoudre` n'est jamais appelé
+  (il peut achever un changement interrompu dans le profil).
+- `dossier_notes::Demarrage::portable` : origine `Variable` ou `ParDefaut`, aucun dossier par
+  défaut ni bilan. Dossier inutilisable (CD, dossier protégé) : aucun magasin, fenêtre du
+  lancement `Avis::Portable` (« Continuer sans enregistrer » / « Quitter »).
+- `Demarrage::dossier_interface` : en portable, l'état des fenêtres d'eframe
+  (`NativeOptions::persistence_path`) va **toujours** dans `36Note-donnees`, même inutilisable :
+  sans chemin, eframe se rabattrait sur `%APPDATA%\36Note\data`, trouvé par
+  `SHGetKnownFolderPath` et non par la variable (un profil factice ne le détournerait pas).
+- Fichier > « Dossier des notes… » : explication (`portable::EXPLICATION`) et « Fermer » à la
+  place du changement de dossier ; origine « version portable ».
+- Secrets de la synchronisation (`portable::secrets`) : `SecretsEnMemoire` pour la séance,
+  jamais le Gestionnaire d'identification (D-011 interdit le fichier, D-056 tout écrit hors de
+  `36Note-donnees`). Le connecteur IA n'est pas dans la version portable.
+- D-057 (revue de FR-131) : la fenêtre « Sources » affiche `portable::AVIS_SECRETS`. Une source
+  dont le secret manque (portable relancée, entrée effacée du Gestionnaire) reste déclarée :
+  `sources::secret_connu` faux → pastille orange `EtatSource::SecretASaisir` (« Code du
+  téléphone à saisir » / « Phrase du dossier à saisir »), tâche de fond `BilanFond::SecretASaisir`
+  sans rien tenter, résumé « Code ou phrase à saisir » ; « Saisir le code… » / « Saisir la
+  phrase… » sur la carte → `sources::ressaisir` (nouvel appairage, ou phrase vérifiée par
+  `DossierSync::ouvrir`), secret rangé sous le **même identifiant** : registre et bases gardés
+  (retirer puis rajouter la source les effacerait, FR-076). Le bilan « à saisir » de la tâche
+  de fond tombe dès qu'une vérification de la source ne le donne plus.
+- « portable » : version des Paramètres (`portable::libelle_version`), barre d'état du mode
+  rapide (`barre_etat::mention_portable`), `--version` (« 36note <version> portable »).
+- Essai de bout en bout `crates/note36-app/tests/portable.rs` (seulement avec
+  `--features note36-app/portable`) : exe copié dans un dossier temporaire, profil factice
+  (`APPDATA`, `LOCALAPPDATA`, `USERPROFILE`), deux vues lancées, liste des fichiers créés ;
+  dossier en lecture seule ; dossier par défaut d'eframe seulement regardé (date), jamais ouvert.
 
 ### `note36-app` — barre de titre personnalisée (FR-019)
 - Fenêtre sans cadre (`with_decorations(false)`, D-014). winit garde les styles `WS_CAPTION`,
@@ -1400,6 +1438,54 @@ Protection par mot de passe : `setLock`, `removeLock`, `moveItem`, `unlock`, `re
   `essais/essais-installation.ps1` installe, met à jour et désinstalle dans un dossier
   temporaire (`-SansInscription`, `%APPDATA%` redirigé vers des notes inventées dont l'empreinte
   est vérifiée à chaque étape).
+
+### `note36-installeur` — installeur en un seul `.exe` (FR-130, D-056)
+- Binaire `36note-installeur`, publié `36Note-Setup-<version>.exe`, copié dans le dossier
+  installé en `desinstaller.exe` (le même exe, `--desinstaller`). Reprend tout `installer.ps1`
+  et `desinstaller.ps1` (mêmes garde-fous, même témoin `.36note-installation`, qui reconnaît
+  aussi une installation faite par les scripts ; à la mise à jour, leurs `desinstaller.ps1` et
+  `commun.ps1` sont retirés). Sans `unsafe`, sans PowerShell ni COM.
+- `build.rs` : variable de construction `NOTE36_BINAIRES` (dossier des deux exe release) →
+  copie dans `OUT_DIR` et `cfg(binaires_embarques)` ; `charge.rs` les inclut par
+  `include_bytes!`. Sans elle (développement, `cargo test`), l'installeur compile et refuse
+  d'installer en le disant. Ressources : l'icône carnet (`note36-app/ressources/dessin_icones.rs`,
+  inclus par `#[path]`, comme l'application), version en français, manifeste `asInvoker`.
+- `cibles.rs` : **seul point** qui sait où écrire — `Cibles { programmes, menu_demarrer,
+  bureau, temporaire, cle_registre, notes, essai }`. Réel : `%LOCALAPPDATA%\Programs\36Note`,
+  menu et bureau lus dans `User Shell Folders` (développés), clé
+  `HKCU\…\Uninstall\36Note`. **Profil d'essai** (`NOTE36_ESSAI_PROFIL=<racine>`) :
+  `LOCALAPPDATA`, `APPDATA`, `USERPROFILE`, `TEMP` obligatoirement sous la racine, menu et
+  bureau à leur place par défaut dans ce profil, clé `HKCU\Software\36Note-essais\<NOTE36_ESSAI_REGISTRE>\…`,
+  `NOTE36_ESSAI_CHARGE` (programmes d'un dossier), `NOTE36_ESSAI_ECHEC_AVANT_ECHANGE` ; une
+  variable d'essai sans profil est refusée. Dossiers des notes protégés : `%APPDATA%\36Note`,
+  `NOTE36_DONNEES`, dossier du repère (`lire_repere` du cœur, lecture seule : jamais
+  `Emplacement::resoudre`, qui peut renommer).
+- `installation.rs` : `installer` (refus si un dossier touche aux notes, `.nouveau`/`.ancien`
+  compris ; refus si un programme du dossier tourne ; `36Note.nouveau` préparé en entier puis
+  échange par deux renommages, retour arrière, réparation d'une coupure ; raccourcis ; entrée) ;
+  `desinstaller` (témoin exigé, raccourcis qui visent le dossier seulement, entrée si elle
+  désigne ce dossier, fichiers de la liste, dossier s'il est vide ; le désinstalleur qui tourne
+  ne peut pas s'effacer : il est déplacé dans le dossier temporaire et `purger_temporaires`
+  l'efface au lancement suivant). Bilans en phrases françaises (fenêtre et mode silencieux).
+- `verrous.rs` : un programme tourne si son exe refuse l'ouverture en écriture (violation de
+  partage 32/33) ; rien n'est écrit. `36note.presence` (D-053) n'est pas employé : il vit dans
+  le dossier des notes.
+- `raccourci.rs` : `.lnk` en Rust pur d'après [MS-SHLLINK] — `LinkTargetIDList` (poste de
+  travail, volume, éléments de fichier avec bloc `0xBEEF0004` v3 portant le nom Unicode : c'est
+  d'elle que le shell tire la cible), `LinkInfo` ANSI + Unicode, chaînes Unicode, index d'icône
+  dans l'en-tête ; relecture de la cible, y compris des raccourcis de `WScript.Shell`.
+- `registre.rs` : trait `Registre` (`RegistreWindows` par `windows-registry`, API sûre ;
+  `RegistreMemoire` pour les tests) ; `Entree::pour` (nom, version, éditeur, emplacement,
+  icône, `UninstallString`/`QuietUninstallString` vers `desinstaller.exe`, `NoModify`,
+  `NoRepair`, `EstimatedSize`).
+- `fenetre.rs` (eframe, thème Sombre de `theme.rs`, rien de mémorisé : `persist_window`
+  faux, mémoire d'egui non gardée, `persistence_path` jamais écrit) ; `arguments.rs`
+  (`--silencieux`, `--sans-bureau`, `--desinstaller`, `--version`, `--aide` ; inconnu → code 2).
+- Essais : unitaires (profil factice, registre en mémoire, copies de `PING.EXE` pour « 36Note
+  ouvert ») ; `tests/profil_factice.rs` lance l'exe de développement dans un profil factice
+  avec une clé d'essai retirée à la fin ; `installation/essais/essais-installeur-exe.ps1`
+  essaie l'installeur publié (raccourcis relus par `WScript.Shell`, vraie installation vérifiée
+  inchangée).
 
 ### `note36-core::rapide` — dossier des notes rapides (FR-028)
 - Un **dossier ordinaire** à la racine ; `config.json` garde son id (`dossierRapideId`) et son

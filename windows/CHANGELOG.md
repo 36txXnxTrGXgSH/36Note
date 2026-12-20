@@ -5,6 +5,19 @@ Tenu par l'agent Package, version par version, en français et du point de vue d
 Chaque version reprend les lignes de son entrée dans `crates/note36-app/src/nouveautes.rs`
 (fenêtre « Nouveautés » de l'application) : les deux sont modifiés ensemble.
 
+## 0.1.1 — 20 décembre 2026
+
+- **Nouveau** : installation par un seul fichier, 36Note-Setup-0.1.1.exe : il pose 36Note, ses
+  raccourcis et son entrée dans « Applications installées », d’où il se désinstalle. Une
+  installation faite avec l’archive de la version 0.1.0 est mise à jour par-dessus.
+- **Nouveau** : version portable en un seul fichier, 36Note-Portable-0.1.1.exe : les notes
+  vivent à côté du programme, dans 36Note-donnees ; le code du téléphone et la phrase du
+  dossier partagé sont à retaper à chaque lancement.
+- **Amélioré** : accueil des notes rapides : la liste des notes est centrée sous le titre.
+- **Corrigé** : une source de synchro dont le code du téléphone ou la phrase du dossier manque
+  n’est plus en erreur : « Saisir le code… » ou « Saisir la phrase… » les redemande, sans
+  retirer la source.
+
 ## 0.1.0 — 19 décembre 2026
 
 - **Nouveau** : première version de 36Note pour Windows, compagnon de 36Note sur le téléphone :

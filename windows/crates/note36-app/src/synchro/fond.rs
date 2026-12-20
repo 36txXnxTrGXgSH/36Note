@@ -41,6 +41,9 @@ pub enum BilanFond {
         refuses: usize,
     },
     Erreur(String),
+    /// Jeton ou phrase inconnus de cette séance (version portable relancée, D-057) : rien n'a
+    /// été tenté ; ce qu'il faut saisir.
+    SecretASaisir(String),
 }
 
 impl BilanFond {
@@ -63,6 +66,7 @@ impl BilanFond {
             BilanFond::NonBranchee => EtatSource::NonBranchee,
             BilanFond::Faite { .. } => EtatSource::Connectee,
             BilanFond::Erreur(raison) => EtatSource::Erreur(raison.clone()),
+            BilanFond::SecretASaisir(texte) => EtatSource::SecretASaisir(texte.clone()),
         }
     }
 }
@@ -141,8 +145,10 @@ pub fn passer_source(
     source: &Source,
     copier: bool,
 ) -> BilanFond {
-    if sources::verifier(magasin, secrets.as_ref(), source) == EtatSource::NonBranchee {
-        return BilanFond::NonBranchee;
+    match sources::verifier(magasin, secrets.as_ref(), source) {
+        EtatSource::NonBranchee => return BilanFond::NonBranchee,
+        EtatSource::SecretASaisir(texte) => return BilanFond::SecretASaisir(texte),
+        _ => {}
     }
     let mut connexion = match sources::connexion(magasin, secrets.as_ref(), source) {
         Ok(connexion) => connexion,
@@ -265,6 +271,8 @@ pub enum Resume {
     ARevoir(usize),
     HorsLigne,
     Erreur,
+    /// Une source attend son code ou sa phrase (version portable relancée, D-057).
+    SecretASaisir,
     /// Rien à signaler, mais une source n'a encore jamais été synchronisée (FR-128).
     JamaisSynchronise,
 }
@@ -301,6 +309,9 @@ impl Resume {
         if bilans.values().any(|b| matches!(b, BilanFond::Erreur(_))) {
             return Resume::Erreur;
         }
+        if bilans.values().any(|b| matches!(b, BilanFond::SecretASaisir(_))) {
+            return Resume::SecretASaisir;
+        }
         if !bilans.is_empty() && bilans.values().all(|b| *b == BilanFond::NonBranchee) {
             return Resume::HorsLigne;
         }
@@ -319,6 +330,7 @@ impl Resume {
             Resume::ARevoir(n) => format!("À revoir ({n})"),
             Resume::HorsLigne => "Hors ligne".into(),
             Resume::Erreur => "Erreur de synchronisation".into(),
+            Resume::SecretASaisir => "Code ou phrase à saisir".into(),
             Resume::JamaisSynchronise => "Jamais synchronisé".into(),
         }
     }

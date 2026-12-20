@@ -2,7 +2,10 @@
 //! leur état, la dernière synchronisation, l'ajout, le retrait et « Synchroniser ».
 //!
 //! Les secrets (jeton du pont, phrase du dossier) vont au Gestionnaire d'identification de
-//! Windows (D-011), jamais dans un fichier. `adb forward` ne part que d'un clic sur son bouton.
+//! Windows (D-011), jamais dans un fichier ; dans la version portable, en mémoire pour la séance
+//! (D-057). Une source dont le secret manque (version portable relancée, entrée effacée du
+//! Gestionnaire) reste déclarée : sa carte demande le code ou la phrase (`ressaisir`), sous le
+//! même identifiant, registre et bases gardés. `adb forward` ne part que d'un clic sur son bouton.
 //! Tout ce qui attend (réseau, dérivation de la phrase, `adb`) tourne sur un fil.
 
 use std::collections::BTreeMap;
@@ -24,7 +27,7 @@ use note36_sync::secrets::{self, Secrets};
 use note36_sync::synchro_dossier::{CacheDossier, ouvrir_si_branche};
 
 use super::execution::{Connexion, Contexte};
-use super::fond::{Fond, Resume};
+use super::fond::{BilanFond, Fond, Resume};
 use super::indicateur::{self, Indicateur};
 use super::{EcranSynchro, date_courte};
 use crate::theme::Theme;
@@ -49,6 +52,9 @@ pub enum EtatSource {
     NonBranchee,
     /// Rouge, avec la raison.
     Erreur(String),
+    /// Orange : jeton ou phrase inconnus de cette séance (version portable relancée, D-057),
+    /// avec ce qu'il faut saisir ([`a_saisir`]).
+    SecretASaisir(String),
 }
 
 impl EtatSource {
@@ -58,7 +64,7 @@ impl EtatSource {
             EtatSource::Verification => "Vérification…".into(),
             EtatSource::Connectee => "Connectée".into(),
             EtatSource::NonBranchee => "Non branchée".into(),
-            EtatSource::Erreur(raison) => raison.clone(),
+            EtatSource::Erreur(raison) | EtatSource::SecretASaisir(raison) => raison.clone(),
         }
     }
 
@@ -66,6 +72,7 @@ impl EtatSource {
         match self {
             EtatSource::Connectee => theme.succes,
             EtatSource::Erreur(_) => theme.erreur,
+            EtatSource::SecretASaisir(_) => theme.avertissement,
             _ => theme.texte_attenue,
         }
     }
@@ -75,19 +82,23 @@ impl EtatSource {
 /// « Dossier · OneDrive ».
 pub fn libelle(source: &Source) -> String {
     if source.genre == TYPE_TELEPHONE {
-        let cable = source
-            .adresse
-            .as_deref()
-            .and_then(|a| AdressePont::analyser(a).ok())
-            .is_some_and(|a| a.socket().ip().is_loopback());
         format!(
             "{} · {}",
             nom_distant(source),
-            if cable { "câble USB" } else { "Wi-Fi" }
+            if par_cable(source) { "câble USB" } else { "Wi-Fi" }
         )
     } else {
         format!("Dossier · {}", nom_distant(source))
     }
+}
+
+/// Téléphone joint par le câble USB (adresse locale, après `adb forward`).
+fn par_cable(source: &Source) -> bool {
+    source
+        .adresse
+        .as_deref()
+        .and_then(|a| AdressePont::analyser(a).ok())
+        .is_some_and(|a| a.socket().ip().is_loopback())
 }
 
 /// Nom affiché dans l'écran de synchronisation et la barre d'état : le nom saisi à l'ajout
@@ -99,6 +110,64 @@ pub fn nom_distant(source: &Source) -> String {
         "Dossier partagé"
     };
     nom_ou(&source.nom, defaut)
+}
+
+/// Le secret de la source (jeton du pont, phrase du dossier) est-il connu de cette séance ?
+pub fn secret_connu(secrets: &dyn Secrets, source: &Source) -> bool {
+    let cle = if source.genre == TYPE_TELEPHONE {
+        secrets::cle_jeton(&source.id)
+    } else {
+        secrets::cle_phrase(&source.id)
+    };
+    matches!(secrets.lire(&cle), Ok(Some(_)))
+}
+
+/// Ce que la carte d'une source sans secret demande (D-057).
+pub fn a_saisir(source: &Source) -> String {
+    if source.genre == TYPE_TELEPHONE {
+        "Code du téléphone à saisir".into()
+    } else {
+        "Phrase du dossier à saisir".into()
+    }
+}
+
+/// Redonne son secret à une source déjà déclarée (bloquant : à appeler sur un fil) : nouvel
+/// appairage avec le code à six chiffres (téléphone) ou phrase vérifiée sur le dossier. Le
+/// secret est rangé sous le **même identifiant** : la source, son registre et ses bases restent
+/// (retirer puis rajouter la source effacerait ses bases, FR-076). Rien n'est retenu en cas
+/// d'échec. Rend le message à afficher.
+pub fn ressaisir(secrets: &dyn Secrets, source: &Source, saisie: &str) -> Result<String, String> {
+    match source.genre.as_str() {
+        TYPE_TELEPHONE => {
+            let code = saisie.trim();
+            if code.len() != 6 || !code.bytes().all(|o| o.is_ascii_digit()) {
+                return Err("Le code affiché sur le téléphone a six chiffres".into());
+            }
+            let texte = source.adresse.clone().unwrap_or_else(adresse_cable);
+            let adresse = AdressePont::analyser(&texte).map_err(|e| e.to_string())?;
+            let mut client = ClientPont::new(adresse);
+            client.appairer(code).map_err(|e| e.to_string())?;
+            let jeton = client.jeton().ok_or("le pont n’a pas donné de jeton")?;
+            secrets
+                .ecrire(&secrets::cle_jeton(&source.id), jeton)
+                .map_err(|e| e.to_string())?;
+        }
+        TYPE_DOSSIER => {
+            let chemin = source.chemin.as_deref().ok_or("chemin du dossier absent")?;
+            if !Path::new(chemin).is_dir() {
+                return Err(
+                    "Le dossier n’est pas accessible (clé USB débranchée, lecteur réseau absent) : rien n’a été fait"
+                        .into(),
+                );
+            }
+            DossierSync::ouvrir(chemin, saisie).map_err(|e| e.to_string())?;
+            secrets
+                .ecrire(&secrets::cle_phrase(&source.id), saisie)
+                .map_err(|e| e.to_string())?;
+        }
+        autre => return Err(format!("type de source inconnu : {autre}")),
+    }
+    Ok(format!("Source reconnectée : {}", libelle(source)))
 }
 
 /// Ouvre l'autre côté d'une source déclarée (bloquant : à appeler sur un fil).
@@ -120,7 +189,7 @@ pub fn connexion(magasin: &Magasin, secrets: &dyn Secrets, source: &Source) -> R
             let phrase = secrets
                 .lire(&secrets::cle_phrase(&source.id))
                 .map_err(|e| e.to_string())?
-                .ok_or("phrase de synchronisation absente : retirez puis ajoutez de nouveau le dossier")?;
+                .ok_or("phrase du dossier à saisir : « Saisir la phrase… » dans les sources")?;
             let dossier = ouvrir_si_branche(Path::new(chemin), &phrase)
                 .map_err(|e| e.to_string())?
                 .ok_or_else(|| {
@@ -153,6 +222,9 @@ pub fn verifier_avec_appareil(
 ) -> (EtatSource, Option<String>) {
     if source.genre == TYPE_DOSSIER && !source.chemin.as_deref().is_some_and(|c| Path::new(c).is_dir()) {
         return (EtatSource::NonBranchee, None);
+    }
+    if !secret_connu(secrets, source) {
+        return (EtatSource::SecretASaisir(a_saisir(source)), None);
     }
     match connexion(magasin, secrets, source) {
         Err(raison) => (EtatSource::Erreur(raison), None),
@@ -347,7 +419,10 @@ pub struct Synchronisation {
     /// Renommage en cours : source et nom saisi ; `true` tant que le champ n'a pas reçu le focus.
     renommage: Option<(String, String, bool)>,
     ajout: Ajout,
-    en_cours: Option<Receiver<Result<Source, String>>>,
+    /// Saisie du code ou de la phrase d'une source déjà déclarée (D-057) : source et saisie.
+    ressaisie: Option<(String, Zeroizing<String>)>,
+    /// Ajout ou nouvelle saisie en cours ; `Ok` : message à afficher.
+    en_cours: Option<Receiver<Result<String, String>>>,
     adb: Option<Receiver<Result<String, String>>>,
     message: Option<Result<String, String>>,
     a_retirer: Option<String>,
@@ -359,6 +434,8 @@ pub struct Synchronisation {
     fond: Fond,
     ecran_ouvert: bool,
     pub ecran: EcranSynchro,
+    /// Version portable : la fenêtre dit que jeton et phrase ne sont pas retenus (D-057).
+    avis_portable: bool,
 }
 
 impl Synchronisation {
@@ -375,6 +452,7 @@ impl Synchronisation {
             appareils: BTreeMap::new(),
             renommage: None,
             ajout: Ajout::Aucun,
+            ressaisie: None,
             en_cours: None,
             adb: None,
             message: None,
@@ -384,6 +462,7 @@ impl Synchronisation {
             fond: Fond::default(),
             ecran_ouvert: false,
             ecran: EcranSynchro::default(),
+            avis_portable: crate::portable::ACTIF,
         }
     }
 
@@ -439,7 +518,7 @@ impl Synchronisation {
         let pastille = match resume {
             Resume::Synchronise => theme.succes,
             Resume::EnCours => theme.accent,
-            Resume::Conflits(_) | Resume::ARevoir(_) => theme.avertissement,
+            Resume::Conflits(_) | Resume::ARevoir(_) | Resume::SecretASaisir => theme.avertissement,
             Resume::Erreur => theme.erreur,
             Resume::SansSource | Resume::HorsLigne | Resume::JamaisSynchronise => theme.texte_attenue,
         };
@@ -578,7 +657,12 @@ impl Synchronisation {
         seule(
             self.sources
                 .iter()
-                .filter(|s| !matches!(etat(s), EtatSource::NonBranchee | EtatSource::Erreur(_)))
+                .filter(|s| {
+                    !matches!(
+                        etat(s),
+                        EtatSource::NonBranchee | EtatSource::Erreur(_) | EtatSource::SecretASaisir(_)
+                    )
+                })
                 .collect(),
         )
     }
@@ -599,6 +683,18 @@ impl Synchronisation {
     #[cfg(test)]
     pub fn definir_etat(&mut self, id: &str, etat: EtatSource) {
         self.etats.insert(id.to_owned(), etat);
+    }
+
+    /// Version portable ou non, pour l'avis de la fenêtre (tests).
+    #[cfg(test)]
+    pub fn definir_portable(&mut self, portable: bool) {
+        self.avis_portable = portable;
+    }
+
+    /// Comme le bouton « Saisir le code… » / « Saisir la phrase… » d'une carte (tests).
+    #[cfg(test)]
+    pub fn commencer_ressaisie(&mut self, id: &str) {
+        self.ressaisie = Some((id.to_owned(), Zeroizing::default()));
     }
 
     /// L'écran des sources lui-même est ouvert (tests).
@@ -654,6 +750,13 @@ impl Synchronisation {
                     Some(nom) => self.appareils.insert(id.clone(), nom),
                     None => self.appareils.remove(&id),
                 };
+                // Code ou phrase saisis depuis le passage de la tâche de fond : son « à saisir »
+                // ne vaut plus (résumé de la barre, D-057).
+                if !matches!(etat, EtatSource::SecretASaisir(_))
+                    && matches!(self.fond.bilans.get(&id), Some(BilanFond::SecretASaisir(_)))
+                {
+                    self.fond.bilans.remove(&id);
+                }
                 self.etats.insert(id, etat);
                 false
             }
@@ -665,9 +768,10 @@ impl Synchronisation {
         {
             self.en_cours = None;
             match resultat {
-                Ok(source) => {
-                    self.message = Some(Ok(format!("Source ajoutée : {}", libelle(&source))));
+                Ok(message) => {
+                    self.message = Some(Ok(message));
                     self.ajout = Ajout::Aucun;
+                    self.ressaisie = None;
                     self.relire(ctx);
                 }
                 Err(erreur) => self.message = Some(Err(erreur)),
@@ -743,6 +847,13 @@ impl Synchronisation {
                 }
                 Some(ActionSources::Renommer(id, saisie)) => self.renommer(&id, &saisie, ctx),
                 Some(ActionSources::Ajouter) => self.lancer_ajout(ctx),
+                Some(ActionSources::Ressaisir(source, saisie)) => {
+                    let secrets = Arc::clone(&self.secrets);
+                    self.message = None;
+                    self.en_cours = Some(en_fond(ctx, move || {
+                        ressaisir(secrets.as_ref(), &source, &saisie)
+                    }));
+                }
                 Some(ActionSources::Adb) => self.adb = Some(en_fond(ctx, rediriger_port)),
                 Some(ActionSources::Verifier) => self.relire(ctx),
                 Some(ActionSources::Parcourir) => {
@@ -772,6 +883,7 @@ impl Synchronisation {
     pub fn fermer(&mut self) {
         self.ouverte = false;
         self.ajout = Ajout::Aucun;
+        self.ressaisie = None;
         self.a_retirer = None;
         self.renommage = None;
         if !self.ecran.ouverte() {
@@ -832,7 +944,7 @@ impl Synchronisation {
             Ajout::Telephone { nom, adresse, code } => {
                 let (nom, adresse, code) = (nom.clone(), adresse.clone(), code.clone());
                 Some(en_fond(ctx, move || {
-                    ajouter_telephone(&magasin, secrets.as_ref(), &nom, &adresse, &code)
+                    ajouter_telephone(&magasin, secrets.as_ref(), &nom, &adresse, &code).map(ajoutee)
                 }))
             }
             Ajout::Dossier {
@@ -845,6 +957,7 @@ impl Synchronisation {
                 let (phrase, confirmation) = (phrase.clone(), confirmation.clone());
                 Some(en_fond(ctx, move || {
                     ajouter_dossier(&magasin, secrets.as_ref(), &nom, &chemin, &phrase, &confirmation)
+                        .map(ajoutee)
                 }))
             }
         };
@@ -852,6 +965,10 @@ impl Synchronisation {
 
     fn contenu(&mut self, ui: &mut egui::Ui, theme: &Theme) -> Option<ActionSources> {
         let mut action = None;
+        if self.avis_portable {
+            ui.label(RichText::new(crate::portable::AVIS_SECRETS).color(theme.avertissement));
+            ui.add_space(6.0);
+        }
         if self.sources.is_empty() {
             ui.label(
                 RichText::new("Aucune source : ajoutez le téléphone ou un dossier partagé.")
@@ -859,6 +976,8 @@ impl Synchronisation {
             );
         }
         let mut renommage = self.renommage.take();
+        let mut ressaisie = self.ressaisie.take();
+        let (occupe, adb_libre) = (self.en_cours.is_some(), self.adb.is_none());
         ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
             for source in &self.sources {
                 let etat = self.etats.get(&source.id).cloned().unwrap_or(EtatSource::Inconnu);
@@ -894,14 +1013,80 @@ impl Synchronisation {
                             RichText::new(format!("Dernière synchro : {derniere}"))
                                 .color(theme.texte_attenue),
                         );
+                        // Jeton ou phrase inconnus de cette séance (D-057) : saisis ici, pour
+                        // la même source.
+                        let a_saisir = matches!(etat, EtatSource::SecretASaisir(_));
+                        let telephone = source.genre == TYPE_TELEPHONE;
+                        let mut fermer_saisie = false;
+                        if let Some((id, saisie)) = &mut ressaisie
+                            && *id == source.id
+                        {
+                            let mut valider = false;
+                            ui.horizontal(|ui| {
+                                ui.label(if telephone { "Code à 6 chiffres" } else { "Phrase" });
+                                let champ = egui::TextEdit::singleline(&mut **saisie).desired_width(180.0);
+                                let champ = if telephone {
+                                    champ.char_limit(6)
+                                } else {
+                                    champ.password(true)
+                                };
+                                let reponse = ui.add(champ);
+                                valider |=
+                                    reponse.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                                valider |= ui.add_enabled(!occupe, egui::Button::new("Valider")).clicked();
+                                fermer_saisie = ui.button("Annuler").clicked();
+                            });
+                            if telephone {
+                                ui.label(
+                                    RichText::new(
+                                        "Ouvrez le pont dans 36Note sur le téléphone et saisissez le code \
+                                         affiché.",
+                                    )
+                                    .color(theme.texte_secondaire),
+                                );
+                                if par_cable(source)
+                                    && ui
+                                        .add_enabled(
+                                            adb_libre,
+                                            egui::Button::new("Rediriger le port (adb forward)"),
+                                        )
+                                        .clicked()
+                                {
+                                    action = Some(ActionSources::Adb);
+                                }
+                            }
+                            if valider && !occupe {
+                                action = Some(ActionSources::Ressaisir(source.clone(), saisie.clone()));
+                            }
+                        }
+                        if fermer_saisie {
+                            ressaisie = None;
+                        }
                         ui.horizontal(|ui| {
                             let libre = !self.fond.en_cours();
                             if ui
-                                .add_enabled(libre, egui::Button::new("Synchroniser"))
-                                .on_disabled_hover_text("Synchronisation en tâche de fond en cours")
+                                .add_enabled(libre && !a_saisir, egui::Button::new("Synchroniser"))
+                                .on_disabled_hover_text(if a_saisir {
+                                    "Saisissez d’abord le code ou la phrase"
+                                } else {
+                                    "Synchronisation en tâche de fond en cours"
+                                })
                                 .clicked()
                             {
                                 action = Some(ActionSources::Synchroniser(source.clone()));
+                            }
+                            let saisie_ouverte = ressaisie.as_ref().is_some_and(|(id, _)| *id == source.id);
+                            if a_saisir
+                                && !saisie_ouverte
+                                && ui
+                                    .button(if telephone {
+                                        "Saisir le code…"
+                                    } else {
+                                        "Saisir la phrase…"
+                                    })
+                                    .clicked()
+                            {
+                                ressaisie = Some((source.id.clone(), Zeroizing::default()));
                             }
                             if self.a_retirer.as_deref() == Some(source.id.as_str()) {
                                 ui.label(RichText::new("Retirer cette source ?").color(theme.avertissement));
@@ -927,8 +1112,9 @@ impl Synchronisation {
         if !matches!(action, Some(ActionSources::Renommer(..))) {
             self.renommage = renommage;
         }
+        // La saisie reste ouverte jusqu'à sa réussite (refermée par `relever`).
+        self.ressaisie = ressaisie;
         ui.add_space(8.0);
-        let occupe = self.en_cours.is_some();
         let choix_en_cours = self.choix_dossier.is_some();
         let intervalle = self.intervalle;
         match &mut self.ajout {
@@ -1085,6 +1271,11 @@ impl Synchronisation {
     }
 }
 
+/// Message d'un ajout réussi.
+fn ajoutee(source: Source) -> String {
+    format!("Source ajoutée : {}", libelle(&source))
+}
+
 /// Champ de renommage en place : `Some(true)` validé (Entrée ou « Valider »), `Some(false)`
 /// annulé (Échap ou « Annuler »), `None` en cours. `focus` : le champ prend le focus une fois.
 fn champ_renommage(ui: &mut egui::Ui, saisie: &mut String, focus: &mut bool) -> Option<bool> {
@@ -1123,6 +1314,8 @@ enum ActionSources {
     Renommer(String, String),
     Retirer(String),
     Ajouter,
+    /// Code ou phrase saisis pour une source déjà déclarée (D-057).
+    Ressaisir(Source, Zeroizing<String>),
     Adb,
     Verifier,
     Parcourir,

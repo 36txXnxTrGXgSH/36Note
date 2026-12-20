@@ -68,11 +68,21 @@ pub struct Demarrage {
     pub systeme: Vec<PathBuf>,
     /// Bilan du changement qui vient de redémarrer l'application.
     pub bilan: Option<Bilan>,
+    /// Version portable (FR-131) : dossier à côté de l'exe ; `None` dans la version normale.
+    pub portable: Option<crate::portable::Resolution>,
 }
 
 impl Demarrage {
-    /// Lit la règle de D-051 sur les vraies variables (lancement de l'application).
+    /// Lit la règle de D-051 sur les vraies variables (lancement de l'application) ; dans la
+    /// version portable, celle de FR-131.
     pub fn lire() -> (Option<Emplacement>, Self) {
+        if crate::portable::ACTIF {
+            let exe = std::env::current_exe().ok();
+            return Self::portable(crate::portable::resoudre(
+                std::env::var_os(note36_core::magasin::VARIABLE_DONNEES),
+                exe.as_deref(),
+            ));
+        }
         let variables = crate::chemins::variables();
         let mut demarrage = Self {
             variables: variables.clone(),
@@ -91,6 +101,36 @@ impl Demarrage {
                 eprintln!("36note : {erreur}");
                 (None, demarrage)
             }
+        }
+    }
+
+    /// Version portable (FR-131) : ni repère `emplacement.json`, ni `APPDATA`, ni bilan de
+    /// changement. Dossier inutilisable : aucun magasin, la fenêtre du lancement l'explique.
+    pub fn portable(resolution: crate::portable::Resolution) -> (Option<Emplacement>, Self) {
+        let emplacement = resolution
+            .utilisable()
+            .then(|| Emplacement::dans(&resolution.dossier));
+        let origine = if resolution.variable {
+            Origine::Variable
+        } else {
+            Origine::ParDefaut
+        };
+        let demarrage = Self {
+            origine: emplacement.as_ref().map(|_| origine),
+            portable: Some(resolution),
+            ..Self::default()
+        };
+        (emplacement, demarrage)
+    }
+
+    /// Dossier où eframe range l'état des fenêtres (`interface\*.ron`). Dans la version
+    /// portable, toujours celui de la version portable, même inutilisable : eframe ne se
+    /// rabat ainsi jamais sur son dossier par défaut dans le profil.
+    pub fn dossier_interface(&self, emplacement: Option<&Emplacement>) -> Option<PathBuf> {
+        match (&self.portable, emplacement) {
+            (_, Some(e)) => Some(e.racine().to_path_buf()),
+            (Some(p), None) => Some(p.dossier.clone()),
+            (None, None) => None,
         }
     }
 }
@@ -233,6 +273,8 @@ pub struct DossierNotes {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Avis {
     Alerte(Alerte),
+    /// Version portable : dossier à côté de l'exe inutilisable (FR-131).
+    Portable(String),
     ChangementEnCours,
     DossierChange,
     Bilan(Bilan),
@@ -240,10 +282,12 @@ enum Avis {
 
 impl DossierNotes {
     pub fn new(demarrage: Demarrage, suite: Suite) -> Self {
-        let avis = match (&demarrage.alerte, &demarrage.bilan) {
-            (_, Some(bilan)) => Some(Avis::Bilan(bilan.clone())),
-            (Some(alerte), None) => Some(Avis::Alerte(alerte.clone())),
-            (None, None) => None,
+        let portable = demarrage.portable.as_ref().and_then(|p| p.erreur.clone());
+        let avis = match (portable, &demarrage.alerte, &demarrage.bilan) {
+            (Some(erreur), _, _) => Some(Avis::Portable(erreur)),
+            (None, _, Some(bilan)) => Some(Avis::Bilan(bilan.clone())),
+            (None, Some(alerte), None) => Some(Avis::Alerte(alerte.clone())),
+            (None, None, None) => None,
         };
         Self {
             etat: Etat::Ferme,
@@ -280,7 +324,8 @@ impl DossierNotes {
         self.presence = presence;
         // Un changement a pu s'achever entre la lecture de la règle et la présence.
         let (donnees, appdata) = self.demarrage.variables.clone();
-        if self.demarrage.origine.is_some_and(|o| o != Origine::Variable)
+        if self.demarrage.portable.is_none()
+            && self.demarrage.origine.is_some_and(|o| o != Origine::Variable)
             && let Ok(r) = Emplacement::resoudre(donnees, appdata)
             && r.emplacement != emplacement
         {
@@ -325,6 +370,9 @@ impl DossierNotes {
 
     /// Le dossier peut-il être changé d'ici ? `Err` : pourquoi pas.
     fn changement_possible(&self) -> Result<(&Path, &Path), &'static str> {
+        if self.demarrage.portable.is_some() {
+            return Err(crate::portable::EXPLICATION);
+        }
         if self.demarrage.origine == Some(Origine::Variable) {
             return Err(
                 "Dossier imposé par la variable NOTE36_DONNEES : lancez 36Note sans elle pour le changer.",
@@ -533,12 +581,7 @@ impl DossierNotes {
                     ouvrir_dans_l_explorateur(a);
                 }
             });
-            let origine = match self.demarrage.origine {
-                Some(Origine::Variable) => "imposé par la variable NOTE36_DONNEES",
-                Some(Origine::Repere) => "dossier choisi",
-                _ => "dossier par défaut",
-            };
-            ui.label(RichText::new(format!("({origine})")).color(theme.texte_attenue));
+            ui.label(RichText::new(format!("({})", self.origine())).color(theme.texte_attenue));
             ui.add_space(8.0);
             action = match &self.etat {
                 Etat::Accueil | Etat::Choix(_) => self.accueil(ui, theme),
@@ -568,11 +611,7 @@ impl DossierNotes {
                 Etat::Ferme | Etat::Redemarrage => None,
             };
             ui.add_space(6.0);
-            ui.label(
-                RichText::new("La désinstallation de 36Note ne touche jamais au dossier des notes.")
-                    .small()
-                    .color(theme.texte_attenue),
-            );
+            ui.label(RichText::new(self.pied()).small().color(theme.texte_attenue));
         });
         let echap = ctx.input(|i| i.key_pressed(egui::Key::Escape));
         match action {
@@ -603,7 +642,32 @@ impl DossierNotes {
         }
     }
 
+    /// D'où vient le dossier, entre parenthèses sous son chemin.
+    fn origine(&self) -> &'static str {
+        match (self.demarrage.origine, &self.demarrage.portable) {
+            (Some(Origine::Variable), _) => "imposé par la variable NOTE36_DONNEES",
+            (_, Some(_)) => "version portable",
+            (Some(Origine::Repere), None) => "dossier choisi",
+            _ => "dossier par défaut",
+        }
+    }
+
+    /// Phrase en bas de la fenêtre.
+    fn pied(&self) -> &'static str {
+        if self.demarrage.portable.is_some() {
+            crate::portable::CONSEIL
+        } else {
+            "La désinstallation de 36Note ne touche jamais au dossier des notes."
+        }
+    }
+
     fn accueil(&self, ui: &mut egui::Ui, theme: &Theme) -> Option<Action> {
+        if self.demarrage.portable.is_some() {
+            // Version portable : une explication à la place du changement de dossier (FR-131).
+            ui.label(RichText::new(crate::portable::EXPLICATION).color(theme.texte));
+            ui.add_space(6.0);
+            return ui.button("Fermer").clicked().then_some(Action::Fermer);
+        }
         let possible = self.changement_possible();
         if let Err(raison) = possible {
             ui.label(RichText::new(raison).color(theme.avertissement));
@@ -648,6 +712,25 @@ impl DossierNotes {
         }
         let mut choix = None;
         modale(ctx, "dossier-des-notes-avis", |ui| match &avis {
+            Avis::Portable(message) => {
+                ui.label(
+                    RichText::new("Version portable : notes non enregistrées")
+                        .strong()
+                        .size(16.0)
+                        .color(theme.texte),
+                );
+                ui.add_space(6.0);
+                ui.label(RichText::new(message).color(theme.avertissement));
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Continuer sans enregistrer").clicked() {
+                        choix = Some(ChoixAvis::Continuer);
+                    }
+                    if ui.button("Quitter").clicked() {
+                        choix = Some(ChoixAvis::Quitter);
+                    }
+                });
+            }
             Avis::Alerte(alerte) => {
                 ui.label(
                     RichText::new("Dossier des notes introuvable")

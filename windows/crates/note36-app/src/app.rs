@@ -186,9 +186,9 @@ impl Note36App {
             couleurs: EcranCouleurs::default(),
             veille_config,
             nouveautes,
-            synchronisation: Synchronisation::new(std::sync::Arc::new(
-                note36_sync::secrets::GestionnaireWindows,
-            )),
+            // Version portable : secrets en mémoire, jamais dans le Gestionnaire d'identification
+            // (FR-131).
+            synchronisation: Synchronisation::new(crate::portable::secrets(crate::portable::ACTIF)),
             redaction: Redaction::new(Document::depuis_blocs(Vec::new())),
             rapide: None,
             vue_complete: None,

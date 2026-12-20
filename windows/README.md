@@ -10,7 +10,7 @@ plus récent.
 
 > 🇫🇷 Application en français uniquement. 🤖 Entièrement réalisée avec Claude.
 
-**Version 0.1.0 du 19 décembre 2026.** L'avancement est suivi dans [`backlog/`](backlog/)
+**Version 0.1.1 du 20 décembre 2026.** L'avancement est suivi dans [`backlog/`](backlog/)
 (une fiche par fonction) ; les choix sont consignés dans [`docs/DECISIONS.md`](docs/DECISIONS.md),
 les versions dans [`CHANGELOG.md`](CHANGELOG.md).
 
@@ -64,31 +64,78 @@ retrouve sa taille, sa place et son thème de couleurs.
   après un temps d'inactivité.
 - **Nouveautés** de chaque version, montrées une fois après une mise à jour.
 
+## Télécharger
+
+Dans la page de version **`windows-v0.1.1`** de ce dépôt (rubrique *Releases*), deux fichiers,
+au choix :
+
+- **`36Note-Setup-0.1.1.exe`** : l'installeur, conseillé. Un seul fichier qui pose 36Note
+  pour votre compte Windows.
+- **`36Note-Portable-0.1.1.exe`** : la version portable, sans installation, à poser où vous
+  voulez (clé USB).
+
+`SHA256SUMS.txt`, à côté, donne leurs empreintes SHA-256. Il n'y a plus d'archive zip (la
+version 0.1.0 était livrée en archive avec `installer.bat`).
+
 ## Installer
 
-Téléchargez l'archive `36Note-Windows-0.1.0.zip` dans la page de version `windows-v0.1.0` de
-ce dépôt (rubrique *Releases*) : décompressez toute l'archive, puis double-cliquez sur
-`installer.bat`. Aucun droit d'administrateur, rien de téléchargé.
+Lancez `36Note-Setup-0.1.1.exe` : une petite fenêtre montre le dossier d'installation, une case
+« Raccourci sur le bureau » (cochée), « Installer », puis « Lancer 36Note ». Aucun droit
+d'administrateur, rien de téléchargé.
 
-- Les programmes vont dans `%LOCALAPPDATA%\Programs\36Note` ; les raccourcis « 36Note » et
-  « 36Note Rapide » apparaissent dans le menu Démarrer (`installer.ps1 -Bureau` les met aussi
-  sur le bureau).
-- **Version portable** : gardez le dossier décompressé où vous voulez et lancez `36note.exe`
-  (`creer-raccourcis.ps1` crée les raccourcis vers ce dossier).
-- **Mettre à jour** : fermez 36Note, relancez `installer.bat` de la nouvelle archive.
-- **Désinstaller** : Paramètres > Applications > Applications installées > 36Note.
-- **Vos notes** sont dans le dossier choisi (par défaut `%APPDATA%\36Note`) ; ni la mise à
-  jour ni la désinstallation n'y touchent. Les notes protégées y restent chiffrées.
+- Les programmes vont dans `%LOCALAPPDATA%\Programs\36Note` ; les raccourcis « 36Note » (vue
+  complète) et « 36Note Rapide » (notes rapides) apparaissent dans le menu Démarrer, et sur le
+  bureau si la case est cochée. Sans fenêtre : `36Note-Setup-0.1.1.exe --silencieux
+  [--sans-bureau]`.
+- **Mettre à jour** : fermez 36Note (et le client IA qui utilise le connecteur), puis lancez le
+  `36Note-Setup-<version>.exe` de la nouvelle version, par-dessus l'ancienne. Tant que l'un
+  d'eux tourne, la mise à jour est refusée et rien n'est changé ; sinon les programmes sont
+  remplacés d'un coup.
+- **Installé avec l'archive de la version 0.1.0 ?** Lancez simplement `36Note-Setup-0.1.1.exe` :
+  il reprend l'installation faite par `installer.bat` (même dossier), remplace les programmes,
+  les raccourcis et l'entrée « Applications installées », et retire les anciens scripts
+  (`desinstaller.ps1`, `commun.ps1`). Si vous gardiez l'archive décompressée dans un dossier à
+  vous avec `creer-raccourcis.ps1`, retirez d'abord ces raccourcis
+  (`creer-raccourcis.ps1 -Retirer`) puis supprimez ce dossier (vos notes sont dans le dossier des notes, pas dans celui des
+  programmes).
+- **Désinstaller** : Paramètres > Applications > Applications installées > 36Note >
+  Désinstaller (ou `desinstaller.exe` du dossier des programmes). Programmes, raccourcis et
+  entrée sont retirés.
+- **Vos notes** sont dans le dossier choisi (par défaut `%APPDATA%\36Note`) ; ni l'installation,
+  ni la mise à jour, ni la désinstallation n'y touchent. Les notes protégées y restent chiffrées.
 - **Changer le dossier des notes** : Fichier > « Dossier des notes… » (dans les deux vues).
   Un dossier qui a déjà des notes 36Note est utilisé tel quel ; sinon les notes y sont copiées
   et vérifiées, puis 36Note redémarre dessus. L'ancien dossier n'est jamais effacé : il est
   renommé « …ancien-<date> ». Le connecteur IA suit le même choix.
-- 36Note n'est **pas signé** : au premier lancement, Windows peut afficher « Windows a protégé
-  votre ordinateur » → « Informations complémentaires » → « Exécuter quand même », si l'archive
-  vient bien de la page de version (empreintes SHA-256 fournies à côté).
 
-Le détail est dans [`installation/LISEZ-MOI.txt`](installation/LISEZ-MOI.txt), joint à
-l'archive.
+Le détail est dans le `LISEZ-MOI.txt` posé avec les programmes
+([`crates/note36-installeur/ressources/LISEZ-MOI.txt`](crates/note36-installeur/ressources/LISEZ-MOI.txt)).
+
+## Version portable
+
+`36Note-Portable-0.1.1.exe` est un seul fichier, sans installation : posez-le où vous voulez
+(clé USB, dossier à vous) et lancez-le.
+
+- Notes, réglages et taille des fenêtres vont dans `36Note-donnees\` à côté de lui (créé au
+  premier lancement) ; rien dans le profil Windows, ni registre, ni raccourci. Pour emporter
+  vos notes, copiez l'exe avec ce dossier.
+- Le jeton du pont et la phrase du dossier partagé de la synchronisation ne sont gardés qu'en
+  mémoire, jamais écrits (une clé USB passe d'un PC à l'autre) : **à chaque lancement**, la
+  fenêtre des sources redemande le code à 6 chiffres du téléphone ou la phrase du dossier
+  (« Saisir le code… », « Saisir la phrase… ») ; les sources restent déclarées.
+- Le connecteur IA n'en fait pas partie, et « Dossier des notes… » ne fait qu'expliquer où
+  sont les notes.
+- Seules traces hors de `36Note-donnees\`, gérées par Windows et non par 36Note : les derniers
+  dossiers des boîtes « Ouvrir » / « Enregistrer » (registre de l'utilisateur), et la clé
+  d'`adb` dans le profil si vous utilisez « Rediriger le port ».
+
+## Avertissement SmartScreen
+
+36Note n'est **pas signé** : au premier lancement de l'un des deux `.exe`, Windows peut afficher
+« Windows a protégé votre ordinateur ». Cliquez sur « Informations complémentaires », puis
+« Exécuter quand même », si le fichier vient bien de la page de version `windows-v0.1.1` de ce
+dépôt ; vérifiez au besoin son empreinte avec `SHA256SUMS.txt`
+(`Get-FileHash .\36Note-Setup-0.1.1.exe` dans PowerShell).
 
 ## Raccourcis clavier
 
@@ -169,7 +216,10 @@ cargo build --release
 Donne `target/release/36note.exe` (l'application ; `36note --rapide` ouvre les notes rapides)
 et `target/release/36note-mcp.exe` (le connecteur). Il faut Rust stable (édition 2024, voir
 `rust-toolchain.toml`) et les outils de compilation MSVC de Visual Studio ; aucune autre
-dépendance à installer.
+dépendance à installer. Version portable : `cargo build --release -p note36-app --features
+portable` (même `36note.exe`, à renommer `36Note-Portable-<version>.exe`). Installeur :
+`NOTE36_BINAIRES=target/release cargo build --release -p note36-installeur` une fois les deux
+programmes construits (il les embarque ; à renommer `36Note-Setup-<version>.exe`).
 
 Vérifications du dépôt, vertes à chaque fiche :
 
@@ -179,8 +229,9 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-Quatre crates : `note36-core` (format, chiffrement, opérations), `note36-sync`
-(synchronisation), `note36-ia` (connecteur MCP) et `note36-app` (interface). L'organisation du
+Cinq crates : `note36-core` (format, chiffrement, opérations), `note36-sync`
+(synchronisation), `note36-ia` (connecteur MCP), `note36-app` (interface) et
+`note36-installeur` (installeur). L'organisation du
 code est décrite dans [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), les règles de l'équipe
 d'agents dans [`docs/AGENTS.md`](docs/AGENTS.md). Les fichiers de 36Note Android sont lus et
 écrits à l'identique : des vecteurs de test communs aux deux applications le vérifient
@@ -197,7 +248,7 @@ d'agents dans [`docs/AGENTS.md`](docs/AGENTS.md). Les fichiers de 36Note Android
 - **Synchronisation avec le téléphone** : demande 36Note Android 1.26 ou plus récent. Le
   téléphone n'a pas de corbeille : le connecteur IA n'y propose pas la suppression.
 - **Pas de signature de code** : avertissement SmartScreen au premier lancement (voir
-  « Installer »).
+  « Avertissement SmartScreen »).
 
 ## Licence
 

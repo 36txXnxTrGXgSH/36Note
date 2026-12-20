@@ -269,7 +269,7 @@ impl EcranParametres {
                         actions.push(ActionParametres::Nouveautes);
                     }
                     ui.label(
-                        RichText::new(format!("36Note {}", env!("CARGO_PKG_VERSION")))
+                        RichText::new(crate::portable::libelle_version(crate::portable::ACTIF))
                             .color(theme.texte_attenue),
                     );
                 });

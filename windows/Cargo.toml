@@ -5,10 +5,16 @@
 
 [workspace]
 resolver = "3"
-members = ["crates/note36-core", "crates/note36-sync", "crates/note36-ia", "crates/note36-app"]
+members = [
+    "crates/note36-core",
+    "crates/note36-sync",
+    "crates/note36-ia",
+    "crates/note36-app",
+    "crates/note36-installeur",
+]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 rust-version = "1.99"
 publish = false
@@ -58,6 +64,9 @@ arboard = { version = "3.7", default-features = false, features = ["image-data"]
 clipboard-win = "5.5"
 # Icônes et ressource de version des exécutables (FR-091) ; dépendance de compilation, D-013.
 winresource = "0.1"
+# Entrée « Applications installées » (HKCU) de l'installeur, FR-130 : API sûre de Microsoft
+# (windows-rs), sans `unsafe` chez nous ; windows-link est déjà dans l'arbre.
+windows-registry = "0.6"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

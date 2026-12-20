@@ -50,6 +50,9 @@ use crate::theme::Theme;
 use crate::veille::Veille;
 use crate::zoom::SuiviZoom;
 
+/// Largeur maximale de la liste des notes de l'accueil (aucun onglet ouvert), centrée.
+const LARGEUR_LISTE_ACCUEIL: f32 = 420.0;
+
 /// Délai entre un changement d'onglets et son écriture dans `config.json` (≤ 1 s demandé).
 pub const DELAI_ENREGISTREMENT: Duration = Duration::from_millis(300);
 
@@ -750,22 +753,34 @@ impl SessionRapide {
                 ui.colored_label(theme.texte_secondaire, "Notes rapides");
                 ui.add_space(4.0);
             }
-            egui::ScrollArea::vertical().max_width(420.0).show(ui, |ui| {
-                for note in &self.liste {
-                    let (titre, italique) = barre::libelle(&note.titre, note.protege);
-                    let mut texte =
-                        egui::RichText::new(format!("{titre} — {}", barre::date_courte(note.modifie_le)))
-                            .color(theme.texte);
-                    if italique {
-                        texte = texte.italics();
+            // La zone de défilement se place à gauche de la place qu'on lui donne, même dans
+            // une mise en page centrée (FR-129) : on lui donne donc une bande centrée.
+            let largeur = ui.available_width().min(LARGEUR_LISTE_ACCUEIL);
+            let bande = egui::Rect::from_min_size(
+                egui::pos2(ui.max_rect().center().x - largeur / 2.0, ui.cursor().top()),
+                egui::vec2(largeur, ui.available_height()),
+            );
+            let regles = egui::UiBuilder::new()
+                .max_rect(bande)
+                .layout(egui::Layout::top_down(egui::Align::Center));
+            ui.scope_builder(regles, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    for note in &self.liste {
+                        let (titre, italique) = barre::libelle(&note.titre, note.protege);
+                        let mut texte =
+                            egui::RichText::new(format!("{titre} — {}", barre::date_courte(note.modifie_le)))
+                                .color(theme.texte);
+                        if italique {
+                            texte = texte.italics();
+                        }
+                        if ui
+                            .add(egui::Label::new(texte).truncate().sense(egui::Sense::click()))
+                            .clicked()
+                        {
+                            ouvrir = Some(note.id.clone());
+                        }
                     }
-                    if ui
-                        .add(egui::Label::new(texte).truncate().sense(egui::Sense::click()))
-                        .clicked()
-                    {
-                        ouvrir = Some(note.id.clone());
-                    }
-                }
+                })
             });
         });
         if nouvelle {
