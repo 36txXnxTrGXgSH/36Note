@@ -1,0 +1,19 @@
+# Sonde de FR-132 (hors de l'espace de travail, jamais publiée) : fenêtre egui minimale rendue en
+# glow ou en wgpu, pour mesurer avec ../mesure-nvidia.ps1 ce que le pilote NVIDIA charge selon le
+# rendu. Compilée à part : cargo build --manifest-path installation/essais/sonde-rendu/Cargo.toml
+[package]
+name = "sonde-rendu"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Paquet autonome : n'appartient pas à l'espace de travail de 36Note.
+[workspace]
+
+[dependencies]
+eframe = { version = "=0.32.3", default-features = false, features = ["default_fonts", "glow", "wgpu"] }
+# Back-ends de wgpu essayés (DX11 n'existe plus dans wgpu : DX12, Vulkan, GL).
+wgpu = { version = "=25.0.2", default-features = false, features = ["dx12", "vulkan", "gles", "wgsl"] }
+
+[profile.dev.package."*"]
+opt-level = 2

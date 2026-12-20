@@ -1,10 +1,149 @@
 //! Miniature de l'interface réglée, dessinée avec le thème en cours d'édition (aperçu en
-//! direct) : chaque jeton y a sa place, pour qu'on voie ce qu'il colore.
+//! direct) : chaque jeton y a sa place, pour qu'on voie ce qu'il colore. Aussi : les vignettes
+//! de la grille des thèmes et la barre des teintes (FR-134).
 
-use egui::{Align2, CornerRadius, FontId, Painter, Rect, Sense, Stroke, Ui, pos2, vec2};
+use egui::{Align2, CornerRadius, FontId, Painter, Rect, Response, Sense, Stroke, Ui, pos2, vec2};
 
 use crate::mode::Mode;
-use crate::theme::{Theme, palette};
+use crate::theme::{Ambiance, Theme, accent_ambiance, palette};
+
+/// Taille d'une vignette de la grille des thèmes (sans son nom).
+pub const VIGNETTE: egui::Vec2 = egui::Vec2::new(96.0, 58.0);
+
+/// Hauteur de la barre des teintes.
+pub const HAUTEUR_TEINTES: f32 = 22.0;
+
+/// Largeur d'une bande de la barre des teintes, en degrés.
+pub const PAS_TEINTES: u16 = 5;
+
+/// Vignette d'un thème : barre de titre (avec l'accent du sélecteur de mode), ruban, page avec
+/// texte, texte secondaire et un bouton à l'accent ; son nom dessous. `choisi` l'encadre de
+/// `cadre`. Rend la réponse (clic, survol) de toute la vignette.
+pub fn vignette(ui: &mut Ui, t: &Theme, nom: &str, choisi: bool, cadre: egui::Color32) -> Response {
+    let (rect, reponse) = ui.allocate_exact_size(VIGNETTE + vec2(0.0, 16.0), Sense::click());
+    let image = Rect::from_min_size(rect.min, VIGNETTE);
+    let p = ui.painter_at(rect.expand(2.0));
+    p.rect_filled(image, CornerRadius::same(4), t.fond_edition);
+    let titre = Rect::from_min_size(image.min, vec2(image.width(), 10.0));
+    p.rect_filled(
+        titre,
+        CornerRadius {
+            nw: 4,
+            ne: 4,
+            sw: 0,
+            se: 0,
+        },
+        t.fond_barre_titre,
+    );
+    p.circle_filled(pos2(titre.left() + 7.0, titre.center().y), 2.5, t.accent);
+    let ruban = Rect::from_min_size(pos2(image.left(), titre.bottom()), vec2(image.width(), 10.0));
+    p.rect_filled(ruban, CornerRadius::ZERO, t.fond_ruban);
+    for i in 0..3 {
+        let x = ruban.left() + 6.0 + i as f32 * 8.0;
+        p.rect_filled(
+            Rect::from_min_size(pos2(x, ruban.top() + 3.0), vec2(5.0, 4.0)),
+            CornerRadius::ZERO,
+            t.texte_secondaire,
+        );
+    }
+    let haut = ruban.bottom() + 9.0;
+    texte(
+        &p,
+        image.left() + 6.0,
+        haut,
+        "Aa",
+        FontId::proportional(12.0),
+        t.texte,
+    );
+    p.rect_filled(
+        Rect::from_min_size(pos2(image.left() + 26.0, haut - 1.5), vec2(36.0, 3.0)),
+        CornerRadius::ZERO,
+        t.texte_secondaire,
+    );
+    p.rect_filled(
+        Rect::from_min_size(pos2(image.left() + 6.0, haut + 10.0), vec2(44.0, 3.0)),
+        CornerRadius::ZERO,
+        t.texte_attenue,
+    );
+    let bouton = Rect::from_min_size(pos2(image.right() - 30.0, image.bottom() - 13.0), vec2(24.0, 9.0));
+    p.rect_filled(bouton, CornerRadius::same(2), t.accent);
+    p.rect_filled(
+        Rect::from_center_size(bouton.center(), vec2(12.0, 2.0)),
+        CornerRadius::ZERO,
+        t.accent_texte,
+    );
+    let (largeur, couleur) = if choisi {
+        (2.0_f32, cadre)
+    } else if reponse.hovered() {
+        (1.5_f32, ui.visuals().widgets.hovered.fg_stroke.color)
+    } else {
+        (1.0_f32, t.bordure)
+    };
+    p.rect_stroke(
+        image,
+        CornerRadius::same(4),
+        Stroke::new(largeur, couleur),
+        egui::StrokeKind::Outside,
+    );
+    let mut libelle = egui::RichText::new(nom).size(11.5);
+    if choisi {
+        libelle = libelle.strong();
+    }
+    let galee = egui::WidgetText::from(libelle).into_galley(
+        ui,
+        Some(egui::TextWrapMode::Truncate),
+        VIGNETTE.x,
+        egui::TextStyle::Body,
+    );
+    let pos = pos2(rect.center().x - galee.size().x / 2.0, image.bottom() + 2.0);
+    p.galley(pos, galee, ui.visuals().text_color());
+    reponse
+}
+
+/// Teinte (degrés, 0 à 359) sous l'abscisse `x` de la barre `rect`.
+pub fn teinte_sous(rect: Rect, x: f32) -> u16 {
+    let fraction = ((x - rect.left()) / rect.width()).clamp(0.0, 0.999);
+    (fraction * 360.0) as u16
+}
+
+/// Barre des teintes d'une ambiance : chaque bande est peinte avec l'accent **réellement
+/// calculé** pour sa teinte dans l'interface réglée (une ambiance peu saturée donne une barre
+/// presque grise : c'est ce qu'on obtiendra). Rend la teinte visée par un clic ou un glisser.
+pub fn barre_teintes(
+    ui: &mut Ui,
+    ambiance: &Ambiance,
+    interface: Mode,
+    teinte: u16,
+    repere: egui::Color32,
+) -> (Response, Option<u16>) {
+    let largeur = ui.available_width().clamp(240.0, 480.0);
+    let (rect, reponse) = ui.allocate_exact_size(vec2(largeur, HAUTEUR_TEINTES), Sense::click_and_drag());
+    let p = ui.painter_at(rect.expand(3.0));
+    let bandes = 360 / PAS_TEINTES;
+    let pas = rect.width() / f32::from(bandes);
+    for i in 0..bandes {
+        let h = f64::from(i * PAS_TEINTES);
+        let bande = Rect::from_min_size(
+            pos2(rect.left() + f32::from(i) * pas, rect.top()),
+            vec2(pas + 0.5, rect.height()),
+        );
+        p.rect_filled(bande, CornerRadius::ZERO, accent_ambiance(ambiance, h, interface));
+    }
+    let x = rect.left() + (f32::from(teinte % 360) + 0.5) / 360.0 * rect.width();
+    let curseur = Rect::from_center_size(pos2(x, rect.center().y), vec2(6.0, rect.height() + 4.0));
+    p.rect_stroke(
+        curseur,
+        CornerRadius::same(2),
+        Stroke::new(2.0_f32, repere),
+        egui::StrokeKind::Middle,
+    );
+    let visee = if reponse.clicked() || reponse.dragged() {
+        reponse.interact_pointer_pos().map(|pos| teinte_sous(rect, pos.x))
+    } else {
+        None
+    };
+    (reponse, visee)
+}
 
 /// Hauteur de la miniature (points).
 pub const HAUTEUR: f32 = 190.0;

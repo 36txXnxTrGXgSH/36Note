@@ -570,7 +570,10 @@ impl Note36App {
             } else {
                 self.reglages = relus;
             }
-            let messages = self.themes.mettre_a_jour(&self.reglages);
+            // Écran « Thème et couleurs » ouvert : la teinte à l'essai reste montrée (FR-134).
+            let messages = self
+                .themes
+                .mettre_a_jour(&self.couleurs.reglages_a_montrer(&self.reglages));
             signaler(&messages);
         }
     }
@@ -586,8 +589,10 @@ impl Note36App {
         let sortie = self.couleurs.afficher(ctx, Instant::now());
         if sortie.modifie {
             self.reglages = self.couleurs.reglages().clone();
-            // Les avertissements sont affichés dans l'écran : rien sur la sortie d'erreur.
-            let _ = self.themes.mettre_a_jour(&self.reglages);
+            // Aperçu en direct, teinte à l'essai comprise (FR-134) : elle n'est écrite qu'à sa
+            // validation. Les avertissements sont affichés dans l'écran : rien sur la sortie
+            // d'erreur.
+            let _ = self.themes.mettre_a_jour(&self.couleurs.reglages_apercu());
         }
         if sortie.enregistrer {
             if let Some(session) = &mut self.rapide {
@@ -634,7 +639,8 @@ impl Note36App {
                         Mode::Complete => &mut self.reglages.complete,
                         Mode::Rapide => &mut self.reglages.rapide,
                     };
-                    reglage.prereglage = prereglage.cle().to_owned();
+                    // La teinte choisie pour l'ancien thème part avec lui (FR-134).
+                    reglage.choisir(prereglage);
                     let _ = self.themes.mettre_a_jour(&self.reglages);
                     if let Some(s) = &mut self.rapide {
                         s.regler(Reglage::Themes(self.reglages.en_valeur()));

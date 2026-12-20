@@ -1,6 +1,8 @@
-//! Écran « Couleurs » (FR-090, cahier § 1.3, D-021) : thème de chaque interface, préréglage et
-//! chaque couleur modifiable, aperçu en direct, avertissements de contraste, « Rétablir le
-//! préréglage ».
+//! Écran « Thème et couleurs » (FR-090, FR-134, cahier § 1.3, D-021) : thème de chaque
+//! interface choisi dans une **grille de vignettes** rangée par catégorie, **teinte** des thèmes
+//! calculés (barre des teintes, essayée en direct, enregistrée seulement à la validation),
+//! chaque couleur modifiable par-dessus, aperçu en direct, avertissements de contraste,
+//! « Rétablir le préréglage ».
 //!
 //! Il s'ouvre dans **sa propre fenêtre** (viewport secondaire d'egui ; fenêtre interne si le
 //! système n'en offre pas), par le bouton Paramètres de la barre d'outils des notes rapides ou
@@ -27,7 +29,7 @@ use egui::{
 
 use crate::mode::Mode;
 use crate::theme::{
-    Jeton, MINIMUM_CONSEILLE, PAIRES_VERIFIEES, Prereglage, ReglagesThemes, Theme, contraste,
+    Categorie, Jeton, MINIMUM_CONSEILLE, PAIRES_VERIFIEES, Prereglage, ReglagesThemes, Theme, contraste,
     couleur_depuis_hex, couleur_en_hex, opaque,
 };
 
@@ -42,7 +44,7 @@ pub const RACCOURCI_TEXTE: &str = "Ctrl+Maj+K";
 pub const DELAI_ENREGISTREMENT: Duration = Duration::from_millis(300);
 
 /// Titre de la fenêtre.
-pub const TITRE: &str = "Couleurs — 36Note";
+pub const TITRE: &str = "Thème et couleurs — 36Note";
 
 /// Ce que l'écran demande à l'application après une image.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -61,7 +63,7 @@ enum Confirmation {
     Retablir,
 }
 
-/// État de l'écran « Couleurs ».
+/// État de l'écran « Thème et couleurs ».
 #[derive(Clone, Debug)]
 pub struct EcranCouleurs {
     ouvert: bool,
@@ -76,6 +78,18 @@ pub struct EcranCouleurs {
     integre: bool,
     /// Zone du bouton « Fermer » à la dernière image (sert aux tests de clic).
     rect_fermer: Option<egui::Rect>,
+    /// Teinte à l'essai (FR-134) : montrée partout, écrite seulement à la validation.
+    essai: Option<u16>,
+    /// L'aperçu a changé sans rien à écrire (teinte essayée, abandonnée).
+    apercu_change: bool,
+    /// Vignettes de la dernière image (sert aux tests de clic).
+    rects_vignettes: Vec<(Prereglage, egui::Rect)>,
+    /// Barre des teintes à la dernière image (sert aux tests de clic).
+    rect_teintes: Option<egui::Rect>,
+    /// Thèmes des vignettes à leur teinte par défaut (ordre de [`Prereglage::TOUS`]), pour une
+    /// interface : calculer les 23 thèmes à teinte coûte ~2 ms, à ne pas refaire à chaque
+    /// image (revue FR-134).
+    vignettes: Option<(Mode, Vec<Theme>)>,
 }
 
 impl Default for EcranCouleurs {
@@ -89,6 +103,11 @@ impl Default for EcranCouleurs {
             modifie_le: None,
             integre: false,
             rect_fermer: None,
+            essai: None,
+            apercu_change: false,
+            rects_vignettes: Vec::new(),
+            rect_teintes: None,
+            vignettes: None,
         }
     }
 }
@@ -100,15 +119,18 @@ impl EcranCouleurs {
             self.reglages = reglages.clone();
             self.saisies.clear();
             self.confirmation = None;
+            self.essai = None;
         }
         self.ouvert = true;
         self.interface = interface;
     }
 
-    /// Ferme l'écran ; rend vrai s'il reste un changement à écrire.
+    /// Ferme l'écran ; rend vrai s'il reste un changement à écrire. Une teinte à l'essai, non
+    /// validée, est abandonnée.
     pub fn fermer(&mut self) -> bool {
         self.ouvert = false;
         self.confirmation = None;
+        self.annuler_teinte();
         self.modifie_le.take().is_some()
     }
 
@@ -119,29 +141,96 @@ impl EcranCouleurs {
     /// Choisit l'interface réglée (onglets « Vue complète » / « Notes rapides »).
     pub fn choisir_interface(&mut self, interface: Mode) {
         if interface != self.interface {
+            self.annuler_teinte();
             self.interface = interface;
             self.saisies.clear();
             self.confirmation = None;
         }
     }
 
-    /// Réglages en cours d'édition (à appliquer et à enregistrer).
+    /// Réglages en cours d'édition, à enregistrer (sans la teinte à l'essai).
     pub fn reglages(&self) -> &ReglagesThemes {
         &self.reglages
     }
 
+    /// Réglages à montrer : ceux en cours d'édition, teinte à l'essai comprise (aperçu en
+    /// direct dans la fenêtre principale).
+    pub fn reglages_apercu(&self) -> ReglagesThemes {
+        let mut r = self.reglages.clone();
+        if let Some(t) = self.essai {
+            r.de_mut(self.interface).fixer_teinte(Some(t));
+        }
+        r
+    }
+
+    /// Teinte montrée pour l'interface réglée : à l'essai, sinon choisie, sinon celle par défaut
+    /// du thème (`None` : thème sans teinte).
+    pub fn teinte(&self) -> Option<u16> {
+        let defaut = self.prereglage().teinte_par_defaut()?;
+        Some(
+            self.essai
+                .or_else(|| self.reglages.de(self.interface).teinte())
+                .unwrap_or(defaut),
+        )
+    }
+
+    /// Vrai si une teinte est à l'essai (pas encore validée).
+    pub fn teinte_a_l_essai(&self) -> bool {
+        self.essai.is_some()
+    }
+
+    /// Essaie une teinte (degrés) : montrée partout tout de suite, rien n'est écrit. Sans effet
+    /// sur un thème sans teinte.
+    pub fn essayer_teinte(&mut self, teinte: u16) {
+        if self.prereglage().teinte_par_defaut().is_some() && self.teinte() != Some(teinte % 360) {
+            self.essai = Some(teinte % 360);
+            self.apercu_change = true;
+        }
+    }
+
+    /// Valide la teinte à l'essai : elle est enregistrée (après le moment de calme habituel).
+    pub fn valider_teinte(&mut self, maintenant: Instant) {
+        if let Some(t) = self.essai.take() {
+            self.reglages.de_mut(self.interface).fixer_teinte(Some(t));
+            self.marquer(maintenant);
+        }
+    }
+
+    /// Abandonne la teinte à l'essai : l'aperçu reprend la teinte enregistrée.
+    pub fn annuler_teinte(&mut self) {
+        if self.essai.take().is_some() {
+            self.apercu_change = true;
+        }
+    }
+
     /// `config.json` changé par ailleurs (autre fenêtre) : repris, sauf si un changement fait
     /// ici n'est pas encore écrit (il l'emporte).
+    /// Une teinte à l'essai visait le thème d'alors : si le thème de l'interface réglée a changé
+    /// ailleurs, elle est abandonnée (sinon « Valider » l'écrirait pour le nouveau thème).
     pub fn recharger(&mut self, reglages: &ReglagesThemes) {
         if self.modifie_le.is_none() {
+            if reglages.de(self.interface).prereglage != self.reglages.de(self.interface).prereglage {
+                self.annuler_teinte();
+            }
             self.reglages = reglages.clone();
             self.saisies.clear();
         }
     }
 
-    /// Thème de l'interface réglée, tel qu'il s'affichera.
+    /// Réglages que la fenêtre principale doit montrer, `lus` venant de `config.json` : ceux de
+    /// l'écran, teinte à l'essai comprise, tant qu'il est ouvert (une relecture de
+    /// `config.json` n'efface pas l'aperçu) ; `lus` sinon.
+    pub fn reglages_a_montrer(&self, lus: &ReglagesThemes) -> ReglagesThemes {
+        if self.ouvert {
+            self.reglages_apercu()
+        } else {
+            lus.clone()
+        }
+    }
+
+    /// Thème de l'interface réglée, tel qu'il s'affichera (teinte à l'essai comprise).
     pub fn theme(&self) -> Theme {
-        self.reglages.theme_effectif(self.interface)
+        self.reglages_apercu().theme_effectif(self.interface)
     }
 
     /// Préréglage de l'interface réglée.
@@ -203,12 +292,14 @@ impl EcranCouleurs {
 
     /// Choisit le préréglage de l'interface réglée ; les couleurs personnalisées sont effacées
     /// (elles ont été choisies pour l'ancien préréglage) — l'écran demande confirmation avant.
+    /// La teinte choisie pour l'ancien thème part aussi (FR-134).
     pub fn choisir_prereglage(&mut self, prereglage: Prereglage, maintenant: Instant) {
-        let reglage = self.reglages.de_mut(self.interface);
-        if reglage.prereglage == prereglage.cle() {
+        if self.reglages.de(self.interface).prereglage == prereglage.cle() {
             return;
         }
-        reglage.prereglage = prereglage.cle().to_owned();
+        self.annuler_teinte();
+        let reglage = self.reglages.de_mut(self.interface);
+        reglage.choisir(prereglage);
         reglage.surcharges.clear();
         self.saisies.clear();
         self.marquer(maintenant);
@@ -268,12 +359,15 @@ impl EcranCouleurs {
             sortie.modifie = true;
         }
         if !self.ouvert {
-            // Fermée : ce qui restait à écrire l'est tout de suite.
+            // Fermée : ce qui restait à écrire l'est tout de suite (pas la teinte à l'essai).
             sortie.enregistrer |= self.fermer();
         } else if self.a_enregistrer(maintenant) {
             sortie.enregistrer = true;
         } else if self.modifie_le.is_some() {
             ctx.request_repaint_after(DELAI_ENREGISTREMENT);
+        }
+        if std::mem::take(&mut self.apercu_change) {
+            sortie.modifie = true;
         }
         sortie
     }
@@ -289,40 +383,6 @@ impl EcranCouleurs {
             }
         });
         ui.separator();
-
-        // Préréglage.
-        ui.horizontal_wrapped(|ui| {
-            ui.label("Préréglage :");
-            let actuel = self.prereglage();
-            for p in Prereglage::TOUS {
-                if ui.selectable_label(actuel == p, p.nom()).clicked() && p != actuel {
-                    if self.nombre_personnalisees() > 0 {
-                        self.confirmation = Some(Confirmation::Prereglage(p));
-                    } else {
-                        self.choisir_prereglage(p, maintenant);
-                    }
-                }
-            }
-        });
-        self.afficher_confirmation(ui, maintenant);
-
-        // Aperçu en direct.
-        ui.add_space(6.0);
-        apercu::dessiner(ui, &self.theme(), self.interface);
-        ui.add_space(6.0);
-
-        let total: usize = crate::theme::avertissements(&self.theme()).len();
-        if total > 0 {
-            ui.label(
-                RichText::new(format!(
-                    "⚠ {total} paire{} de couleurs sous le contraste conseillé ({}:1) : voir ci-dessous. \
-                     L’enregistrement reste permis.",
-                    if total > 1 { "s" } else { "" },
-                    decimal(MINIMUM_CONSEILLE)
-                ))
-                .color(ui.visuals().warn_fg_color),
-            );
-        }
 
         // Pied : boutons, toujours visibles.
         egui::TopBottomPanel::bottom("couleurs-pied")
@@ -348,9 +408,8 @@ impl EcranCouleurs {
                 });
             });
 
-        // Les couleurs, une par ligne.
         let hauteur = if self.integre {
-            320.0
+            420.0
         } else {
             ui.available_height()
         };
@@ -358,14 +417,147 @@ impl EcranCouleurs {
             .auto_shrink([false, false])
             .max_height(hauteur)
             .show(ui, |ui| {
-                let theme = self.theme();
-                for jeton in Jeton::TOUS {
-                    self.ligne_jeton(ui, jeton, &theme, maintenant);
+                // Grille des thèmes, par catégorie (FR-134).
+                self.grille(ui, maintenant);
+                self.afficher_confirmation(ui, maintenant);
+                self.reglage_teinte(ui, maintenant);
+
+                // Aperçu en direct.
+                ui.add_space(6.0);
+                apercu::dessiner(ui, &self.theme(), self.interface);
+                ui.add_space(6.0);
+
+                let total: usize = crate::theme::avertissements(&self.theme()).len();
+                if total > 0 {
+                    ui.label(
+                        RichText::new(format!(
+                            "⚠ {total} paire{} de couleurs sous le contraste conseillé ({}:1) : voir ci-dessous. \
+                             L’enregistrement reste permis.",
+                            if total > 1 { "s" } else { "" },
+                            decimal(MINIMUM_CONSEILLE)
+                        ))
+                        .color(ui.visuals().warn_fg_color),
+                    );
                 }
+
+                // Les couleurs, une par ligne, posées par-dessus le thème.
+                let n = self.nombre_personnalisees();
+                egui::CollapsingHeader::new(if n == 0 {
+                    "Couleurs une par une".to_owned()
+                } else {
+                    format!("Couleurs une par une ({n} personnalisée{})", pluriel(n))
+                })
+                .id_salt("couleurs-une-par-une")
+                .default_open(true)
+                .show(ui, |ui| {
+                    let theme = self.theme();
+                    for jeton in Jeton::TOUS {
+                        self.ligne_jeton(ui, jeton, &theme, maintenant);
+                    }
+                });
             });
         if self.modifie_le != avant {
             sortie.modifie = true;
         }
+    }
+
+    /// Grille des vignettes : une rangée par catégorie, chaque vignette peinte avec son thème
+    /// dans l'interface réglée (le thème choisi à la teinte montrée, les autres à leur teinte
+    /// par défaut). Un clic choisit le thème (confirmation s'il efface des couleurs
+    /// personnalisées).
+    fn grille(&mut self, ui: &mut egui::Ui, maintenant: Instant) {
+        let actuel = self.prereglage();
+        let teinte = self.teinte();
+        let cadre = ui.visuals().widgets.active.bg_stroke.color;
+        let interface = self.interface;
+        if self.vignettes.as_ref().is_none_or(|(m, _)| *m != interface) {
+            let themes = Prereglage::TOUS.iter().map(|p| p.theme(interface)).collect();
+            self.vignettes = Some((interface, themes));
+        }
+        self.rects_vignettes.clear();
+        for categorie in Categorie::TOUTES {
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(categorie.nom()).strong());
+                ui.label(RichText::new(categorie.description()).small().weak());
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(10.0, 8.0);
+                for p in categorie.themes() {
+                    let choisi = p == actuel;
+                    let en_cache = Prereglage::TOUS
+                        .iter()
+                        .position(|q| *q == p)
+                        .and_then(|i| self.vignettes.as_ref().and_then(|(_, v)| v.get(i)).copied());
+                    let theme = match en_cache {
+                        Some(t) if !choisi => t,
+                        _ => p.theme_teinte(self.interface, teinte),
+                    };
+                    let reponse =
+                        apercu::vignette(ui, &theme, p.nom(), choisi, cadre).on_hover_text(p.description());
+                    self.rects_vignettes.push((p, reponse.rect));
+                    if reponse.clicked() && !choisi {
+                        if self.nombre_personnalisees() > 0 {
+                            self.confirmation = Some(Confirmation::Prereglage(p));
+                        } else {
+                            self.choisir_prereglage(p, maintenant);
+                        }
+                    }
+                }
+            });
+        }
+        ui.add_space(4.0);
+    }
+
+    /// Teinte du thème calculé choisi : barre des teintes et valeur en degrés, essayées en
+    /// direct ; « Valider la teinte » l'enregistre, « Annuler » rend la teinte enregistrée.
+    fn reglage_teinte(&mut self, ui: &mut egui::Ui, maintenant: Instant) {
+        self.rect_teintes = None;
+        let (Some(ambiance), Some(teinte)) = (self.prereglage().ambiance(), self.teinte()) else {
+            return;
+        };
+        ui.separator();
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(format!("Teinte de « {} »", self.prereglage().nom())).strong());
+            let mut valeur = teinte;
+            if ui
+                .add(egui::DragValue::new(&mut valeur).range(0..=359).suffix("°"))
+                .on_hover_text("Teinte en degrés, de 0 à 359")
+                .changed()
+            {
+                self.essayer_teinte(valeur);
+            }
+        });
+        let repere = ui.visuals().text_color();
+        let (reponse, visee) = apercu::barre_teintes(ui, &ambiance, self.interface, teinte, repere);
+        self.rect_teintes = Some(reponse.rect);
+        if let Some(t) = visee {
+            self.essayer_teinte(t);
+        }
+        ui.horizontal(|ui| {
+            let essai = self.teinte_a_l_essai();
+            if ui
+                .add_enabled(essai, egui::Button::new("Valider la teinte"))
+                .on_hover_text("Enregistre la teinte essayée")
+                .clicked()
+            {
+                self.valider_teinte(maintenant);
+            }
+            if ui
+                .add_enabled(essai, egui::Button::new("Annuler"))
+                .on_hover_text("Reprend la teinte enregistrée")
+                .clicked()
+            {
+                self.annuler_teinte();
+            }
+            if essai {
+                ui.label(
+                    RichText::new("Teinte à l’essai, pas encore enregistrée")
+                        .small()
+                        .color(ui.visuals().warn_fg_color),
+                );
+            }
+        });
     }
 
     fn afficher_confirmation(&mut self, ui: &mut egui::Ui, maintenant: Instant) {

@@ -1,13 +1,15 @@
 //! Moteur de thème (FR-025, cahier des charges § 1.3).
 //!
-//! Chaque interface (vue complète, notes rapides) a son thème : un préréglage (Sombre, Clair,
-//! Nuit bleue, Sépia) et des surcharges couleur par couleur, enregistrés dans `config.json`
+//! Chaque interface (vue complète, notes rapides) a son thème : un préréglage (les quatre
+//! d'origine — Sombre, Clair, Nuit bleue, Sépia — ou l'une des ambiances calculées de FR-134,
+//! avec sa teinte) et des surcharges couleur par couleur, enregistrés dans `config.json`
 //! (`themes.complete`, `themes.rapide`). Les écrans prennent **toutes** leurs couleurs d'ici :
 //! hors de ce module, aucune couleur littérale (vérifié par un test qui parcourt les sources).
 //!
 //! - [`Jeton`] : les couleurs nommées d'un thème (liste figée, libellés français pour l'écran
 //!   de réglage FR-090) ; [`Theme`] : une couleur par jeton.
-//! - [`Prereglage`] : les quatre thèmes fournis, déclinés par interface.
+//! - [`Prereglage`] : les thèmes fournis, déclinés par interface, rangés par [`Categorie`] ;
+//!   [`ambiances`] : le calcul des thèmes à teinte (luminance visée, voir `docs/APPARENCE.md`).
 //! - [`ReglagesThemes`] : ce que `config.json` contient ; [`ReglagesThemes::theme_effectif`] =
 //!   préréglage + surcharges.
 //! - [`appliquer`] : règle les `Visuals` d'egui d'après un thème.
@@ -19,6 +21,7 @@
 // Les tests l'exercent en entier.
 #![cfg_attr(not(test), allow(dead_code, unused_imports))]
 
+mod ambiances;
 mod appliquer;
 mod contraste;
 mod courant;
@@ -29,7 +32,12 @@ mod reglages;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_ambiances;
+#[cfg(test)]
+mod tests_lisibilite;
 
+pub use ambiances::{Ambiance, accent as accent_ambiance};
 pub use appliquer::{appliquer, est_sombre};
 pub use contraste::{
     ECART_BANDES_MIN, ECART_SURVOL_MIN, MINIMUM_CONSEILLE, PAIRES_VERIFIEES, avertissements, clarte,
@@ -38,8 +46,8 @@ pub use contraste::{
 pub use courant::Themes;
 pub use jetons::{Jeton, Theme, couleur_depuis_hex, couleur_en_hex, opaque};
 pub use palette::{PALETTE, palette};
-pub use prereglages::Prereglage;
-pub use reglages::{ReglageTheme, ReglagesThemes, charger, enregistrer};
+pub use prereglages::{Categorie, Prereglage};
+pub use reglages::{CLE_TEINTE, ReglageTheme, ReglagesThemes, charger, enregistrer};
 
 use egui::Color32;
 

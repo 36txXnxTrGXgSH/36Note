@@ -31,6 +31,7 @@ pub mod corbeille;
 pub mod echanges;
 pub mod ecrivain;
 pub mod enregistrement;
+pub mod glisser;
 pub mod modifications_ia;
 pub mod parametres;
 pub mod protection;
@@ -45,6 +46,8 @@ mod tests_coffre;
 mod tests_corbeille;
 #[cfg(test)]
 mod tests_echanges;
+#[cfg(test)]
+mod tests_glisser;
 #[cfg(test)]
 mod tests_modifications_ia;
 #[cfg(test)]

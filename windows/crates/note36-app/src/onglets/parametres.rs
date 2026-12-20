@@ -5,7 +5,7 @@
 //!   au plus) ; préréglage de thème **par interface** (Vue complète, Notes rapides ; aperçu
 //!   immédiat) ; retour à la ligne par défaut ; conservation de la corbeille (7 / 30 / 90 jours) ;
 //!   reverrouillage automatique (5 / 15 / 60 minutes / jamais = 0).
-//! - « Personnaliser les couleurs… » (écran Couleurs, FR-090), « Nouveautés » (FR-023), version.
+//! - « Thème et couleurs… » (grille des thèmes, teinte et couleurs, FR-090, FR-134), « Nouveautés » (FR-023), version.
 //! - L'écran ne fait que dessiner des [`ValeursParametres`] (relues à chaque image, donc à jour
 //!   quand l'autre fenêtre change `config.json`) et rendre des [`ActionParametres`] ; l'application
 //!   les applique tout de suite et la session les écrit par le fil d'écriture
@@ -17,7 +17,7 @@ use note36_core::magasin::Magasin;
 use super::ecrivain::{Demande, Reglage};
 use super::session::LockDossier;
 use crate::mode::Mode;
-use crate::theme::{Prereglage, Theme};
+use crate::theme::{Categorie, Prereglage, Theme};
 
 /// Longueur maximale du nom du dossier rapide, en caractères.
 pub const NOM_MAX: usize = 200;
@@ -174,18 +174,27 @@ impl EcranParametres {
                 ] {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(mode.nom()).color(theme.texte_secondaire));
+                        // Les thèmes rangés par catégorie (FR-134) ; la teinte se règle dans
+                        // l'écran « Thème et couleurs ».
                         ComboBox::from_id_salt(("parametres-theme", mode.nom()))
                             .selected_text(actuel.nom())
+                            .height(420.0)
                             .show_ui(ui, |ui| {
-                                for p in Prereglage::TOUS {
-                                    if ui.selectable_label(p == actuel, p.nom()).clicked() && p != actuel {
-                                        actions.push(ActionParametres::Theme(mode, p));
+                                for categorie in Categorie::TOUTES {
+                                    ui.label(
+                                        RichText::new(categorie.nom()).small().color(theme.texte_attenue),
+                                    );
+                                    for p in categorie.themes() {
+                                        if ui.selectable_label(p == actuel, p.nom()).clicked() && p != actuel
+                                        {
+                                            actions.push(ActionParametres::Theme(mode, p));
+                                        }
                                     }
                                 }
                             });
                     });
                 }
-                if ui.link("Personnaliser les couleurs…").clicked() {
+                if ui.link("Thème et couleurs…").clicked() {
                     actions.push(ActionParametres::Couleurs);
                 }
 

@@ -5,6 +5,18 @@ Tenu par l'agent Package, version par version, en français et du point de vue d
 Chaque version reprend les lignes de son entrée dans `crates/note36-app/src/nouveautes.rs`
 (fenêtre « Nouveautés » de l'application) : les deux sont modifiés ensemble.
 
+## 0.1.2 — 20 décembre 2026
+
+- **Nouveau** : 27 thèmes rangés par catégorie (Classiques, Sombres, Clairs, Pastels, Néons,
+  Nature, Contraste élevé, Noir pur), choisis sur une grille d’aperçus dans « Thème et
+  couleurs » (Ctrl+Maj+K), pour chaque vue.
+- **Nouveau** : les nouveaux thèmes prennent la teinte de votre choix : elle s’essaie en direct
+  et n’est enregistrée qu’à « Valider la teinte ». Les quatre thèmes d’origine et vos couleurs
+  personnalisées ne changent pas.
+- **Amélioré** : un onglet que l’on glisse flotte sous la souris et les autres s’écartent pour
+  lui faire place (notes rapides et sections de la vue complète) ; Échap le remet à sa place.
+- **Amélioré** : notes rapides : le bouton « + » est juste après le dernier onglet.
+
 ## 0.1.1 — 20 décembre 2026
 
 - **Nouveau** : installation par un seul fichier, 36Note-Setup-0.1.1.exe : il pose 36Note, ses

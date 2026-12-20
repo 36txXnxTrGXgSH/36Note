@@ -223,3 +223,216 @@ fn apercu_des_deux_interfaces() {
         }
     }
 }
+
+fn clic(p: Pos2) -> Vec<Event> {
+    vec![
+        Event::PointerMoved(p),
+        Event::PointerButton {
+            pos: p,
+            button: PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        },
+        Event::PointerButton {
+            pos: p,
+            button: PointerButton::Primary,
+            pressed: false,
+            modifiers: Modifiers::NONE,
+        },
+    ]
+}
+
+/// FR-134 : la teinte essayée se voit tout de suite (thème de l'écran et aperçu de la fenêtre
+/// principale) mais n'est enregistrée qu'à la validation ; « Annuler » rend l'ancienne.
+#[test]
+fn teinte_essayee_enregistree_seulement_a_la_validation() {
+    let t = Instant::now();
+    let mut ecran = ouvert(Mode::Complete);
+    ecran.choisir_prereglage(Prereglage::Ocean, t);
+    assert!(ecran.a_enregistrer(t + DELAI_ENREGISTREMENT));
+    assert_eq!(ecran.teinte(), Prereglage::Ocean.teinte_par_defaut());
+
+    ecran.essayer_teinte(120);
+    assert!(ecran.teinte_a_l_essai());
+    assert_eq!(ecran.teinte(), Some(120));
+    assert_eq!(
+        ecran.theme(),
+        Prereglage::Ocean.theme_teinte(Mode::Complete, Some(120)),
+        "aperçu en direct"
+    );
+    assert_eq!(ecran.reglages_apercu().complete.teinte(), Some(120));
+    assert_eq!(ecran.reglages().complete.teinte(), None, "rien d'enregistré");
+    assert!(!ecran.a_enregistrer(t + Duration::from_secs(10)), "rien à écrire");
+
+    ecran.annuler_teinte();
+    assert_eq!(ecran.teinte(), Prereglage::Ocean.teinte_par_defaut());
+    assert_eq!(ecran.theme(), Prereglage::Ocean.theme(Mode::Complete));
+
+    ecran.essayer_teinte(300);
+    let v = t + Duration::from_secs(20);
+    ecran.valider_teinte(v);
+    assert!(!ecran.teinte_a_l_essai());
+    assert_eq!(ecran.reglages().complete.teinte(), Some(300));
+    assert_eq!(ecran.reglages().en_valeur()["complete"]["teinte"], 300);
+    assert!(
+        ecran.a_enregistrer(v + DELAI_ENREGISTREMENT),
+        "écrite après validation"
+    );
+    // Les couleurs personnalisées restent applicables par-dessus.
+    ecran.fixer_couleur(Jeton::Texte, hex("#ffffff"), v);
+    let theme = ecran.theme();
+    assert_eq!(theme.texte, hex("#ffffff"));
+    assert_eq!(
+        theme.accent,
+        Prereglage::Ocean.theme_teinte(Mode::Complete, Some(300)).accent
+    );
+}
+
+/// Fermer l'écran ou changer d'interface abandonne la teinte à l'essai ; la fenêtre principale
+/// est prévenue (aperçu à rétablir) sans rien écrire.
+#[test]
+fn teinte_a_l_essai_abandonnee_a_la_fermeture() {
+    let ctx = egui::Context::default();
+    ctx.set_embed_viewports(true);
+    let t = Instant::now();
+    let (reglages, _) = ReglagesThemes::depuis_valeur(&json!({ "rapide": { "prereglage": "neon" } }));
+    let mut ecran = EcranCouleurs::default();
+    ecran.ouvrir(Mode::Rapide, &reglages);
+    image(&ctx, &mut ecran, vec![], t);
+    ecran.essayer_teinte(42);
+    let sortie = image(&ctx, &mut ecran, vec![], t);
+    assert!(
+        sortie.modifie && !sortie.enregistrer,
+        "aperçu changé, rien à écrire"
+    );
+    ecran.choisir_interface(Mode::Complete);
+    assert!(!ecran.teinte_a_l_essai());
+    ecran.choisir_interface(Mode::Rapide);
+    ecran.essayer_teinte(42);
+    assert!(!ecran.fermer(), "rien à écrire");
+    assert!(!ecran.teinte_a_l_essai());
+    assert_eq!(ecran.reglages().rapide.teinte(), None);
+    // Un thème d'origine n'a pas de teinte.
+    ecran.ouvrir(Mode::Rapide, &ReglagesThemes::default());
+    ecran.essayer_teinte(42);
+    assert!(!ecran.teinte_a_l_essai());
+    assert_eq!(ecran.teinte(), None);
+}
+
+/// Changer de thème oublie la teinte choisie pour l'ancien.
+#[test]
+fn changer_de_theme_oublie_la_teinte() {
+    let t = Instant::now();
+    let mut ecran = ouvert(Mode::Rapide);
+    ecran.choisir_prereglage(Prereglage::Neon, t);
+    ecran.essayer_teinte(10);
+    ecran.valider_teinte(t);
+    assert_eq!(ecran.reglages().rapide.teinte(), Some(10));
+    ecran.essayer_teinte(20);
+    ecran.choisir_prereglage(Prereglage::Pastel, t);
+    assert_eq!(ecran.reglages().rapide.teinte(), None);
+    assert!(!ecran.teinte_a_l_essai());
+    assert_eq!(ecran.theme(), Prereglage::Pastel.theme(Mode::Rapide));
+}
+
+/// La grille montre une vignette par thème, dans l'ordre des catégories, et un clic sur une
+/// vignette choisit le thème.
+#[test]
+fn grille_des_vignettes_et_clic() {
+    let ctx = egui::Context::default();
+    ctx.set_embed_viewports(true);
+    crate::theme::appliquer(&Prereglage::Sombre.theme(Mode::Complete), &ctx);
+    let t = Instant::now();
+    for mode in Mode::TOUS {
+        let mut ecran = EcranCouleurs::default();
+        ecran.ouvrir(mode, &ReglagesThemes::default());
+        for _ in 0..3 {
+            image(&ctx, &mut ecran, vec![], t);
+        }
+        let ordre: Vec<_> = ecran.rects_vignettes.iter().map(|(p, _)| *p).collect();
+        assert_eq!(ordre, Prereglage::TOUS.to_vec(), "{mode:?}");
+        let (_, rect) = ecran.rects_vignettes[4];
+        assert_eq!(ecran.rects_vignettes[4].0, Prereglage::Graphite);
+        let sortie = image(&ctx, &mut ecran, clic(rect.center()), t);
+        assert_eq!(ecran.prereglage(), Prereglage::Graphite, "{mode:?}");
+        assert!(sortie.modifie);
+    }
+}
+
+/// La barre des teintes : un clic au tiers vise 120°, et ses bandes sont peintes avec l'accent
+/// réellement calculé.
+#[test]
+fn barre_des_teintes() {
+    let ctx = egui::Context::default();
+    let ambiance = Prereglage::Neon.ambiance().unwrap();
+    let cadre = |evenements: Vec<Event>| {
+        let entree = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 200.0))),
+            events: evenements,
+            ..Default::default()
+        };
+        let (mut rect, mut visee) = (None, None);
+        let sortie = ctx.run(entree, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let (r, v) = apercu::barre_teintes(ui, &ambiance, Mode::Complete, 0, hex("#ffffff"));
+                rect = Some(r.rect);
+                visee = v;
+            });
+        });
+        (sortie, rect.unwrap(), visee)
+    };
+    let (sortie, r, _) = cadre(vec![]);
+    let couleurs: std::collections::HashSet<_> = sortie
+        .shapes
+        .iter()
+        .filter_map(|f| match &f.shape {
+            egui::Shape::Rect(rs) => Some(rs.fill),
+            _ => None,
+        })
+        .collect();
+    for h in [0.0, 120.0, 240.0] {
+        assert!(
+            couleurs.contains(&crate::theme::accent_ambiance(&ambiance, h, Mode::Complete)),
+            "bande {h}°"
+        );
+    }
+    let (_, _, visee) = cadre(clic(egui::pos2(r.left() + r.width() / 3.0 + 1.0, r.center().y)));
+    assert_eq!(visee, Some(120));
+    assert_eq!(apercu::teinte_sous(r, r.right() + 50.0), 359);
+    assert_eq!(apercu::teinte_sous(r, r.left() - 50.0), 0);
+}
+
+/// Revue FR-134 : `config.json` relu pendant qu'une teinte est à l'essai (écriture de l'autre
+/// fenêtre, ou de cet écran après une couleur changée) : la fenêtre principale continue de
+/// montrer l'essai ; si le thème de l'interface a changé ailleurs, l'essai est abandonné (il
+/// visait l'ancien thème) au lieu d'être validé plus tard sur le nouveau.
+#[test]
+fn teinte_a_l_essai_et_config_relue() {
+    let (neon, _) = ReglagesThemes::depuis_valeur(&json!({ "rapide": { "prereglage": "neon" } }));
+    let mut ecran = EcranCouleurs::default();
+    // Fermé : la fenêtre principale montre ce qui est lu.
+    assert_eq!(ecran.reglages_a_montrer(&neon), neon);
+    ecran.ouvrir(Mode::Rapide, &neon);
+    ecran.essayer_teinte(42);
+    assert_eq!(ecran.reglages_a_montrer(&neon).rapide.teinte(), Some(42));
+
+    // Relu, même thème (la vue complète a changé ailleurs) : l'essai reste montré.
+    let (mut relus, _) = ReglagesThemes::depuis_valeur(&json!({
+        "complete": { "prereglage": "clair" },
+        "rapide": { "prereglage": "neon" }
+    }));
+    ecran.recharger(&relus);
+    assert!(ecran.teinte_a_l_essai());
+    let montres = ecran.reglages_a_montrer(&relus);
+    assert_eq!(montres.rapide.teinte(), Some(42));
+    assert_eq!(montres.complete.prereglage(), Prereglage::Clair);
+
+    // Relu, thème des notes rapides changé ailleurs : l'essai part.
+    relus.rapide.choisir(Prereglage::Ocean);
+    ecran.recharger(&relus);
+    assert!(!ecran.teinte_a_l_essai());
+    assert_eq!(ecran.teinte(), Prereglage::Ocean.teinte_par_defaut());
+    assert_eq!(ecran.reglages_a_montrer(&relus), relus);
+    ecran.valider_teinte(Instant::now());
+    assert_eq!(ecran.reglages().rapide.teinte(), None, "rien à valider");
+}

@@ -1,15 +1,19 @@
 //! Dessin des onglets dans la zone centrale de la barre de titre (FR-030, maquette) : onglets
 //! de 26 px, 140 px de large rétrécis jusqu'à 80 px puis défilement par flèches ‹ › et molette ;
-//! coins supérieurs arrondis de 6 px ; « + » et liste ▾ au bout.
+//! coins supérieurs arrondis de 6 px ; « + » juste après le dernier onglet (ou après la flèche ›
+//! quand ils défilent) et liste ▾ au bout de la barre, avec entre les deux un vide où la fenêtre
+//! se déplace (FR-133). Un onglet glissé flotte sous la souris, les autres s'écartent en douceur
+//! ([`super::glisser`]).
 //!
 //! Le dessin ne décide de rien : il rend des [`ActionOnglet`] que la session applique.
 
 use egui::text::{LayoutJob, TextFormat};
 use egui::{
-    Align2, Area, CornerRadius, CursorIcon, FontId, Frame, Id, Order, PointerButton, Rect, Sense, Stroke, Ui,
-    pos2, vec2,
+    Align2, Area, CornerRadius, CursorIcon, FontId, Frame, Id, Order, Painter, PointerButton, Rect, Sense,
+    Stroke, Ui, pos2, vec2,
 };
 
+use super::glisser;
 use super::{EtatEnregistrement, Onglet};
 use crate::theme::Theme;
 
@@ -24,7 +28,12 @@ pub const ARRONDI: u8 = 6;
 /// Diamètre du point « écriture en attente ».
 pub const POINT: f32 = 6.0;
 /// Côté des boutons « + », liste (flèche peinte), « ‹ », « › ».
-const BOUTON: f32 = 24.0;
+pub const BOUTON: f32 = 24.0;
+/// Largeur des flèches ‹ ›.
+const FLECHE: f32 = BOUTON * 0.75;
+/// Vide toujours gardé entre « + » et « ▾ » : la fenêtre s'y déplace et s'y agrandit d'un
+/// double-clic (FR-133).
+pub const ESPACE_DEPLACEMENT: f32 = 32.0;
 /// Croix de l'onglet actif.
 const CROIX: f32 = crate::icones::COTE_CROIX;
 /// Infobulle de la croix de l'onglet actif (raccourci du menu Fichier).
@@ -33,6 +42,10 @@ pub const INFOBULLE_FERMER: &str = "Fermer l’onglet (Ctrl+W)";
 const ECART: f32 = 1.0;
 /// Titre affiché d'une note sans première ligne.
 pub const SANS_TITRE: &str = "Sans titre";
+/// Bande près des bords des onglets qui défilent où l'onglet glissé fait défiler (points).
+const BORD_DEFILEMENT: f32 = 14.0;
+/// Défilement par image quand l'onglet glissé touche un bord (points).
+const PAS_DEFILEMENT: f32 = 6.0;
 
 /// Ce que l'utilisateur a demandé à la barre d'onglets.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -71,7 +84,87 @@ pub struct EtatBarre {
     /// Ids trouvés pour `recherche` (fournis par la session) ; `None` : toute la liste.
     pub resultats: Option<Vec<String>>,
     /// Onglet en cours de glisser.
-    glisse: Option<usize>,
+    glisse: Option<Glisser>,
+}
+
+impl EtatBarre {
+    #[cfg(test)]
+    /// Pendant un glisser : l'onglet saisi et la place qu'il vise (l'ordre enregistré, lui, ne
+    /// change qu'au lâcher).
+    pub fn glisser_en_cours(&self) -> Option<(usize, usize)> {
+        self.glisse.as_ref().map(|g| (g.de, g.vers))
+    }
+}
+
+/// Un glisser d'onglet en cours (FR-133).
+#[derive(Clone, Debug)]
+struct Glisser {
+    /// Note de l'onglet saisi (le glisser s'arrête si elle n'est plus au rang `de`).
+    id: String,
+    de: usize,
+    /// Écart entre le pointeur et le bord gauche de l'onglet au moment de la saisie.
+    saisie: f32,
+    vers: usize,
+}
+
+/// Où se placent les éléments de la barre pour `n` onglets dans `zone`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Disposition {
+    /// Largeur d'un onglet.
+    pub largeur: f32,
+    /// Les onglets débordent : flèches ‹ › et défilement.
+    pub defile: bool,
+    /// Bande où les onglets se montrent (entre les flèches quand ils défilent).
+    pub visible: Rect,
+    /// Flèches ‹ et › (seulement quand ils défilent).
+    pub fleches: Option<(Rect, Rect)>,
+    /// « + » : juste après le dernier onglet, ou après la flèche › quand ils défilent.
+    pub plus: Rect,
+    /// Liste ▾ : au bout de la barre.
+    pub liste: Rect,
+}
+
+/// Disposition de la barre (FR-133) : onglets à gauche, « + » collé au dernier, « ▾ » au bout,
+/// et au moins [`ESPACE_DEPLACEMENT`] de vide entre les deux.
+pub fn disposition(n: usize, zone: Rect) -> Disposition {
+    let haut = zone.center().y - BOUTON / 2.0;
+    let liste = Rect::from_min_size(pos2(zone.right() - BOUTON, haut), vec2(BOUTON, BOUTON));
+    // Les onglets (et leurs flèches) s'arrêtent avant « + » et le vide gardé devant « ▾ ».
+    let fin = (liste.left() - ESPACE_DEPLACEMENT - BOUTON - 2.0).max(zone.left());
+    let (largeur, defile) = largeur_onglets(n, fin - zone.left());
+    let bas = |gauche: f32, droite: f32| {
+        Rect::from_min_max(pos2(gauche, zone.top()), pos2(droite.max(gauche), zone.bottom()))
+    };
+    if defile {
+        let gauche = Rect::from_min_size(pos2(zone.left(), haut), vec2(FLECHE, BOUTON));
+        let droite = Rect::from_min_size(
+            pos2((fin - FLECHE).max(gauche.right()), haut),
+            vec2(FLECHE, BOUTON),
+        );
+        Disposition {
+            largeur,
+            defile,
+            visible: bas(gauche.right() + 2.0, droite.left() - 2.0),
+            fleches: Some((gauche, droite)),
+            plus: Rect::from_min_size(pos2(droite.right() + 2.0, haut), vec2(BOUTON, BOUTON)),
+            liste,
+        }
+    } else {
+        let total = if n == 0 {
+            0.0
+        } else {
+            n as f32 * (largeur + ECART) - ECART
+        };
+        let fin_onglets = zone.left() + total;
+        Disposition {
+            largeur,
+            defile,
+            visible: bas(zone.left(), fin_onglets),
+            fleches: None,
+            plus: Rect::from_min_size(pos2(fin_onglets + 2.0, haut), vec2(BOUTON, BOUTON)),
+            liste,
+        }
+    }
 }
 
 /// Largeur d'un onglet pour `n` onglets dans `place` points, et s'il faut défiler.
@@ -127,175 +220,178 @@ pub fn afficher<T>(
     let mut actions = Vec::new();
     let zone = ui.max_rect();
     let bas = zone.bottom();
-    let haut_bouton = zone.center().y - BOUTON / 2.0;
+    let n = onglets.len();
+    let d = disposition(n, zone);
+    let pas = d.largeur + ECART;
 
-    // À droite : « ▾ » puis « + ».
-    let rect_liste = Rect::from_min_size(pos2(zone.right() - BOUTON, haut_bouton), vec2(BOUTON, BOUTON));
-    let rect_plus = rect_liste.translate(vec2(-BOUTON - 2.0, 0.0));
-    let mut fin_onglets = rect_plus.left() - 4.0;
-
-    let place = (fin_onglets - zone.left()).max(0.0);
-    let (largeur, defile) = largeur_onglets(onglets.len(), place);
-    let mut debut_onglets = zone.left();
-    if defile {
-        // Flèches ‹ › aux deux bouts des onglets.
-        let gauche = Rect::from_min_size(pos2(zone.left(), haut_bouton), vec2(BOUTON * 0.75, BOUTON));
-        let droite = Rect::from_min_size(
-            pos2(fin_onglets - BOUTON * 0.75, haut_bouton),
-            vec2(BOUTON * 0.75, BOUTON),
-        );
+    if let Some((gauche, droite)) = d.fleches {
         if bouton(ui, gauche, "‹", "Onglets précédents", theme) {
-            etat.defilement -= largeur + ECART;
+            etat.defilement -= pas;
         }
         if bouton(ui, droite, "›", "Onglets suivants", theme) {
-            etat.defilement += largeur + ECART;
+            etat.defilement += pas;
         }
-        debut_onglets = gauche.right() + 2.0;
-        fin_onglets = droite.left() - 2.0;
     }
-    let visible = Rect::from_min_max(
-        pos2(debut_onglets, zone.top()),
-        pos2(fin_onglets.max(debut_onglets), bas),
-    );
-    let total = onglets.len() as f32 * (largeur + ECART) - ECART;
+    let visible = d.visible;
+    let total = n as f32 * pas - ECART;
+    let defilement_max = (total - visible.width()).max(0.0);
     // Molette sur les onglets.
-    if defile && ui.rect_contains_pointer(visible) {
+    if d.defile && ui.rect_contains_pointer(visible) {
         let molette = ui.input(|i| i.smooth_scroll_delta);
         etat.defilement -= molette.x + molette.y;
     }
-    etat.defilement = etat.defilement.clamp(0.0, (total - visible.width()).max(0.0));
+
+    // Glisser en cours (FR-133) : arrêté si l'onglet a changé de rang ou s'est fermé, annulé
+    // par Échap ou la perte du focus ; l'onglet flotte sous le pointeur, borné à la bande des
+    // onglets.
+    if etat
+        .glisse
+        .as_ref()
+        .is_some_and(|g| onglets.get(g.de).is_none_or(|o| o.id != g.id))
+    {
+        etat.glisse = None;
+    }
+    if etat.glisse.is_some() && (glisser::echap(ui) || glisser::fenetre_quittee(ui)) {
+        etat.glisse = None;
+    }
+    let pointeur = ui.input(|i| i.pointer.latest_pos());
+    let mut flottant = None;
+    if let Some(g) = etat.glisse.as_mut()
+        && let Some(p) = pointeur
+    {
+        if d.defile {
+            if p.x < visible.left() + BORD_DEFILEMENT {
+                etat.defilement -= PAS_DEFILEMENT;
+                ui.ctx().request_repaint();
+            } else if p.x > visible.right() - BORD_DEFILEMENT {
+                etat.defilement += PAS_DEFILEMENT;
+                ui.ctx().request_repaint();
+            }
+        }
+        etat.defilement = etat.defilement.clamp(0.0, defilement_max);
+        let x = (p.x - g.saisie).clamp(visible.left(), (visible.right() - d.largeur).max(visible.left()));
+        let centre = x + d.largeur / 2.0 - visible.left() + etat.defilement;
+        g.vers = ((centre / pas).floor().max(0.0) as usize).min(n.saturating_sub(1));
+        flottant = Some(Rect::from_min_size(
+            pos2(x, bas - HAUTEUR - glisser::ELEVATION),
+            vec2(d.largeur, HAUTEUR),
+        ));
+    }
+    etat.defilement = etat.defilement.clamp(0.0, defilement_max);
+    let ordre = match &etat.glisse {
+        Some(g) => glisser::ordre_apercu(n, g.de, g.vers),
+        None => (0..n).collect(),
+    };
 
     let peintre = ui.painter_at(visible);
-    let mut rects = Vec::with_capacity(onglets.len());
-    for (i, onglet) in onglets.iter().enumerate() {
-        let x = visible.left() + i as f32 * (largeur + ECART) - etat.defilement;
-        let rect = Rect::from_min_size(pos2(x, bas - HAUTEUR), vec2(largeur, HAUTEUR));
-        rects.push(rect);
-        if !rect.intersects(visible) {
-            continue;
-        }
-        let est_actif = actif == Some(i);
+    for (place, &i) in ordre.iter().enumerate() {
+        let onglet = &onglets[i];
+        let saisi = etat.glisse.as_ref().is_some_and(|g| g.de == i);
+        // Place animée (en rangs, pas en points : un redimensionnement ne fait rien glisser).
+        let id_place = Id::new(("onglet-place", &onglet.id));
+        let cible = Rect::from_min_size(
+            pos2(
+                visible.left() + place as f32 * pas - etat.defilement,
+                bas - HAUTEUR,
+            ),
+            vec2(d.largeur, HAUTEUR),
+        );
+        let (rect, zone_clic, peintre_onglet) = match flottant.filter(|_| saisi) {
+            Some(f) => {
+                // Le rang flottant est noté : au lâcher, l'onglet se pose en partant de là.
+                let rang = (f.left() - visible.left() + etat.defilement) / pas;
+                glisser::anime(ui.ctx(), id_place, rang, false);
+                let p = glisser::peintre_flottant(ui.ctx());
+                glisser::ombre(ui.ctx(), &p, f, coins());
+                (f, f, p)
+            }
+            None => {
+                let rang = glisser::anime(ui.ctx(), id_place, place as f32, true);
+                let rect = cible.translate(vec2((rang - place as f32) * pas, 0.0));
+                if !cible.intersects(visible) && !rect.intersects(visible) {
+                    continue;
+                }
+                (rect, cible.intersect(visible), peintre.clone())
+            }
+        };
         let reponse = ui.interact(
-            rect.intersect(visible),
+            zone_clic,
             Id::new(("onglet", &onglet.id)),
             Sense::click_and_drag(),
         );
-        let arrondi = CornerRadius {
-            nw: ARRONDI,
-            ne: ARRONDI,
-            sw: 0,
-            se: 0,
+        let est_actif = actif == Some(i);
+        let style = Style {
+            est_actif,
+            saisi,
+            survol: reponse.hovered(),
         };
-        if est_actif {
-            peintre.rect_filled(rect, arrondi, theme.onglet_actif);
-        } else if reponse.hovered() {
-            peintre.rect_filled(rect, arrondi, theme.survol);
+        if peindre_onglet(
+            ui,
+            &peintre_onglet,
+            rect,
+            onglet,
+            style,
+            theme,
+            etat_enregistrement,
+        ) {
+            actions.push(ActionOnglet::Fermer(i));
         }
-        // Croix (onglet actif seulement) et point d'écriture en attente.
-        let mut droite_texte = rect.right() - 8.0;
-        if est_actif {
-            let croix = Rect::from_center_size(
-                pos2(rect.right() - 6.0 - CROIX / 2.0, rect.center().y),
-                vec2(CROIX, CROIX),
-            );
-            let r = ui.interact(
-                croix.intersect(visible),
-                Id::new(("onglet-croix", &onglet.id)),
-                Sense::click(),
-            );
-            // Croix peinte (FR-125) : le glyphe manque à la police et faisait un carré.
-            crate::icones::peindre_bouton_croix(&peintre, croix, r.hovered(), theme);
-            if r.on_hover_text(INFOBULLE_FERMER).clicked() {
-                actions.push(ActionOnglet::Fermer(i));
-            }
-            droite_texte = croix.left() - 2.0;
-        }
-        if etat_enregistrement(&onglet.id).point() {
-            let centre = pos2(droite_texte - POINT / 2.0, rect.center().y);
-            peintre.circle_filled(centre, POINT / 2.0, theme.accent);
-            droite_texte -= POINT + 4.0;
-        }
-        let (mut texte, italique) = libelle(&onglet.titre, onglet.protege);
-        if onglet.expire.is_some() {
-            // Note temporaire (FR-044).
-            texte = format!("⏳ {texte}");
-        }
-        // `ongletActif` est le **fond** de l'onglet actif (comme l'aperçu de l'écran Couleurs) :
-        // son texte y était peint de la même couleur, donc invisible (FR-121).
-        let couleur = if est_actif {
-            theme.texte
-        } else {
-            theme.onglet_inactif_texte
-        };
-        let largeur_texte = (droite_texte - rect.left() - 10.0).max(1.0);
-        let mut travail = LayoutJob::single_section(
-            texte.clone(),
-            TextFormat {
-                font_id: FontId::proportional(12.5),
-                color: couleur,
-                italics: italique,
-                ..TextFormat::default()
-            },
-        );
-        travail.wrap.max_width = largeur_texte;
-        travail.wrap.max_rows = 1;
-        travail.wrap.break_anywhere = true;
-        travail.wrap.overflow_character = Some('…');
-        let galee = ui.fonts(|f| f.layout_job(travail));
-        let position = pos2(rect.left() + 10.0, rect.center().y - galee.size().y / 2.0);
-        peintre.galley(position, galee.clone(), couleur);
-        if est_actif {
-            // Gras simulé (la police intégrée n'a pas de graisse) : le texte redoublé d'un
-            // demi-point.
-            peintre.galley(position + vec2(0.5, 0.0), galee, couleur);
-        }
-
+        let texte = texte_onglet(onglet).0;
         let reponse = match onglet.expire {
             Some(e) => {
                 reponse.on_hover_text(format!("{texte}\n{}", super::temporaires::libelle_expiration(e)))
             }
             None => reponse.on_hover_text(texte),
         };
-        if reponse.middle_clicked() {
+        if etat.glisse.is_some() {
+            // Pendant un glisser, les autres boutons ne font rien (clic du milieu = fermer).
+        } else if reponse.middle_clicked() {
             actions.push(ActionOnglet::Fermer(i));
         } else if reponse.clicked_by(PointerButton::Primary) && !est_actif {
             actions.push(ActionOnglet::Activer(i));
         }
-        if reponse.drag_started_by(PointerButton::Primary) {
-            etat.glisse = Some(i);
-        }
-        if etat.glisse == Some(i) && reponse.dragged() {
-            ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+        if reponse.drag_started_by(PointerButton::Primary) && etat.glisse.is_none() {
+            let origine = ui.input(|i| i.pointer.press_origin()).unwrap_or(cible.min);
+            etat.glisse = Some(Glisser {
+                id: onglet.id.clone(),
+                de: i,
+                saisie: origine.x - cible.left(),
+                vers: i,
+            });
         }
     }
-    // Fin du glisser : place d'après l'abscisse du pointeur.
-    if let Some(de) = etat.glisse
-        && ui.input(|i| i.pointer.any_released())
+    if etat.glisse.is_some() {
+        ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+    }
+    // Lâcher : l'ordre change ici seulement, et seulement dans la barre.
+    if let Some(g) = etat.glisse.as_ref()
+        && glisser::lache(ui)
     {
-        etat.glisse = None;
-        if let Some(pointeur) = ui.input(|i| i.pointer.interact_pos()) {
-            let vers = index_sous(pointeur.x, &rects);
-            if vers != de {
-                actions.push(ActionOnglet::Deplacer { de, vers });
-            }
+        let lache = ui.input(|i| i.pointer.interact_pos().or(i.pointer.latest_pos()));
+        if glisser::lacher_dans(zone, lache) && g.vers != g.de {
+            actions.push(ActionOnglet::Deplacer {
+                de: g.de,
+                vers: g.vers,
+            });
         }
+        etat.glisse = None;
     }
 
     if bouton(
         ui,
-        rect_plus,
+        d.plus,
         "+",
         &crate::menus::avec_raccourci(crate::menus::Commande::NouvelleNote),
         theme,
     ) {
         actions.push(ActionOnglet::Nouvelle);
     }
-    let bascule = bouton(ui, rect_liste, LISTE, "Toutes les notes rapides", theme);
+    let bascule = bouton(ui, d.liste, LISTE, "Toutes les notes rapides", theme);
     if bascule {
         etat.liste_ouverte = !etat.liste_ouverte;
     }
     if etat.liste_ouverte
-        && let Some(id) = afficher_liste(ui, rect_liste, liste, etat, theme, !bascule)
+        && let Some(id) = afficher_liste(ui, d.liste, liste, etat, theme, !bascule)
     {
         actions.push(ActionOnglet::Ouvrir(id));
         etat.liste_ouverte = false;
@@ -303,12 +399,112 @@ pub fn afficher<T>(
     actions
 }
 
-/// Index de l'onglet sous l'abscisse `x` (bornée aux onglets).
-pub fn index_sous(x: f32, rects: &[Rect]) -> usize {
-    rects
-        .iter()
-        .position(|r| x < r.center().x)
-        .unwrap_or(rects.len().saturating_sub(1))
+/// Coins supérieurs arrondis d'un onglet.
+fn coins() -> CornerRadius {
+    CornerRadius {
+        nw: ARRONDI,
+        ne: ARRONDI,
+        sw: 0,
+        se: 0,
+    }
+}
+
+/// Comment peindre un onglet.
+#[derive(Clone, Copy)]
+struct Style {
+    est_actif: bool,
+    /// Onglet flottant (FR-133) : toujours sur un fond.
+    saisi: bool,
+    survol: bool,
+}
+
+/// Texte d'un onglet (« ⏳ » devant une note temporaire, FR-044) et s'il est en italique.
+fn texte_onglet<T>(onglet: &Onglet<T>) -> (String, bool) {
+    let (texte, italique) = libelle(&onglet.titre, onglet.protege);
+    if onglet.expire.is_some() {
+        (format!("⏳ {texte}"), italique)
+    } else {
+        (texte, italique)
+    }
+}
+
+/// Peint un onglet dans `rect` : fond, croix (onglet actif), point d'écriture en attente, titre.
+/// Rend vrai si la croix a été cliquée.
+fn peindre_onglet<T>(
+    ui: &mut Ui,
+    peintre: &Painter,
+    rect: Rect,
+    onglet: &Onglet<T>,
+    style: Style,
+    theme: &Theme,
+    etat_enregistrement: &dyn Fn(&str) -> EtatEnregistrement,
+) -> bool {
+    let Style {
+        est_actif,
+        saisi,
+        survol,
+    } = style;
+    let mut ferme = false;
+    if est_actif || saisi {
+        peintre.rect_filled(rect, coins(), theme.onglet_actif);
+    } else if survol {
+        peintre.rect_filled(rect, coins(), theme.survol);
+    }
+    // Croix (onglet actif seulement) et point d'écriture en attente.
+    let mut droite_texte = rect.right() - 8.0;
+    if est_actif {
+        let croix = Rect::from_center_size(
+            pos2(rect.right() - 6.0 - CROIX / 2.0, rect.center().y),
+            vec2(CROIX, CROIX),
+        );
+        let r = ui.interact(
+            croix.intersect(peintre.clip_rect()),
+            Id::new(("onglet-croix", &onglet.id)),
+            Sense::click(),
+        );
+        // Croix peinte (FR-125) : le glyphe manque à la police et faisait un carré.
+        crate::icones::peindre_bouton_croix(peintre, croix, r.hovered(), theme);
+        if r.on_hover_text(INFOBULLE_FERMER).clicked() {
+            ferme = true;
+        }
+        droite_texte = croix.left() - 2.0;
+    }
+    if etat_enregistrement(&onglet.id).point() {
+        let centre = pos2(droite_texte - POINT / 2.0, rect.center().y);
+        peintre.circle_filled(centre, POINT / 2.0, theme.accent);
+        droite_texte -= POINT + 4.0;
+    }
+    let (texte, italique) = texte_onglet(onglet);
+    // `ongletActif` est le **fond** de l'onglet actif (comme l'aperçu de l'écran Couleurs) :
+    // son texte y était peint de la même couleur, donc invisible (FR-121).
+    let couleur = if est_actif || saisi {
+        theme.texte
+    } else {
+        theme.onglet_inactif_texte
+    };
+    let largeur_texte = (droite_texte - rect.left() - 10.0).max(1.0);
+    let mut travail = LayoutJob::single_section(
+        texte,
+        TextFormat {
+            font_id: FontId::proportional(12.5),
+            color: couleur,
+            italics: italique,
+            ..TextFormat::default()
+        },
+    );
+    travail.wrap.max_width = largeur_texte;
+    travail.wrap.max_rows = 1;
+    travail.wrap.break_anywhere = true;
+    travail.wrap.overflow_character = Some('…');
+    let galee = ui.fonts(|f| f.layout_job(travail));
+    let position = pos2(rect.left() + 10.0, rect.center().y - galee.size().y / 2.0);
+    peintre.galley(position, galee.clone(), couleur);
+    if est_actif {
+        // Gras simulé (la police intégrée n'a pas de graisse) : le texte redoublé d'un
+        // demi-point.
+        peintre.galley(position + vec2(0.5, 0.0), galee, couleur);
+    }
+    ferme
 }
 
 /// Nom du bouton de la liste des notes : sa flèche est peinte (FR-127), « ▾ » manquant à la

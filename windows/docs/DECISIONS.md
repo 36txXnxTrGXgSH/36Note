@@ -500,3 +500,50 @@ d'un PC à l'autre ; un secret dans un fichier à côté de l'exe serait lisible
 le Gestionnaire d'identification écrirait sur le PC hôte (D-056). Documenté dans le README et
 affiché dans la fenêtre « Sources » de la version portable. Les derniers dossiers des sélecteurs
 de fichiers natifs (registre, géré par Windows) sont une limite connue, documentée.
+
+## D-058 (2026-12-20) — rendu : glow gardé ; NVIDIA App expliquée dans le README (FR-132)
+Mesure (`installation/essais/mesure-nvidia.ps1`, 30 s par essai, `NOTE36_DONNEES` temporaire ;
+RTX 3080, pilote 621.14, NVIDIA App avec sa superposition déjà lancée à l'ouverture de session) :
+le module de capture `nvspcap64.dll` est chargé **dans tous les cas** — 36note (glow, OpenGL) et,
+avec une fenêtre egui minimale (`installation/essais/sonde-rendu/`), glow, wgpu DX12, wgpu DX12
+« low power » (une seule carte : même adaptateur), wgpu Vulkan, wgpu GL, et même wgpu DX12 sur
+l'adaptateur logiciel WARP (l'énumération des cartes charge déjà le pilote NVIDIA). wgpu n'a plus
+de back-end DX11. Aucun processus NVIDIA nouveau en 30 s (ceux de la superposition tournaient
+déjà ; les arrêter pour observer leur démarrage est exclu). Première image (debug) : 36note glow
+366 ms ; sonde glow 246, DX12 640, DX12 low 410, Vulkan 952, GL 276, WARP 350 ms. Modules du
+pilote chargés : 3 en glow (`nvoglv64`, `nvgpucomp64`, `nvspcap64`), 6 en DX12 et WARP, 10 en
+Vulkan.
+- **glow est gardé** : aucun rendu n'évite l'injection ; wgpu démarre plus lentement, charge plus
+  de modules du pilote et alourdirait l'exe (wgpu, naga). Pas de préférence « basse
+  consommation » (sans effet avec une seule carte). Aucun changement de rendu, donc rien à
+  mesurer avant/après (netteté, frappe, poids) ; portable et installeur inchangés.
+- README : section « 36Note et NVIDIA App » (36Note ne lance rien de NVIDIA ; désactiver la
+  superposition dans les paramètres de NVIDIA App). À refaire avec le script après un changement
+  de pilote ou d'eframe.
+
+## D-059 (2026-12-20) — thèmes calculés : ambiances, teinte, seuils (FR-134)
+- **Modèle** (sur celui de 36Music, sans son code) : une *ambiance* ne porte aucune couleur
+  (famille de fonds, saturations, lumière de l'accent, écart du second accent) ; combinée à une
+  **teinte** (0 à 359°), elle calcule les 25 jetons en visant une **clarté CIE L\*** (luminance
+  relative WCAG) par dichotomie bornée (40 pas) sur la clarté TSL. Une teinte non finie vaut 0°.
+  Les quatre thèmes d'origine restent écrits à la main, inchangés à l'octet ; 23 thèmes calculés
+  en 7 catégories. Noms français, sans marque ni œuvre (« Cyberpunk », « Rétro 80 » : genres).
+- **Teinte** : `themes.<vue>.teinte` dans `config.json` (champ libre, entier 0–359 ; autre
+  valeur ignorée et réécrite telle quelle), oubliée au changement de thème. Essayée en direct
+  (écran et fenêtre principale, y compris après une relecture de `config.json`), écrite
+  **seulement** à « Valider la teinte » ; Annuler, la fermeture, le changement de vue ou un
+  changement du thème fait ailleurs l'abandonnent. `config.json` ne voyage pas (synchro =
+  `Item` seulement) ; une version qui ignore le thème (0.1.1) affiche Sombre avec un
+  avertissement et réécrit nom et teinte tels quels.
+- **Seuils** (tests) : texte 4,5:1 sur chaque surface ; pour les thèmes calculés, texte
+  secondaire et liens aussi à 4,5:1 sur toutes les surfaces (sélection et survol compris), sur
+  les 360 teintes × 2 vues ; texte atténué, icônes, accent et couleurs d'état 3:1 ; bandes
+  D-052. Rendu hors écran : 4,5:1 pour le texte et le texte secondaire (liens des thèmes
+  calculés compris), 3:1 pour le reste — les liens des thèmes d'origine restent à 3:1
+  (« Amélioré » des Nouveautés sur son fond : 4,3:1 en Clair et Sépia, couleurs figées).
+- **Hors seuil, assumé** : bordures décoratives (~1,2:1, comme les thèmes d'origine) ; les 29
+  couleurs de notes et de dossiers d'Android sont choisies par l'utilisateur et ne dépendent pas
+  du thème (sur les panneaux, au plus 9 des 28 couleurs sous 1,5:1 dans un thème calculé,
+  contre 11 en Sépia).
+- **Coût** : les vignettes de la grille sont calculées une fois par vue (cache), pas à chaque
+  image (~2 ms en version optimisée pour 23 thèmes).

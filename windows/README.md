@@ -10,7 +10,7 @@ plus récent.
 
 > 🇫🇷 Application en français uniquement. 🤖 Entièrement réalisée avec Claude.
 
-**Version 0.1.1 du 20 décembre 2026.** L'avancement est suivi dans [`backlog/`](backlog/)
+**Version 0.1.2 du 20 décembre 2026.** L'avancement est suivi dans [`backlog/`](backlog/)
 (une fiche par fonction) ; les choix sont consignés dans [`docs/DECISIONS.md`](docs/DECISIONS.md),
 les versions dans [`CHANGELOG.md`](CHANGELOG.md).
 
@@ -44,6 +44,8 @@ retrouve sa taille, sa place et son thème de couleurs.
 ### Notes rapides, façon Notepad++
 
 - **Onglets dans la barre de titre**, numéros de ligne, interface compacte, sa propre icône.
+  Un onglet glissé flotte sous la souris, les autres s'écartent pour lui faire place (Échap
+  annule) ; le « + » d'une nouvelle note suit le dernier onglet.
 - Écriture automatique 400 ms après la dernière frappe ; rien ne se perd à la fermeture.
 - Rechercher / remplacer, atteindre une ligne, dupliquer, monter ou descendre une ligne, date et
   heure (F5), zoom, retour à la ligne automatique, tableaux simples.
@@ -54,8 +56,12 @@ retrouve sa taille, sa place et son thème de couleurs.
 ### Dans les deux vues
 
 - **Corbeille** : une note supprimée se restaure tant que la corbeille n'est pas vidée.
-- **Thème et couleurs** (Ctrl+Maj+K) : Sombre, Clair, Nuit bleue ou Sépia, chaque couleur
-  réglable, pour chaque vue séparément.
+- **Thème et couleurs** (Ctrl+Maj+K) : 27 thèmes rangés par catégorie (Classiques, Sombres,
+  Clairs, Pastels, Néons, Nature, Contraste élevé, Noir pur), choisis sur une grille
+  d'aperçus ; les thèmes calculés prennent la **teinte** de son choix (essayée en direct,
+  enregistrée par « Valider la teinte »), et chaque couleur reste réglable par-dessus, pour chaque vue
+  séparément. Tous les contrastes sont vérifiés par les tests
+  ([docs/APPARENCE.md](docs/APPARENCE.md)).
 - **Zoom par crans** de 50 à 300 % (Ctrl+molette, Ctrl++ / Ctrl+−), avec une barre de zoom en
   bas de la fenêtre.
 - **Importer / Exporter** : sauvegarde `.36note` (la même que sur le téléphone), Markdown et
@@ -64,14 +70,16 @@ retrouve sa taille, sa place et son thème de couleurs.
   après un temps d'inactivité.
 - **Nouveautés** de chaque version, montrées une fois après une mise à jour.
 
+![Thème et couleurs : grille d'aperçus des thèmes rangés par catégorie](docs/captures/theme-et-couleurs.png)
+
 ## Télécharger
 
-Dans la page de version **`windows-v0.1.1`** de ce dépôt (rubrique *Releases*), deux fichiers,
+Dans la page de version **`windows-v0.1.2`** de ce dépôt (rubrique *Releases*), deux fichiers,
 au choix :
 
-- **`36Note-Setup-0.1.1.exe`** : l'installeur, conseillé. Un seul fichier qui pose 36Note
+- **`36Note-Setup-0.1.2.exe`** : l'installeur, conseillé. Un seul fichier qui pose 36Note
   pour votre compte Windows.
-- **`36Note-Portable-0.1.1.exe`** : la version portable, sans installation, à poser où vous
+- **`36Note-Portable-0.1.2.exe`** : la version portable, sans installation, à poser où vous
   voulez (clé USB).
 
 `SHA256SUMS.txt`, à côté, donne leurs empreintes SHA-256. Il n'y a plus d'archive zip (la
@@ -79,19 +87,19 @@ version 0.1.0 était livrée en archive avec `installer.bat`).
 
 ## Installer
 
-Lancez `36Note-Setup-0.1.1.exe` : une petite fenêtre montre le dossier d'installation, une case
+Lancez `36Note-Setup-0.1.2.exe` : une petite fenêtre montre le dossier d'installation, une case
 « Raccourci sur le bureau » (cochée), « Installer », puis « Lancer 36Note ». Aucun droit
 d'administrateur, rien de téléchargé.
 
 - Les programmes vont dans `%LOCALAPPDATA%\Programs\36Note` ; les raccourcis « 36Note » (vue
   complète) et « 36Note Rapide » (notes rapides) apparaissent dans le menu Démarrer, et sur le
-  bureau si la case est cochée. Sans fenêtre : `36Note-Setup-0.1.1.exe --silencieux
+  bureau si la case est cochée. Sans fenêtre : `36Note-Setup-0.1.2.exe --silencieux
   [--sans-bureau]`.
 - **Mettre à jour** : fermez 36Note (et le client IA qui utilise le connecteur), puis lancez le
   `36Note-Setup-<version>.exe` de la nouvelle version, par-dessus l'ancienne. Tant que l'un
   d'eux tourne, la mise à jour est refusée et rien n'est changé ; sinon les programmes sont
   remplacés d'un coup.
-- **Installé avec l'archive de la version 0.1.0 ?** Lancez simplement `36Note-Setup-0.1.1.exe` :
+- **Installé avec l'archive de la version 0.1.0 ?** Lancez simplement `36Note-Setup-0.1.2.exe` :
   il reprend l'installation faite par `installer.bat` (même dossier), remplace les programmes,
   les raccourcis et l'entrée « Applications installées », et retire les anciens scripts
   (`desinstaller.ps1`, `commun.ps1`). Si vous gardiez l'archive décompressée dans un dossier à
@@ -113,7 +121,7 @@ Le détail est dans le `LISEZ-MOI.txt` posé avec les programmes
 
 ## Version portable
 
-`36Note-Portable-0.1.1.exe` est un seul fichier, sans installation : posez-le où vous voulez
+`36Note-Portable-0.1.2.exe` est un seul fichier, sans installation : posez-le où vous voulez
 (clé USB, dossier à vous) et lancez-le.
 
 - Notes, réglages et taille des fenêtres vont dans `36Note-donnees\` à côté de lui (créé au
@@ -133,9 +141,23 @@ Le détail est dans le `LISEZ-MOI.txt` posé avec les programmes
 
 36Note n'est **pas signé** : au premier lancement de l'un des deux `.exe`, Windows peut afficher
 « Windows a protégé votre ordinateur ». Cliquez sur « Informations complémentaires », puis
-« Exécuter quand même », si le fichier vient bien de la page de version `windows-v0.1.1` de ce
+« Exécuter quand même », si le fichier vient bien de la page de version `windows-v0.1.2` de ce
 dépôt ; vérifiez au besoin son empreinte avec `SHA256SUMS.txt`
-(`Get-FileHash .\36Note-Setup-0.1.1.exe` dans PowerShell).
+(`Get-FileHash .\36Note-Setup-0.1.2.exe` dans PowerShell).
+
+## 36Note et NVIDIA App
+
+Sur un PC équipé d'une carte NVIDIA et de NVIDIA App, la superposition de NVIDIA (l'« overlay »
+affiché par-dessus les jeux) peut se manifester quand 36Note est ouvert. 36Note ne lance aucun
+programme NVIDIA et ne lui envoie rien : c'est le pilote graphique qui charge son module de
+capture (`nvspcap64.dll`) dans les applications qui dessinent avec la carte, comme pour un jeu.
+Mesuré sur un poste (FR-132, `installation/essais/mesure-nvidia.ps1`) : ce module est chargé avec
+le rendu OpenGL de 36Note et, dans une fenêtre d'essai, avec DirectX 12, Vulkan et même le rendu
+logiciel de Windows ; changer de rendu ne l'éviterait donc pas (D-058).
+
+Si elle vous gêne, la superposition se désactive dans les paramètres de NVIDIA App (l'intitulé
+et l'emplacement du réglage varient selon la version) ; désactivée, elle ne s'affiche plus non
+plus dans les jeux.
 
 ## Raccourcis clavier
 

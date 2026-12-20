@@ -4,9 +4,14 @@
 //! ```json
 //! "themes": {
 //!   "complete": { "prereglage": "sombre", "surcharges": { "fond": "#15171c" } },
-//!   "rapide":   { "prereglage": "sepia",  "surcharges": {} }
+//!   "rapide":   { "prereglage": "neon",   "teinte": 185, "surcharges": {} }
 //! }
 //! ```
+//!
+//! `teinte` (FR-134, degrés de 0 à 359) n'existe que pour un thème calculé dont l'utilisateur a
+//! choisi la teinte ; absente, le thème prend sa teinte par défaut. Elle est lue dans les champs
+//! libres (`extra`) : une valeur mal formée est ignorée et réécrite telle quelle, sans rendre
+//! illisibles les autres réglages.
 //!
 //! Un jeton inconnu (version plus récente…) est conservé mais ignoré ; une couleur mal formée
 //! ou un préréglage inconnu sont ignorés avec un avertissement. Les champs inconnus sont
@@ -22,11 +27,14 @@ use serde_json::{Map, Value};
 use super::{Jeton, Prereglage, Theme, couleur_depuis_hex, couleur_en_hex};
 use crate::mode::Mode;
 
+/// Clé de la teinte dans le réglage d'une interface (FR-134).
+pub const CLE_TEINTE: &str = "teinte";
+
 /// Réglage du thème d'une interface.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ReglageTheme {
-    /// Clé du préréglage (`sombre`, `clair`, `nuitBleue`, `sepia`).
+    /// Clé du préréglage (`sombre`, `clair`, `nuitBleue`, `sepia`, `neon`…).
     pub prereglage: String,
     /// Jeton (clé JSON) → couleur `#rrggbb`. Valeurs gardées brutes : une valeur mal formée
     /// ou un jeton inconnu sont réécrits tels quels.
@@ -51,6 +59,37 @@ impl ReglageTheme {
         Prereglage::depuis_cle(&self.prereglage).unwrap_or(Prereglage::Sombre)
     }
 
+    /// Teinte choisie pour un thème calculé (degrés, 0 à 359) ; `None` : absente ou mal formée
+    /// (teinte par défaut du thème).
+    pub fn teinte(&self) -> Option<u16> {
+        self.extra
+            .get(CLE_TEINTE)
+            .and_then(Value::as_u64)
+            .and_then(|t| u16::try_from(t).ok())
+            .filter(|t| *t < 360)
+    }
+
+    /// Fixe (ou retire, `None`) la teinte choisie.
+    pub fn fixer_teinte(&mut self, teinte: Option<u16>) {
+        match teinte {
+            Some(t) => {
+                self.extra.insert(CLE_TEINTE.to_owned(), Value::from(t % 360));
+            }
+            None => {
+                self.extra.remove(CLE_TEINTE);
+            }
+        }
+    }
+
+    /// Choisit un préréglage : la teinte choisie pour l'ancien part (elle ne vaut que pour lui) ;
+    /// les surcharges restent (l'écran « Thème et couleurs » les efface après confirmation).
+    pub fn choisir(&mut self, prereglage: Prereglage) {
+        if self.prereglage != prereglage.cle() {
+            self.prereglage = prereglage.cle().to_owned();
+            self.fixer_teinte(None);
+        }
+    }
+
     /// Préréglage + surcharges, et les avertissements de lecture (préréglage inconnu, couleur
     /// mal formée). Un jeton inconnu est ignoré sans bruit.
     pub fn effectif(&self, interface: Mode) -> (Theme, Vec<String>) {
@@ -62,7 +101,7 @@ impl ReglageTheme {
                 self.prereglage
             ));
         }
-        let mut theme = self.prereglage().theme(interface);
+        let mut theme = self.prereglage().theme_teinte(interface, self.teinte());
         for (cle, valeur) in &self.surcharges {
             let Some(jeton) = Jeton::depuis_cle(cle) else {
                 continue;

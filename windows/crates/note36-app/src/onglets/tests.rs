@@ -5,7 +5,7 @@ use note36_core::operations::Operations;
 use note36_core::rapide::blocs_depuis_texte;
 use note36_core::trousseau::Trousseau;
 
-use super::barre::{LARGEUR, LARGEUR_MIN, SANS_TITRE, date_courte, index_sous, largeur_onglets, libelle};
+use super::barre::{LARGEUR, LARGEUR_MIN, SANS_TITRE, date_courte, largeur_onglets, libelle};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -103,16 +103,6 @@ fn libelles() {
     assert_eq!(libelle("Code", true), ("🔒 Code".into(), false));
     assert_eq!(date_courte(0), "01/01/1970");
     assert_eq!(date_courte(1_765_000_000_000), "06/12/2025");
-}
-
-#[test]
-fn place_sous_le_pointeur() {
-    let rects: Vec<Rect> = (0..3)
-        .map(|i| Rect::from_min_size(pos2(i as f32 * 100.0, 0.0), vec2(100.0, 26.0)))
-        .collect();
-    assert_eq!(index_sous(10.0, &rects), 0);
-    assert_eq!(index_sous(160.0, &rects), 2);
-    assert_eq!(index_sous(500.0, &rects), 2);
 }
 
 // --- Session sur un vrai magasin (dossier temporaire) ---

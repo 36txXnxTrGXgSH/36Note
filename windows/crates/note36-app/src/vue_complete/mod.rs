@@ -34,6 +34,8 @@ mod tests_clavier;
 #[cfg(test)]
 mod tests_ecriture;
 #[cfg(test)]
+mod tests_glisser;
+#[cfg(test)]
 mod tests_organisation;
 #[cfg(test)]
 mod tests_protection;

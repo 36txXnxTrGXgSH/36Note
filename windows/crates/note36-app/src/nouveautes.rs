@@ -71,6 +71,34 @@ pub struct Entree {
 /// Toutes les versions, **la plus récente en tête** (ordre d'affichage).
 pub const NOUVEAUTES: &[Entree] = &[
     Entree {
+        version: "0.1.2",
+        date: "20 décembre 2026",
+        lignes: &[
+            Ligne {
+                genre: Genre::Nouveau,
+                texte: "27 thèmes rangés par catégorie (Classiques, Sombres, Clairs, Pastels, Néons, \
+                        Nature, Contraste élevé, Noir pur), choisis sur une grille d’aperçus dans \
+                        « Thème et couleurs » (Ctrl+Maj+K), pour chaque vue.",
+            },
+            Ligne {
+                genre: Genre::Nouveau,
+                texte: "Les nouveaux thèmes prennent la teinte de votre choix : elle s’essaie en \
+                        direct et n’est enregistrée qu’à « Valider la teinte ». Les quatre thèmes \
+                        d’origine et vos couleurs personnalisées ne changent pas.",
+            },
+            Ligne {
+                genre: Genre::Ameliore,
+                texte: "Un onglet que l’on glisse flotte sous la souris et les autres s’écartent \
+                        pour lui faire place (notes rapides et sections de la vue complète) ; \
+                        Échap le remet à sa place.",
+            },
+            Ligne {
+                genre: Genre::Ameliore,
+                texte: "Notes rapides : le bouton « + » est juste après le dernier onglet.",
+            },
+        ],
+    },
+    Entree {
         version: "0.1.1",
         date: "20 décembre 2026",
         lignes: &[

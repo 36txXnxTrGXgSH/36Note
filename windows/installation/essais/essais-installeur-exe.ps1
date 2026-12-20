@@ -27,7 +27,7 @@
     profil réel et la racine du dépôt sont toujours vérifiés.
 
 .EXAMPLE
-    powershell -NoProfile -ExecutionPolicy Bypass -File installation\essais\essais-installeur-exe.ps1 -Installeur dist\36Note-Setup-0.1.1.exe
+    powershell -NoProfile -ExecutionPolicy Bypass -File installation\essais\essais-installeur-exe.ps1 -Installeur dist\36Note-Setup-0.1.2.exe
 #>
 [CmdletBinding()]
 param(

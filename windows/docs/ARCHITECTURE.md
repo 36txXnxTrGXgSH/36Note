@@ -336,9 +336,22 @@ note36-installeur (binaire 36note-installeur, publié 36Note-Setup-<version>.exe
   barre de titre et survol que les notes rapides dans les quatre préréglages (le `#191c22` de
   D-019 est remplacé), l'onglet de section actif garde `fondEdition`. Les surcharges de
   l'utilisateur restent posées par-dessus le préréglage.
+- **Thèmes calculés (FR-134, `ambiances.rs`)** : 23 ambiances de plus, rangées par
+  `Categorie` (Classiques — les quatre ci-dessus, inchangés —, Sombres, Clairs, Pastels, Néons,
+  Nature, Contraste élevé, Noir pur). Une `Ambiance` ne porte aucune couleur (famille de fonds,
+  saturations, clarté de l'accent, écart du second accent) ; combinée à une **teinte** (0 à
+  359°), `construire` calcule les 25 jetons en visant une **luminance relative** par
+  dichotomie (`teinter`, `nuance` en clarté L\*), d'après des clartés visées par famille de
+  fonds (`Cibles`). Accent de la vue complète sur la teinte, des notes rapides sur la teinte
+  secondaire. `Prereglage::theme_teinte(Mode, Option<u16>)` ; `theme(Mode)` = teinte par
+  défaut. Garde-fou : `tests_ambiances.rs` (chaque thème × 12 teintes × 2 interfaces, texte
+  ≥ 4,5:1, icônes ≥ 3:1, bandes) et `tests_lisibilite.rs` (rendu hors écran des vrais écrans
+  et dialogues, chaque texte peint mesuré sur le fond peint sous lui ; PNG avec
+  `NOTE36_APERCUS`). Détails et liste : `docs/APPARENCE.md`.
 - `config.json` : `Config::themes` reste une valeur JSON brute dans `note36-core` ;
-  `ReglagesThemes` la structure côté application : `{complete|rapide: {prereglage,
-  surcharges: {jeton: "#rrggbb"}}}`. Jeton inconnu conservé et ignoré, couleur mal formée ou
+  `ReglagesThemes` la structure côté application : `{complete|rapide: {prereglage, teinte?,
+  surcharges: {jeton: "#rrggbb"}}}` (`teinte` lue dans les champs libres : mal formée, elle est
+  ignorée et réécrite ; `ReglageTheme::choisir` change de préréglage et oublie la teinte). Jeton inconnu conservé et ignoré, couleur mal formée ou
   préréglage inconnu ignorés avec avertissement, champs inconnus réécrits. `charger` /
   `enregistrer` passent par `Magasin::lire_fichier` / `modifier_fichier`.
 - `appliquer(&Theme, &Context)` : `Visuals` d'egui (fonds, sélection, liens, widgets,
@@ -367,15 +380,20 @@ note36-installeur (binaire 36note-installeur, publié 36Note-Setup-<version>.exe
   (`noter_vue`, transaction du magasin sur `config.json`). `Note36App::afficher_nouveautes()`
   la rouvre sur toutes les versions (menus FR-035, FR-053).
 
-### `note36-app::reglage_couleurs` — écran « Couleurs » (FR-090, D-021)
+### `note36-app::reglage_couleurs` — écran « Thème et couleurs » (FR-090, FR-134, D-021)
 - `EcranCouleurs` : état (interface réglée, copie des `ReglagesThemes`, saisies `#rrggbb`,
   confirmation en attente) et logique testée sans fenêtre : `fixer_couleur`,
   `retablir_couleur`, `retablir_prereglage`, `choisir_prereglage` (efface les couleurs
   personnalisées, après confirmation), `avertissements_jeton` (« ⚠ Contraste 3,2:1 — sous le
   minimum conseillé de 4,5:1 (avec « Fond ») » sur chaque ligne en cause).
-- Fenêtre propre : `show_viewport_immediate` (titre « Couleurs — 36Note ») ; fenêtre interne
-  d'egui si le système n'offre pas de second viewport. `apercu.rs` : miniature de l'interface
-  réglée, dessinée au pinceau avec le thème en cours d'édition (chaque jeton y a sa place).
+- Fenêtre propre : `show_viewport_immediate` (titre « Thème et couleurs — 36Note ») ; fenêtre
+  interne d'egui si le système n'offre pas de second viewport. `apercu.rs` : miniature de
+  l'interface réglée, dessinée au pinceau avec le thème en cours d'édition (chaque jeton y a sa
+  place) ; `vignette` (grille des thèmes par catégorie, FR-134) ; `barre_teintes` (bandes
+  peintes avec l'accent réellement calculé pour chaque teinte).
+- Teinte (FR-134) : `essayer_teinte` la montre partout (`reglages_apercu`, que l'application
+  donne à `Themes::mettre_a_jour`) sans rien écrire ; `valider_teinte` l'enregistre ;
+  `annuler_teinte`, un changement d'interface ou la fermeture l'abandonnent.
 - Chaque changement s'applique tout de suite à la fenêtre principale (`Themes::mettre_a_jour`)
   et s'écrit dans `config.json` après 300 ms de calme (`DELAI_ENREGISTREMENT`) ou à la
   fermeture ; l'autre fenêtre le relit par sa veille (≤ 1 s). Un `config.json` changé ailleurs
@@ -796,6 +814,25 @@ note36-installeur (binaire 36note-installeur, publié 36Note-Setup-<version>.exe
   note protégée ; « + » et liste (flèche peinte, FR-127 ; titre, date, recherche FR-012 limitée
   au dossier rapide).
   Le dessin rend des `ActionOnglet`, la session les applique.
+  Disposition (FR-133, `disposition(n, zone)`) : « + » **juste après le dernier onglet** (après
+  la flèche › quand ils défilent), « ▾ » au bout de la barre, et toujours au moins
+  `ESPACE_DEPLACEMENT` = 32 points de vide entre les deux, où la fenêtre se glisse et s'agrandit
+  d'un double-clic (le fond de `barre_titre`).
+- `glisser.rs` (FR-133) : glisser flottant commun aux onglets rapides et aux onglets de
+  sections de la vue complète. L'onglet saisi est peint sur un calque `Order::Tooltip`, avec une
+  ombre et 2 points d'élévation, et suit le pointeur (horizontalement, borné à la bande des
+  onglets) ; l'**aperçu** `ordre_apercu(n, de, vers)` range les autres, dont la place est animée
+  (`anime`, 120 ms, `animate_value_with_time`) : en rangs pour les onglets rapides (de largeur
+  égale ; un redimensionnement ne fait rien glisser), en points autour d'un glisser seulement
+  pour les sections (largeurs variables, passage à la ligne : place visée par `place_visee`,
+  sens de lecture, sans oscillation). Le rang flottant est noté sans animation pendant le
+  glisser : au lâcher, l'onglet se pose en partant de là. L'ordre enregistré ne change qu'au
+  lâcher (`ActionOnglet::Deplacer`, `Action::Reordonner`) ; Échap (lue dans les événements bruts :
+  le glisser-déposer d'egui la consomme quand un objet est porté) ou un lâcher hors de la barre
+  (`lacher_dans`, 8 points de marge) annulent. Sections : état dans la mémoire d'egui, id fixe
+  par section (l'ordre affiché change pendant le glisser), ordre déposé montré tant que le fil
+  d'écriture ne l'a pas rendu (2 s au plus) ; une page portée sur un onglet de section s'y range
+  toujours (glisser-déposer d'egui).
 - `session.rs` : `SessionRapide` ouverte à la première vue rapide (dossier rapide FR-028,
   `Trousseau` de la session, cache `Images` libéré par `proprietaire_images(id)` à la
   fermeture d'un onglet). Veille de `36note.json` (≤ 250 ms) → `rafraichir` : onglets des
