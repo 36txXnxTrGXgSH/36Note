@@ -74,6 +74,7 @@ import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import com.note36.app.data.Block
 import com.note36.app.data.Attribut
+import com.note36.app.data.MenuStyles
 import com.note36.app.data.BlockType
 import com.note36.app.data.StyleSpan
 import com.note36.app.data.TableData
@@ -189,8 +190,12 @@ fun NoteEditorScreen(viewModel: NotesViewModel, noteId: String, activity: Fragme
             effacer = reset
         )
 
-    /** Applique une mise en forme à la portion visée par [cibleDuStyle]. */
-    fun styleSelection(
+    /**
+     * Les blocs après une mise en forme de la portion visée par [cibleDuStyle], ou `null` s'il n'y
+     * a rien à faire. [styleSelection] l'enregistre ; « Effacer les styles » l'enchaîne avec le
+     * retrait du style de paragraphe, en une seule étape d'annulation.
+     */
+    fun calculerStyle(
         colorIndex: Int?,
         sizeStep: Int?,
         reset: Boolean = false,
@@ -198,23 +203,23 @@ fun NoteEditorScreen(viewModel: NotesViewModel, noteId: String, activity: Fragme
         surligneur: Int? = null,
         retirerSurligneur: Boolean = false,
         taillePt: Int? = null
-    ) {
-        val blockId = activeBlockId ?: return
-        val block = blocks.firstOrNull { it.id == blockId } ?: return
+    ): List<Block>? {
+        val blockId = activeBlockId ?: return null
+        val block = blocks.firstOrNull { it.id == blockId } ?: return null
 
         // Cellule de tableau : la mise en forme est portée par la cellule elle-même
         val cellKey = activeCellKey
         if (block.type == BlockType.TABLE && cellKey != null) {
-            val table = block.table ?: return
-            val (row, col) = TableData.parseKey(cellKey) ?: return
+            val table = block.table ?: return null
+            val (row, col) = TableData.parseKey(cellKey) ?: return null
             // La cellule visée a pu disparaître entre-temps (tri, ligne ou colonne supprimée)
-            if (row !in table.rows.indices || col !in 0 until table.colCount) return
+            if (row !in table.rows.indices || col !in 0 until table.colCount) return null
             val text = table.rows[row].getOrElse(col) { "" }
             val current = table.spansAt(row, col)
-            val cible = cibleDuStyle(text, current, reset) ?: return
+            val cible = cibleDuStyle(text, current, reset) ?: return null
             val start = cible.first
             val end = cible.last
-            if (end <= start) return
+            if (end <= start) return null
 
             val spans = when {
                 reset -> TextStyles.clear(current, start, end)
@@ -225,18 +230,14 @@ fun NoteEditorScreen(viewModel: NotesViewModel, noteId: String, activity: Fragme
                 )
             }
 
-            commit(
-                blocks.map {
-                    if (it.id == blockId) it.copy(table = table.setCellSpans(row, col, spans)) else it
-                }
-            )
-            return
+            return blocks.map {
+                if (it.id == blockId) it.copy(table = table.setCellSpans(row, col, spans)) else it
+            }
         }
-
-        val cible = cibleDuStyle(block.text, block.spans, reset) ?: return
+        val cible = cibleDuStyle(block.text, block.spans, reset) ?: return null
         val start = cible.first
         val end = cible.last
-        if (end <= start) return
+        if (end <= start) return null
 
         val spans = when {
             reset -> TextStyles.clear(block.spans, start, end)
@@ -246,7 +247,20 @@ fun NoteEditorScreen(viewModel: NotesViewModel, noteId: String, activity: Fragme
                 surligneur = surligneur, retirerSurligneur = retirerSurligneur, taillePt = taillePt
             )
         }
-        commit(blocks.map { if (it.id == blockId) it.copy(spans = spans) else it })
+        return blocks.map { if (it.id == blockId) it.copy(spans = spans) else it }
+    }
+
+    /** Applique une mise en forme à la portion visée par [cibleDuStyle]. */
+    fun styleSelection(
+        colorIndex: Int?,
+        sizeStep: Int?,
+        reset: Boolean = false,
+        attribut: Attribut? = null,
+        surligneur: Int? = null,
+        retirerSurligneur: Boolean = false,
+        taillePt: Int? = null
+    ) {
+        calculerStyle(colorIndex, sizeStep, reset, attribut, surligneur, retirerSurligneur, taillePt)?.let { commit(it) }
     }
 
     /*
@@ -309,6 +323,49 @@ fun NoteEditorScreen(viewModel: NotesViewModel, noteId: String, activity: Fragme
 
     /** Bloc où se trouve le curseur, s'il est de texte ou de liste. */
     fun blocActif(): Block? = blocks.firstOrNull { it.id == activeBlockId && it.type != BlockType.TABLE && it.type != BlockType.IMAGE }
+
+    /**
+     * Pose un style de paragraphe (ou l'enlève), puis remet le curseur au même endroit du texte :
+     * le bloc a pu être coupé et réuni à un bloc de code voisin ([PageWord.positionGlobale]).
+     */
+    fun changerStyleParagraphe(calcul: (List<Block>, Block) -> List<Block>, base: List<Block> = blocks): Boolean {
+        val actif = base.firstOrNull { it.id == activeBlockId && it.type != BlockType.TABLE && it.type != BlockType.IMAGE }
+            ?: return false
+        val position = PageWord.positionGlobale(base, actif.id, activeSelection.min)
+        val apres = calcul(base, actif)
+        if (apres == blocks) return false
+        commit(apres)
+        focusDemande = position?.let { PageWord.depuisPositionGlobale(apres, it) }
+        return true
+    }
+
+    /** Une entrée du menu « Styles » (1.27, D-061). */
+    fun appliquerStyleMenu(style: MenuStyles.Style, etat: MenuStyles.EtatStyles) {
+        when (style) {
+            MenuStyles.Style.CODE_EN_LIGNE -> styleSelection(colorIndex = null, sizeStep = null, attribut = Attribut.CODE)
+            MenuStyles.Style.MACHINE_A_ECRIRE -> styleSelection(colorIndex = null, sizeStep = null, attribut = Attribut.MONO)
+            MenuStyles.Style.MAJUSCULES -> styleSelection(colorIndex = null, sizeStep = null, attribut = Attribut.MAJUSCULES)
+            MenuStyles.Style.SURLIGNEUR ->
+                if (etat.surligneur) styleSelection(colorIndex = null, sizeStep = null, retirerSurligneur = true)
+                else styleSelection(colorIndex = null, sizeStep = null, surligneur = MenuStyles.TEINTE_SURLIGNEUR)
+            MenuStyles.Style.PETIT -> styleSelection(colorIndex = null, sizeStep = if (etat.petit) 0 else MenuStyles.CRAN_PETIT)
+            MenuStyles.Style.CHAPEAU, MenuStyles.Style.BLOC_DE_CODE -> {
+                val valeur = if (style == MenuStyles.Style.CHAPEAU) Block.STYLE_CHAPEAU else Block.STYLE_CODE
+                if (!changerStyleParagraphe({ liste, actif -> PageWord.basculerStyle(liste, actif.id, activeSelection.min, activeSelection.max, valeur) })) {
+                    if (blocActif() == null) scope.launch { snackbar.showSnackbar("Placez le curseur dans un paragraphe.") }
+                }
+            }
+            MenuStyles.Style.EFFACER -> {
+                // La mise en forme des caractères, puis le style de paragraphe : une seule étape.
+                val caracteres = calculerStyle(colorIndex = null, sizeStep = null, reset = true) ?: blocks
+                if (!changerStyleParagraphe({ liste, actif -> PageWord.definirStyle(liste, actif.id, activeSelection.min, activeSelection.max, null) }, caracteres) &&
+                    caracteres != blocks
+                ) {
+                    commit(caracteres)
+                }
+            }
+        }
+    }
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
@@ -462,6 +519,20 @@ fun NoteEditorScreen(viewModel: NotesViewModel, noteId: String, activity: Fragme
                     } else block.spans
                     TextStyles.spanTouching(spans, activeSelection.min)
                 }
+                // Menu « Styles » (1.27) : la cellule, le paragraphe ou la liste du curseur.
+                val etatStyles = blocks.firstOrNull { it.id == activeBlockId }?.let { block ->
+                    val cellKey = activeCellKey
+                    when {
+                        block.type == BlockType.TABLE && cellKey != null ->
+                            TableData.parseKey(cellKey)?.let { (row, col) ->
+                                val table = block.table ?: return@let null
+                                if (row !in table.rows.indices || col !in 0 until table.colCount) return@let null
+                                MenuStyles.etat(table.rows[row].getOrElse(col) { "" }, table.spansAt(row, col), activeSelection.min, activeSelection.max, null)
+                            }
+                        block.type == BlockType.TABLE || block.type == BlockType.IMAGE -> null
+                        else -> MenuStyles.etat(block.text, block.spans, activeSelection.min, activeSelection.max, block)
+                    }
+                } ?: MenuStyles.EtatStyles()
                 RubanTelephone(
                     style = styleCourant,
                     nuit = pageSombre,
@@ -523,7 +594,9 @@ fun NoteEditorScreen(viewModel: NotesViewModel, noteId: String, activity: Fragme
                     onImage = { choisirImage() },
                     onRechercher = { dialog = EditorDialog.RECHERCHE },
                     onNuit = { viewModel.setWordNuit(!pageSombre) },
-                    onMono = { viewModel.setWordMono(!monoPage) }
+                    onMono = { viewModel.setWordMono(!monoPage) },
+                    etatStyles = etatStyles,
+                    onStyle = { appliquerStyleMenu(it, etatStyles) }
                 )
             }
           }
@@ -616,6 +689,14 @@ fun NoteEditorScreen(viewModel: NotesViewModel, noteId: String, activity: Fragme
                         onCollerTableau = { position, grille ->
                             val tableau = Block(type = BlockType.TABLE, table = com.note36.app.data.CopieTableau.nouveauTableau(grille))
                             commit(PageWord.insererSousLeCurseur(blocks, block.id, position, tableau))
+                        },
+                        onEntree = { position ->
+                            val resultat = PageWord.entreeDansStyle(blocks, block.id, position)
+                            if (resultat != null) {
+                                commit(resultat.first, block.id)
+                                focusDemande = resultat.second
+                            }
+                            resultat != null
                         },
                         onEffacerDebut = {
                             val (fusion, curseur) = PageWord.fusionnerAvecPrecedent(blocks, block.id)

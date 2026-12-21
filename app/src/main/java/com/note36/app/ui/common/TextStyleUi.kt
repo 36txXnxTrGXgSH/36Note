@@ -3,6 +3,7 @@ package com.note36.app.ui.common
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
@@ -13,6 +14,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.style.BaselineShift
+import com.note36.app.data.MenuStyles
 import com.note36.app.data.StyleSpan
 import com.note36.app.ui.theme.Palette
 
@@ -35,8 +37,19 @@ fun sizeLabelFor(step: Int): String = when (step.coerceIn(-2, 3)) {
     else -> "Normal"
 }
 
-/** Style Compose correspondant à une mise en forme 36Note. */
-fun StyleSpan.toSpanStyle(): SpanStyle = SpanStyle(
+/**
+ * Fond du code en ligne quand on ne sait pas le dessiner arrondi (cellules de tableau) : un gris
+ * léger, translucide, lisible sur la feuille claire comme sur la sombre.
+ */
+val FOND_CODE_SIMPLE = Color(0x26808080)
+
+/**
+ * Style Compose correspondant à une mise en forme 36Note.
+ *
+ * [fondCode] : fond du code en ligne (D-061). La page du téléphone le dessine elle-même, arrondi,
+ * derrière le texte (`VueWord`) et passe [Color.Unspecified] ; ailleurs, un fond simple.
+ */
+fun StyleSpan.toSpanStyle(fondCode: Color = FOND_CODE_SIMPLE): SpanStyle = SpanStyle(
     // Texte surligné sans couleur choisie : sombre, comme dans Word — en thème sombre, un texte
     // clair sur un surligneur vif était illisible.
     color = colorIndex?.let { Palette.accent(it) } ?: if (highlight != null) Color(0xFF1B1D21) else Color.Unspecified,
@@ -53,7 +66,9 @@ fun StyleSpan.toSpanStyle(): SpanStyle = SpanStyle(
         else -> null
     },
     // Surligneur franc (1.17) : à 45 %, il devenait terne, voire invisible, sur fond sombre.
-    background = highlight?.let { Palette.accent(it).copy(alpha = 0.85f) } ?: Color.Unspecified,
+    background = highlight?.let { Palette.accent(it).copy(alpha = 0.85f) } ?: if (code) fondCode else Color.Unspecified,
+    // Code en ligne et machine à écrire (1.27, D-061) : chasse fixe.
+    fontFamily = if (code || mono) FontFamily.Monospace else null,
     fontWeight = if (bold) FontWeight.Bold else null,
     fontStyle = if (italic) FontStyle.Italic else null,
     textDecoration = when {
@@ -64,13 +79,16 @@ fun StyleSpan.toSpanStyle(): SpanStyle = SpanStyle(
     }
 )
 
-/** Applique les mises en forme à un texte, sans en changer la longueur. */
-fun applySpans(text: String, spans: List<StyleSpan>): AnnotatedString {
-    val builder = AnnotatedString.Builder(text)
+/**
+ * Applique les mises en forme à un texte, sans en changer la longueur : les majuscules (D-061)
+ * remplacent des lettres par leur capitale de même longueur ([MenuStyles.texteAffiche]).
+ */
+fun applySpans(text: String, spans: List<StyleSpan>, fondCode: Color = FOND_CODE_SIMPLE): AnnotatedString {
+    val builder = AnnotatedString.Builder(MenuStyles.texteAffiche(text, spans))
     spans.forEach { span ->
         val start = span.start.coerceIn(0, text.length)
         val end = span.end.coerceIn(start, text.length)
-        if (end > start) builder.addStyle(span.toSpanStyle(), start, end)
+        if (end > start) builder.addStyle(span.toSpanStyle(fondCode), start, end)
     }
     return builder.toAnnotatedString()
 }

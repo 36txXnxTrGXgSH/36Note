@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
@@ -126,7 +127,11 @@ internal class CouleursPage(
     val numero: Color,
     val texte: Color,
     val courante: Color,
-    val accent: Color
+    val accent: Color,
+    /** Texte d'un chapeau (1.27) : secondaire, mais lisible (≥ 4,5:1 sur la feuille). */
+    val secondaire: Color = texte,
+    /** Fond du code en ligne et des blocs de code (1.27) : voir [fondCode]. */
+    val fondCode: Color = feuille
 )
 
 @Composable
@@ -138,7 +143,9 @@ internal fun couleursPage(accent: Color): CouleursPage {
         numero = c.onSurfaceVariant.copy(alpha = 0.7f),
         texte = c.onSurface,
         courante = c.primary.copy(alpha = 0.08f),
-        accent = accent
+        accent = accent,
+        secondaire = couleurSecondaire(c.onSurfaceVariant, c.surface, c.onSurface),
+        fondCode = fondCode(c.surface, c.onSurface)
     )
 }
 
@@ -186,7 +193,10 @@ internal fun RubanTelephone(
     onImage: () -> Unit,
     onRechercher: () -> Unit,
     onNuit: () -> Unit,
-    onMono: () -> Unit
+    onMono: () -> Unit,
+    /** Menu « Styles » (1.27) : ce qu'il montre coché, et l'entrée choisie. */
+    etatStyles: com.note36.app.data.MenuStyles.EtatStyles = com.note36.app.data.MenuStyles.EtatStyles(),
+    onStyle: (com.note36.app.data.MenuStyles.Style) -> Unit = {}
 ) {
     // Palette ouverte : « couleur » du texte, « surligneur », ou fermée.
     var palette by remember { mutableStateOf<String?>(null) }
@@ -212,6 +222,8 @@ internal fun RubanTelephone(
                 Outil(Icons.Default.FormatColorFill, "Surligneur", palette == "surligneur") {
                     palette = if (palette == "surligneur") null else "surligneur"
                 }
+                Separateur()
+                BoutonStyles(etatStyles, onStyle)
                 Separateur()
                 Box {
                     TextButton(onClick = { tailles = true }) {
@@ -313,7 +325,12 @@ internal fun BlocPage(
     onFocusServi: () -> Unit = {},
     /** Effacement au tout début du paragraphe : il rejoint celui du dessus. */
     onEffacerDebut: () -> Unit = {},
-    onCollerTableau: (position: Int, grille: List<List<String>>) -> Unit = { _, _ -> }
+    onCollerTableau: (position: Int, grille: List<List<String>>) -> Unit = { _, _ -> },
+    /**
+     * Entrée tapée en [position] d'un chapeau ou d'un bloc de code (1.27) : rend vrai si l'appelant
+     * l'a traitée lui-même (sortie du bloc de code, chapeau coupé), faux pour un simple saut de ligne.
+     */
+    onEntree: (position: Int) -> Boolean = { false }
 ) {
     val gouttierePx = with(LocalDensity.current) { GOUTTIERE.toPx() }
     val fond = Modifier
@@ -389,21 +406,57 @@ internal fun BlocPage(
     }
 
     val liste = block.type == BlockType.BULLET || block.type == BlockType.NUMBERED
-    val retrait = GOUTTIERE + 8.dp + if (liste) MARQUEUR else 0.dp
+    // Menu « Styles » (1.27) : bloc de code et chapeau.
+    val code = block.estCode
+    val chapeau = block.estChapeau
+    val retrait = GOUTTIERE + 8.dp + (if (liste) MARQUEUR else 0.dp) + (if (code) MARGE_CODE else 0.dp)
     val lignes = remember(block.text) { block.text.split("\n") }
     val debuts = remember(block.text) {
         var d = 0
         lignes.map { l -> d.also { d += l.length + 1 } }
     }
     val styleTexte = MaterialTheme.typography.bodyLarge.let {
-        if (mono) it.copy(fontFamily = FontFamily.Monospace, fontSize = 15.sp) else it
-    }.copy(color = couleurs.texte, textAlign = alignementTexte(block))
+        when {
+            // Bloc de code : chasse fixe, un peu plus petite (elle paraît plus grande).
+            code -> it.copy(fontFamily = FontFamily.Monospace, fontSize = 14.sp, lineHeight = 21.sp)
+            mono -> it.copy(fontFamily = FontFamily.Monospace, fontSize = 15.sp)
+            else -> it
+        }
+    }.let {
+        // Chapeau : 2 pt de plus (1 pt = 4/3 sp), couleur secondaire.
+        if (chapeau) it.copy(fontSize = (it.fontSize.value + DEUX_POINTS).sp, lineHeight = (it.lineHeight.value + DEUX_POINTS).sp) else it
+    }.copy(color = if (chapeau) couleurs.secondaire else couleurs.texte, textAlign = alignementTexte(block))
     val densite = LocalDensity.current
     val retraitPx = with(densite) { retrait.toPx() }
     val marqueurPx = with(densite) { MARQUEUR.toPx() }
 
+    val haut = with(densite) { 2.dp.toPx() }
+    val arrondi = with(densite) { 4.dp.toPx() }
     Box(
         fond.drawBehind {
+            // Bloc de code : une bande arrondie sur toute la largeur de la page.
+            if (code) {
+                drawRoundRect(
+                    couleurs.fondCode,
+                    topLeft = Offset(gouttierePx + 2.dp.toPx(), 1.dp.toPx()),
+                    size = Size(size.width - gouttierePx - 6.dp.toPx(), size.height - 2.dp.toPx()),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(arrondi, arrondi)
+                )
+            }
+            // Code en ligne : un fond gris arrondi sous chaque morceau (inutile dans un bloc de code).
+            val mc = mise
+            if (!code && mc != null) {
+                block.spans.filter { it.code }.forEach { portion ->
+                    rectanglesDuCode(mc, portion.start, portion.end).forEach { r ->
+                        drawRoundRect(
+                            couleurs.fondCode,
+                            topLeft = Offset(retraitPx + r.left - 2.dp.toPx(), haut + r.top + 1.dp.toPx()),
+                            size = Size(r.width + 4.dp.toPx(), r.height - 2.dp.toPx()),
+                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(arrondi, arrondi)
+                        )
+                    }
+                }
+            }
             // La ligne du curseur, surlignée comme dans Notepad.
             val m = mise
             if (focus && editing && m != null) {
@@ -446,6 +499,7 @@ internal fun BlocPage(
             }
         }
 
+        DefilementCode(code) { largeur ->
         if (editing) {
             BasicTextField(
                 value = champ,
@@ -466,9 +520,18 @@ internal fun BlocPage(
                         return@BasicTextField
                     }
                     val texte = nouveau.text.substring(1)
+                    // Entrée dans un bloc de code ou un chapeau (1.27) : l'appelant décide s'il
+                    // s'agit d'un simple saut de ligne ou d'une sortie du bloc.
+                    if ((code || chapeau) && texte.length == block.text.length + 1 && nouveau.selection.collapsed) {
+                        val p = nouveau.selection.start - 2
+                        if (p in texte.indices && texte[p] == '\n' && texte.removeRange(p, p + 1) == block.text && onEntree(p)) {
+                            return@BasicTextField
+                        }
+                    }
                     // Un tableau collé (cellules séparées par des tabulations) devient un vrai
                     // tableau sous la ligne du curseur, au lieu d'un texte plein de tabulations.
-                    if (texte.length > block.text.length) {
+                    // Pas dans un bloc de code : on y colle du texte brut, tabulations comprises.
+                    if (!code && texte.length > block.text.length) {
                         val prefixe = block.text.commonPrefixWith(texte).length
                         val suffixe = block.text.substring(prefixe).commonSuffixWith(texte.substring(prefixe)).length
                         val insere = texte.substring(prefixe, texte.length - suffixe)
@@ -493,8 +556,7 @@ internal fun BlocPage(
                 visualTransformation = SansSentinelle(block.spans),
                 cursorBrush = SolidColor(couleurs.accent),
                 onTextLayout = { mise = it },
-                modifier = Modifier
-                    .fillMaxWidth()
+                modifier = largeur
                     .padding(start = retrait, end = 8.dp, top = 2.dp, bottom = 2.dp)
                     .focusRequester(demandeFocus)
                     .onFocusChanged { etat ->
@@ -508,17 +570,46 @@ internal fun BlocPage(
         } else {
             val contexte = LocalContext.current
             val texte = remember(block.text, block.spans, couleurs.accent) {
-                annotateLinks(block.text, couleurs.accent, block.spans) { openLink(contexte, it) }
+                // Fond du code en ligne dessiné arrondi derrière le texte (voir plus haut).
+                annotateLinks(block.text, couleurs.accent, block.spans, fondCode = Color.Unspecified) { openLink(contexte, it) }
             }
             Text(
                 texte,
                 style = styleTexte,
+                // Bloc de code : pas de retour à la ligne automatique, le bloc défile de côté.
+                softWrap = !code,
                 onTextLayout = { mise = it },
-                modifier = Modifier
-                    .fillMaxWidth()
+                modifier = largeur
                     .clickable(onClick = onRequestEdit)
                     .padding(start = retrait, end = 8.dp, top = 2.dp, bottom = 2.dp)
             )
+        }
+        }
+    }
+}
+
+/** Marge intérieure de la bande d'un bloc de code, à gauche du texte. */
+private val MARGE_CODE = 6.dp
+
+/** 2 points en sp (1 pt = 4/3 sp) : ce qu'un chapeau a de plus que le texte courant. */
+private const val DEUX_POINTS = 8f / 3f
+
+/**
+ * Un bloc de code ne va pas à la ligne : son texte est posé dans une bande qui défile de côté,
+ * au moins aussi large que la page (pour que toute la bande réponde au toucher). Le défilement
+ * suit aussi le curseur (Compose amène le curseur en vue dans le conteneur qui défile).
+ * Ailleurs, le texte prend simplement toute la largeur.
+ */
+@Composable
+private fun DefilementCode(actif: Boolean, contenu: @Composable (Modifier) -> Unit) {
+    if (!actif) {
+        contenu(Modifier.fillMaxWidth())
+        return
+    }
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val largeurPage = maxWidth
+        Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+            contenu(Modifier.widthIn(min = largeurPage))
         }
     }
 }
@@ -535,7 +626,7 @@ private class SansSentinelle(private val portions: List<StyleSpan>) : VisualTran
         val visible = text.text.removePrefix(SENTINELLE)
         val decalage = text.text.length - visible.length
         return TransformedText(
-            com.note36.app.ui.common.applySpans(visible, portions),
+            com.note36.app.ui.common.applySpans(visible, portions, fondCode = Color.Unspecified),
             object : OffsetMapping {
                 override fun originalToTransformed(offset: Int): Int = (offset - decalage).coerceIn(0, visible.length)
                 override fun transformedToOriginal(offset: Int): Int = (offset + decalage).coerceIn(decalage, text.text.length)

@@ -80,14 +80,17 @@ fun annotateLinks(
     text: String,
     linkColor: Color,
     spans: List<StyleSpan> = emptyList(),
+    /** Fond du code en ligne ; [Color.Unspecified] quand l'appelant le dessine lui-même. */
+    fondCode: Color = FOND_CODE_SIMPLE,
     onLink: (String) -> Unit = {}
 ): AnnotatedString = buildAnnotatedString {
-    append(text)
+    // Majuscules à l'affichage seulement (D-061) : même longueur, les liens restent en place.
+    append(com.note36.app.data.MenuStyles.texteAffiche(text, spans))
 
     spans.forEach { span ->
         val start = span.start.coerceIn(0, text.length)
         val end = span.end.coerceIn(start, text.length)
-        if (end > start) addStyle(span.toSpanStyle(), start, end)
+        if (end > start) addStyle(span.toSpanStyle(fondCode), start, end)
     }
 
     val linkStyles = TextLinkStyles(
