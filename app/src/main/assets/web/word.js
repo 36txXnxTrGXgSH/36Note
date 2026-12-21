@@ -24,6 +24,13 @@
  *   (Excel, page web) qui devient un vrai tableau.
  * - **Tableaux et images** : une sélection qui les engloberait les effacerait d'une frappe. C'est
  *   refusé ; ils se suppriment par leur ✕.
+ *
+ * ## Menu « Styles » (1.27, D-061)
+ * Code en ligne, machine à écrire, majuscules : des attributs du morceau (`data-k`, `data-m`,
+ * `data-u`), comme le gras. Chapeau et bloc de code : un style de paragraphe (`data-st` sur ses
+ * lignes), posé par le téléphone (`/api/style`, `paragraphe`) avec les règles de `PageWord` —
+ * rien n'en est recalculé ici. Un bloc de code s'affiche en chasse fixe, sans retour à la ligne
+ * automatique ; Entrée y reste, sauf sur sa dernière ligne vide, qui en fait sortir.
  */
 const Word = (() => {
   let construit = false;
@@ -99,6 +106,8 @@ const Word = (() => {
     page.addEventListener('input', apresSaisie);
     page.addEventListener('keydown', touche);
     page.addEventListener('paste', coller);
+    page.addEventListener('copy', copier);
+    page.addEventListener('cut', copier);
     page.addEventListener('click', clicLien);
     document.addEventListener('selectionchange', majLigneCourante);
     window.addEventListener('resize', () => planifierGouttiere());
@@ -290,6 +299,8 @@ const Word = (() => {
       ])
     ]));
 
+    ruban.appendChild(groupe('Styles', [construireStyles()]));
+
     const marques = bouton_('petit', '¶', 'Afficher les marques de paragraphe', () => {
       page.classList.toggle('marques');
       marques.classList.toggle('actif', page.classList.contains('marques'));
@@ -347,6 +358,283 @@ const Word = (() => {
     return ruban;
   }
 
+  // ---------------------------------------------------------------- menu « Styles » (1.27)
+
+  /*
+   * Les entrées du menu, dans l'ordre du PC (`menu_styles.rs`) et du téléphone (`MenuStyles`).
+   * Chacune s'affiche dans son propre style ; elle est cochée quand le texte du curseur la porte.
+   */
+  const STYLES = [
+    { cle: 'code', libelle: 'Code en ligne', raccourci: 'Ctrl+Maj+E', classe: 'apercu-code', action: { basculer: 'code' } },
+    { cle: 'mono', libelle: 'Machine à écrire', raccourci: 'Ctrl+Maj+M', classe: 'apercu-mono', action: { basculer: 'mono' } },
+    { cle: 'surligneur', libelle: 'Surligneur', raccourci: 'Ctrl+Maj+H', classe: 'apercu-surligneur', action: { styleSurligneur: true } },
+    { cle: 'petit', libelle: 'Petit', raccourci: 'Ctrl+Maj+,', classe: 'apercu-petit', action: { stylePetit: true } },
+    { cle: 'majuscules', libelle: 'Majuscules', raccourci: 'Ctrl+Maj+U', classe: 'apercu-majuscules', action: { basculer: 'majuscules' } },
+    { cle: 'chapeau', libelle: 'Chapeau', raccourci: 'Ctrl+Maj+P', classe: 'apercu-chapeau', separe: true, paragraphe: 'chapeau' },
+    { cle: 'blocCode', libelle: 'Bloc de code', raccourci: 'Ctrl+Maj+C', classe: 'apercu-bloc-code', paragraphe: 'code' },
+    { cle: 'effacer', libelle: 'Effacer les styles', raccourci: 'Ctrl+Espace', classe: '', separe: true, effacerStyles: true }
+  ];
+  /** Teinte du surligneur du menu (jaune, `MenuStyles.TEINTE_SURLIGNEUR`) et cran de « Petit ». */
+  const TEINTE_SURLIGNEUR = 10;
+  const CRAN_PETIT = -1;
+
+  let menuStyles = null;
+
+  function construireStyles() {
+    const zone = element('div', 'zone-couleur zone-styles');
+    menuStyles = element('div', 'menu-styles');
+    menuStyles.hidden = true;
+    menuStyles.setAttribute('role', 'menu');
+    STYLES.forEach((style) => {
+      if (style.separe) menuStyles.appendChild(element('div', 'separateur-styles'));
+      const entree = element('button', 'entree-style');
+      entree.type = 'button';
+      entree.setAttribute('role', 'menuitemcheckbox');
+      entree.dataset.style = style.cle;
+      entree.title = style.libelle + ' (' + style.raccourci + ')';
+      entree.appendChild(element('span', 'coche', '✓'));
+      // Le libellé dans son propre style : un aperçu de ce que l'entrée pose.
+      const libelle = element('span', 'libelle');
+      libelle.appendChild(element('span', style.classe, style.libelle));
+      entree.appendChild(libelle);
+      entree.appendChild(element('span', 'raccourci', style.raccourci));
+      entree.addEventListener('mousedown', (e) => e.preventDefault());
+      entree.addEventListener('click', () => {
+        menuStyles.hidden = true;
+        appliquerStyleMenu(style);
+      });
+      menuStyles.appendChild(entree);
+    });
+    const bouton = bouton_('petit', 'Styles ▾', 'Styles : code, machine à écrire, chapeau…', () => {
+      if (menuStyles.hidden) majMenuStyles();
+      menuStyles.hidden = !menuStyles.hidden;
+    });
+    bouton.setAttribute('aria-haspopup', 'menu');
+    zone.appendChild(bouton);
+    zone.appendChild(menuStyles);
+    document.addEventListener('mousedown', (e) => {
+      if (!menuStyles.hidden && !zone.contains(e.target)) menuStyles.hidden = true;
+    });
+    return zone;
+  }
+
+  /** Les morceaux mis en forme (ou non) sous la sélection, ou de la ligne du curseur. */
+  function morceauxVises() {
+    const r0 = selectionDansPage();
+    if (!r0) return null;
+    const r = r0.cloneRange();
+    if (r.collapsed) {
+      const ligne = ligneDe(r.startContainer);
+      if (!ligne || ligne.tagName === 'FIGURE') return null;
+      r.selectNodeContents(ligne);
+    }
+    const noeuds = [];
+    const marcheur = document.createTreeWalker(page, NodeFilter.SHOW_TEXT);
+    let n;
+    while ((n = marcheur.nextNode())) {
+      if (!n.nodeValue || !r.intersectsNode(n) || n.parentElement.closest('figure')) continue;
+      if (n === r.startContainer && r.startOffset >= n.length) continue;
+      if (n === r.endContainer && r.endOffset === 0) continue;
+      noeuds.push(n);
+    }
+    return noeuds.map((x) => {
+      const span = x.parentElement.closest('span.f');
+      return span && page.contains(span) ? lireDonnees(span) : {};
+    });
+  }
+
+  /** Ce que le menu montre coché (comme `MenuStyles.etat` sur le téléphone). */
+  function etatStyles() {
+    const vus = morceauxVises() || [];
+    const tous = (critere) => vus.length > 0 && vus.every(critere);
+    const ici = blocDuCurseur();
+    const conteneur = ici && ici.id && !ici.figure ? page.querySelector('[data-bloc="' + CSS.escape(ici.id) + '"]') : null;
+    const st = conteneur ? conteneur.dataset.st : undefined;
+    return {
+      code: tous((s) => !!s.code),
+      mono: tous((s) => !!s.mono),
+      surligneur: tous((s) => s.highlight === TEINTE_SURLIGNEUR),
+      petit: tous((s) => s.sizeStep === CRAN_PETIT && !s.taillePt),
+      majuscules: tous((s) => !!s.majuscules),
+      chapeau: st === 'chapeau',
+      blocCode: st === 'code',
+      effacer: false
+    };
+  }
+
+  function majMenuStyles() {
+    if (!menuStyles) return;
+    const e = etatStyles();
+    menuStyles.querySelectorAll('.entree-style').forEach((b) => {
+      const actif = !!e[b.dataset.style];
+      b.classList.toggle('actif', actif);
+      b.setAttribute('aria-checked', actif ? 'true' : 'false');
+    });
+  }
+
+  /** Une entrée du menu « Styles », ou son raccourci. */
+  function appliquerStyleMenu(style) {
+    if (!note || !note.modifiable) return;
+    if (style.paragraphe) {
+      styleParagraphe(style.paragraphe);
+      return;
+    }
+    if (style.effacerStyles) {
+      // La mise en forme des caractères, puis le style de paragraphe, comme sur le PC.
+      const ici = blocDuCurseur();
+      mettreEnForme({ effacer: true });
+      const conteneur = ici && ici.id && !ici.figure ? page.querySelector('[data-bloc="' + CSS.escape(ici.id) + '"]') : null;
+      if (conteneur && conteneur.dataset.st) styleParagraphe('aucun');
+      return;
+    }
+    const e = etatStyles();
+    if (style.action.styleSurligneur) {
+      mettreEnForme(e.surligneur ? { retirerSurligneur: true } : { surligneur: TEINTE_SURLIGNEUR });
+    } else if (style.action.stylePetit) {
+      mettreEnForme({ cran: e.petit ? 0 : CRAN_PETIT });
+    } else {
+      mettreEnForme(style.action);
+    }
+  }
+
+  /** Décalages, dans le texte du bloc [bloc], du début et de la fin des lignes visées. */
+  function bornesDesLignes(bloc, ici, replie) {
+    const lignes = (bloc.text || '').split('\n');
+    let debut = 0;
+    for (let k = 0; k < ici.ligne && k < lignes.length; k++) debut += lignes[k].length + 1;
+    if (replie) return { debut: debut, fin: debut };
+    let fin = debut;
+    for (let k = ici.ligne; k <= ici.ligneFin && k < lignes.length; k++) fin += lignes[k].length + (k < ici.ligneFin ? 1 : 0);
+    return { debut: debut, fin: fin };
+  }
+
+  /**
+   * Chapeau ou bloc de code (ou `aucun`) sur les lignes du curseur : c'est le téléphone qui
+   * coupe, réunit et convertit (`PageWord.basculerStyle`), puis la page relit la note.
+   */
+  async function styleParagraphe(valeur) {
+    if (!note || !note.modifiable) return;
+    const ici = blocDuCurseur();
+    if (!ici || ici.figure || !ici.id) {
+      signaler('Placez le curseur dans un paragraphe ou une liste.');
+      return;
+    }
+    const r = selectionDansPage();
+    const curseur = positionCurseur();
+    avantCommande();
+    const bloc = note.blocs.find((b) => b.id === ici.id);
+    if (!bloc || bloc.type === 'TABLE' || bloc.type === 'IMAGE') return;
+    const bornes = bornesDesLignes(bloc, ici, !r || r.collapsed);
+    try {
+      // Ce qui vient d'être tapé part d'abord : le téléphone doit voir le même texte.
+      toucher();
+      await enregistrerSiBesoin();
+      await api('/api/style', {
+        corps: { id: note.id, bloc: bloc.id, debut: bornes.debut, fin: bornes.fin, paragraphe: valeur }
+      });
+      await rechargerNote();
+      placerCurseur(curseur);
+      stable = instantane();
+    } catch (e) {
+      signaler(e.message);
+    }
+  }
+
+  /** Les lignes du bloc de code du curseur, si le curseur y est. */
+  function ligneDeCode() {
+    const r = selectionDansPage();
+    const ligne = r ? ligneDe(r.startContainer) : null;
+    return ligne && ligne.tagName === 'P' && ligne.dataset.st === 'code' ? ligne : null;
+  }
+
+  /**
+   * Entrée dans un bloc de code ou un chapeau (D-061, comme le PC) : dans le code, un saut de
+   * ligne qui reste dans le bloc ; sur sa dernière ligne, vide, la sortie du bloc (la ligne vide
+   * devient un paragraphe ordinaire après lui). Au bout d'un chapeau, la ligne suivante est un
+   * paragraphe ordinaire. Rend vrai si la touche a été traitée ici.
+   */
+  function entreeStylee() {
+    const r = selectionDansPage();
+    if (!r || !r.collapsed) return false;
+    const ligne = ligneDe(r.startContainer);
+    if (!ligne || ligne.tagName !== 'P' || !ligne.dataset.st) return false;
+    const id = ligne.dataset.bloc;
+    const lignesDuBlocPage = Array.from(page.querySelectorAll(':scope > p')).filter((p) => p.dataset.bloc === id);
+    const derniere = lignesDuBlocPage[lignesDuBlocPage.length - 1] === ligne;
+    const auBout = decalageDans(ligne, r.startContainer, r.startOffset) >= ligne.textContent.length;
+    if (ligne.dataset.st === 'code') {
+      if (!(derniere && !ligne.textContent)) return false;
+      // Dernière ligne vide du bloc de code : elle en sort, et devient un paragraphe à part.
+      avantCommande();
+      if (lignesDuBlocPage.length === 1) {
+        delete ligne.dataset.st;
+      } else {
+        ligne.dataset.bloc = identifiant();
+        delete ligne.dataset.st;
+      }
+      marquerCode();
+      synchroniser();
+      apresCommande();
+      planifierGouttiere();
+      return true;
+    }
+    if (ligne.dataset.st === 'chapeau' && auBout) {
+      // Au bout d'une ligne de chapeau : un paragraphe ordinaire commence, qui emporte les
+      // lignes suivantes du bloc (`PageWord.entreeDansStyle`).
+      avantCommande();
+      const p = document.createElement('p');
+      p.dataset.bloc = identifiant();
+      if (ligne.dataset.a) p.dataset.a = ligne.dataset.a;
+      p.style.textAlign = ligne.style.textAlign;
+      p.appendChild(document.createElement('br'));
+      ligne.parentNode.insertBefore(p, ligne.nextSibling);
+      lignesDuBlocPage.slice(lignesDuBlocPage.indexOf(ligne) + 1).forEach((suite) => {
+        suite.dataset.bloc = p.dataset.bloc;
+        delete suite.dataset.st;
+      });
+      const sel = window.getSelection();
+      sel.setBaseAndExtent(p, 0, p, 0);
+      synchroniser();
+      apresCommande();
+      planifierGouttiere();
+      return true;
+    }
+    return false;
+  }
+
+  /** Bord arrondi en haut et en bas de chaque bloc de code. */
+  function marquerCode() {
+    if (!page) return;
+    const lignes = Array.from(page.querySelectorAll(':scope > p'));
+    lignes.forEach((p) => {
+      const code = p.dataset.st === 'code';
+      const avant = p.previousElementSibling;
+      const apres = p.nextElementSibling;
+      p.classList.toggle('w-code-debut', code && !(avant && avant.tagName === 'P' && avant.dataset.bloc === p.dataset.bloc));
+      p.classList.toggle('w-code-fin', code && !(apres && apres.tagName === 'P' && apres.dataset.bloc === p.dataset.bloc));
+    });
+  }
+
+  /**
+   * Copier ou couper du texte en majuscules d'affichage : le presse-papiers reçoit le texte
+   * enregistré, pas sa capitale (certains navigateurs copient le texte transformé).
+   */
+  function copier(e) {
+    const r = selectionDansPage();
+    if (!r || r.collapsed || !e.clipboardData) return;
+    const fragment = r.cloneContents();
+    if (!fragment.querySelector('span[data-u]')) return;
+    const lignes = [];
+    Array.from(fragment.childNodes).forEach((n) => {
+      if (n.nodeType === 3) lignes.push(n.nodeValue);
+      else if (n.tagName === 'UL' || n.tagName === 'OL') n.querySelectorAll('li').forEach((li) => lignes.push(li.textContent));
+      else if (n.tagName !== 'FIGURE') lignes.push(n.textContent);
+    });
+    e.preventDefault();
+    e.clipboardData.setData('text/plain', lignes.join('\n'));
+    if (e.type === 'cut' && note && note.modifiable) document.execCommand('delete');
+  }
+
   function majBoutonsAffichage() {
     const racine = $('word');
     racine.querySelectorAll('.ruban button').forEach((b) => {
@@ -387,6 +675,9 @@ const Word = (() => {
     if (style.highlight !== null && style.highlight !== undefined) span.dataset.h = String(style.highlight);
     if (style.position) span.dataset.p = String(style.position);
     if (style.taillePt) span.dataset.pt = String(style.taillePt);
+    if (style.code) span.dataset.k = '1';
+    if (style.mono) span.dataset.m = '1';
+    if (style.majuscules) span.dataset.u = '1';
     // Champs d'une version plus récente : gardés tels quels sur le morceau (D-040), et donc
     // conservés par « Effacer », qui ne retire que les attributs ci-dessus.
     const inconnus = champsInconnus(style, CLES_PORTION);
@@ -404,7 +695,10 @@ const Word = (() => {
       strike: d.b === '1',
       highlight: d.h !== undefined ? Number(d.h) : null,
       position: d.p ? Number(d.p) : 0,
-      taillePt: d.pt ? Number(d.pt) : null
+      taillePt: d.pt ? Number(d.pt) : null,
+      code: d.k === '1',
+      mono: d.m === '1',
+      majuscules: d.u === '1'
     };
     if (!d.x) return connus;
     let inconnus = null;
@@ -541,6 +835,7 @@ const Word = (() => {
           numero += lignes.length;
         }
         if (bloc.alignement) liste.dataset.a = bloc.alignement;
+        if (bloc.style) liste.dataset.st = bloc.style;
         liste.style.textAlign = aligne;
         lignes.forEach((l) => {
           const li = document.createElement('li');
@@ -554,6 +849,7 @@ const Word = (() => {
         const p = document.createElement('p');
         p.dataset.bloc = bloc.id;
         if (bloc.alignement) p.dataset.a = bloc.alignement;
+        if (bloc.style) p.dataset.st = bloc.style;
         p.style.textAlign = aligne;
         rendreLigne(p, l.texte, l.portions);
         page.appendChild(p);
@@ -566,6 +862,7 @@ const Word = (() => {
       refaire = [];
       saisieEnCours = false;
     }
+    marquerCode();
     stable = instantane();
     if (curseur) placerCurseur(curseur);
     planifierGouttiere();
@@ -576,7 +873,8 @@ const Word = (() => {
 
   function styleVide(s) {
     return s.colorIndex === null && !s.sizeStep && !s.bold && !s.italic && !s.underline && !s.strike &&
-      s.highlight === null && !s.position && !s.taillePt && !champsInconnus(s, CLES_PORTION);
+      s.highlight === null && !s.position && !s.taillePt && !s.code && !s.mono && !s.majuscules &&
+      !champsInconnus(s, CLES_PORTION);
   }
 
   /** Texte et portions d'une ligne (`<p>` ou `<li>`). */
@@ -613,14 +911,14 @@ const Word = (() => {
   }
 
   /** Les clés d'un bloc que cette version connaît (`Block`). */
-  const CLES_BLOC = ['id', 'type', 'text', 'table', 'spans', 'image', 'alignement'];
+  const CLES_BLOC = ['id', 'type', 'text', 'table', 'spans', 'image', 'alignement', 'style'];
 
   /**
    * Bloc recomposé d'après ses lignes. [ancien] : le bloc de la note qui portait cet identifiant,
    * dont on garde les champs inconnus (D-040). Un paragraphe né d'une coupure a un nouvel
    * identifiant, donc pas d'ancien : il repart sans eux, comme `PageWord.couper`.
    */
-  function assembler(type, id, lignes, alignement, ancien) {
+  function assembler(type, id, lignes, alignement, ancien, style) {
     let texte = '';
     let spans = [];
     lignes.forEach((l, i) => {
@@ -632,6 +930,8 @@ const Word = (() => {
     const bloc = Object.assign({}, champsInconnus(ancien, CLES_BLOC),
       { id: id, type: type, text: texte, spans: fusionnerPortions(spans) });
     if (alignement) bloc.alignement = alignement;
+    // Style de paragraphe (D-061) : celui des lignes ; une valeur inconnue reste telle quelle.
+    if (style) bloc.style = style;
     return bloc;
   }
 
@@ -643,7 +943,7 @@ const Word = (() => {
     const vus = new Set();
     let courant = null;   // { type, id, lignes, alignement }
     const pousser = () => {
-      if (courant) blocs.push(assembler(courant.type, courant.id, courant.lignes, courant.alignement, anciens[courant.id]));
+      if (courant) blocs.push(assembler(courant.type, courant.id, courant.lignes, courant.alignement, anciens[courant.id], courant.style));
       courant = null;
     };
 
@@ -672,7 +972,7 @@ const Word = (() => {
           enfant.dataset.bloc = id;
         }
         vus.add(id);
-        courant = { type: type, id: id, lignes: lignes, alignement: enfant.dataset.a };
+        courant = { type: type, id: id, lignes: lignes, alignement: enfant.dataset.a, style: enfant.dataset.st };
         return;
       }
       // Paragraphe (ou tout autre élément, relu comme tel).
@@ -696,7 +996,7 @@ const Word = (() => {
       }
       enfant.classList.remove('w-espace');
       vus.add(id);
-      courant = { type: 'TEXT', id: id, lignes: [ligne], alignement: enfant.dataset.a };
+      courant = { type: 'TEXT', id: id, lignes: [ligne], alignement: enfant.dataset.a, style: enfant.dataset.st };
     });
     pousser();
     if (!blocs.length) blocs.push({ id: identifiant(), type: 'TEXT', text: '', spans: [] });
@@ -757,6 +1057,7 @@ const Word = (() => {
       });
     });
     if (!page.firstChild) page.appendChild(espace());
+    marquerCode();
     // Entrée recopie la classe de la ligne d'origine sur la nouvelle : un seul surlignage à la fois.
     page.querySelectorAll('.w-courante').forEach((l) => {
       if (l !== ligneCourante) l.classList.remove('w-courante');
@@ -958,9 +1259,39 @@ const Word = (() => {
     majEtat();
   }
 
+  /**
+   * Raccourcis du menu « Styles » (D-061), d'après la lettre produite. Ctrl+Maj+, se reconnaît
+   * aussi à ce que donne Maj sur cette touche : « < » en QWERTY, « ? » en AZERTY.
+   */
+  const RACCOURCIS_STYLES = { e: 'code', m: 'mono', h: 'surligneur', u: 'majuscules', p: 'chapeau', c: 'blocCode' };
+
+  function cleDeRaccourci(e) {
+    if (e.shiftKey) {
+      const lettre = RACCOURCIS_STYLES[(e.key || '').toLowerCase()];
+      if (lettre) return lettre;
+      return [',', '<', '?'].indexOf(e.key) >= 0 || e.code === 'Comma' ? 'petit' : null;
+    }
+    return e.code === 'Space' || e.key === ' ' ? 'effacer' : null;
+  }
+
   function touche(e) {
     const ctrl = e.ctrlKey || e.metaKey;
     const t = e.key.toLowerCase();
+    // Menu « Styles » : Ctrl+Maj+lettre (avant Ctrl+H, Ctrl+U… sans Maj), et Ctrl+Espace.
+    if (ctrl && !e.altKey) {
+      const cle = cleDeRaccourci(e);
+      const style = cle && STYLES.find((s) => s.cle === cle);
+      if (style) {
+        e.preventDefault();
+        e.stopPropagation();
+        appliquerStyleMenu(style);
+        return;
+      }
+    }
+    if (e.key === 'Enter' && !e.shiftKey && !ctrl && !e.altKey && entreeStylee()) {
+      e.preventDefault();
+      return;
+    }
     if (ctrl && !e.altKey) {
       if (t === 'z' && !e.shiftKey) { e.preventDefault(); annuler(); e.stopPropagation(); return; }
       if (t === 'y' || (t === 'z' && e.shiftKey)) { e.preventDefault(); retablir(); e.stopPropagation(); return; }
@@ -988,7 +1319,9 @@ const Word = (() => {
   function coller(e) {
     e.preventDefault();
     if (!note || !note.modifiable || !e.clipboardData) return;
-    const grille = grilleDepuisPressePapiers(e.clipboardData);
+    // Dans un bloc de code, on colle du texte brut, tabulations comprises (jamais un tableau).
+    const dansCode = !!ligneDeCode();
+    const grille = dansCode ? null : grilleDepuisPressePapiers(e.clipboardData);
     if (grille && grille.length && !(grille.length === 1 && grille[0].length <= 1)) {
       // Un tableau copié dans Excel ou sur une page web devient un vrai tableau, forme et couleurs
       // comprises, inséré sous la ligne du curseur.
@@ -1015,7 +1348,7 @@ const Word = (() => {
      * ligne du curseur, comme avec le bouton « Image » (1.20). Seulement s'il n'y a pas de texte :
      * Excel et Word joignent une image de ce qu'on copie, c'est alors le texte qu'on veut.
      */
-    if (!texte.trim()) {
+    if (!texte.trim() && !dansCode) {
       const image = imageDuPressePapiers(e.clipboardData);
       if (image) {
         insererImage(image);
@@ -1095,7 +1428,7 @@ const Word = (() => {
     return parent;
   }
 
-  const CLES = { gras: 'g', italique: 'i', souligne: 's', barre: 'b' };
+  const CLES = { gras: 'g', italique: 'i', souligne: 's', barre: 'b', code: 'k', mono: 'm', majuscules: 'u' };
   const POSITIONS = { exposant: '1', indice: '-1' };
 
   /**
@@ -1120,6 +1453,7 @@ const Word = (() => {
       else if (action.taillePt !== undefined) appliquerStyle(undefined, undefined, false, undefined, { taillePt: action.taillePt });
       else if (action.couleur !== undefined) appliquerStyle(action.couleur, undefined, false);
       else if (action.taille) appliquerStyle(undefined, action.taille, false);
+      else if (action.cran !== undefined) appliquerStyle(undefined, action.cran, false);
       else if (action.effacer) appliquerStyle(undefined, undefined, true);
       return;
     }
@@ -1185,7 +1519,14 @@ const Word = (() => {
         });
       }
     } else if (action.effacer) {
-      spans.forEach((s) => ['c', 't', 'g', 'i', 's', 'b', 'h', 'p', 'pt'].forEach((k) => { delete s.dataset[k]; }));
+      spans.forEach((s) => ['c', 't', 'g', 'i', 's', 'b', 'h', 'p', 'pt', 'k', 'm', 'u'].forEach((k) => { delete s.dataset[k]; }));
+    } else if (action.cran !== undefined) {
+      // « Petit » du menu Styles : le cran −1 (sans taille en points), ou le retour à la normale.
+      spans.forEach((s) => {
+        delete s.dataset.pt;
+        if (action.cran) s.dataset.t = String(action.cran);
+        else delete s.dataset.t;
+      });
     }
     spans.forEach(habiller);
 
@@ -1237,6 +1578,9 @@ const Word = (() => {
       text: (bloc.text || '').slice(debutApres),
       spans: portionsDeLigne(bloc.spans, debutApres, (bloc.text || '').length)
     };
+    // Comme `PageWord.couper` : la seconde moitié garde l'alignement et le style du paragraphe.
+    if (bloc.alignement) apres.alignement = bloc.alignement;
+    if (bloc.style) apres.style = bloc.style;
     return [avant, apres];
   }
 
@@ -1394,6 +1738,8 @@ const Word = (() => {
       if (milieu) {
         milieu.type = versType;
         if (avant) milieu.id = identifiant();
+        // Une liste n'est pas un bloc de code : la conversion lui retire ce style (PageWord).
+        if (versType !== 'TEXT' && milieu.style === 'code') delete milieu.style;
       }
       note.blocs.splice(i, 1, ...[avant, milieu, apres].filter(Boolean));
     }

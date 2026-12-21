@@ -12,6 +12,10 @@
   --w-texte: var(--texte);
   --w-courante: color-mix(in srgb, var(--accent) 9%, transparent);
   --w-separateur: var(--bord);
+  /* Menu « Styles » (1.27) : fond du code et texte du chapeau, tirés de la feuille et du texte
+     (contraste d'au moins 4,5:1 dans les deux thèmes). */
+  --w-code: color-mix(in srgb, var(--w-texte) 10%, var(--w-feuille));
+  --w-secondaire: color-mix(in srgb, var(--w-texte) 78%, var(--w-feuille));
   color: var(--w-texte);
 }
 
@@ -235,6 +239,68 @@
 #word .page.marques li::after { content: '¶'; color: var(--w-numero); margin-left: 2px; }
 
 #word .page .w-lien { color: var(--accent); text-decoration: underline; cursor: pointer; }
+
+/* ------------------------------------------------------------------ menu « Styles » (1.27) */
+
+/* Bloc de code : une bande grise sur toute la largeur, chasse fixe, sans retour à la ligne
+   automatique ; une ligne trop longue fait défiler la page de côté. */
+#word .page { overflow-x: auto; }
+#word .page p[data-st="code"] {
+  font-family: Consolas, 'Cascadia Mono', 'Courier New', monospace;
+  font-size: 14px;
+  white-space: pre;
+  overflow-wrap: normal;
+  min-width: 100%;
+  width: max-content;
+  box-sizing: border-box;
+  background: var(--w-code);
+  color: var(--w-texte);
+  padding: 0 10px;
+}
+#word .page p[data-st="code"].w-code-debut { border-radius: 4px 4px 0 0; padding-top: 4px; margin-top: 2px; }
+#word .page p[data-st="code"].w-code-fin { border-bottom-left-radius: 4px; border-bottom-right-radius: 4px; padding-bottom: 4px; margin-bottom: 2px; }
+#word .page p[data-st="code"] .code-en-ligne { background-color: transparent; }
+/* Chapeau : 2 pt de plus, couleur secondaire. */
+#word .page p[data-st="chapeau"],
+#word .page ul[data-st="chapeau"],
+#word .page ol[data-st="chapeau"] { font-size: calc(1em + 2pt); color: var(--w-secondaire); }
+#word.mono .page p[data-st="chapeau"] { font-size: calc(14px + 2pt); }
+
+#word .zone-styles { position: relative; }
+#word .menu-styles {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: 10;
+  min-width: 270px;
+  padding: 4px;
+  background: var(--w-ruban);
+  border: 1px solid var(--w-separateur);
+  border-radius: 8px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .25);
+}
+#word .menu-styles[hidden] { display: none; }
+#word .ruban .menu-styles button.entree-style {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 8px;
+  text-align: left;
+  white-space: nowrap;
+}
+#word .entree-style .coche { width: 1em; visibility: hidden; color: var(--accent); }
+#word .entree-style.actif .coche { visibility: visible; }
+#word .entree-style .libelle { flex: 1; }
+#word .entree-style .raccourci { font-size: 11px; color: var(--w-numero); }
+#word .separateur-styles { height: 1px; margin: 4px 6px; background: var(--w-separateur); }
+#word .apercu-code { font-family: Consolas, 'Cascadia Mono', 'Courier New', monospace; background: var(--w-code); border-radius: 3px; padding: 0 3px; }
+#word .apercu-mono { font-family: Consolas, 'Cascadia Mono', 'Courier New', monospace; }
+#word .apercu-surligneur { background: color-mix(in srgb, #ffd54f 85%, transparent); color: #1b1d21; padding: 0 2px; }
+#word .apercu-petit { font-size: .82em; }
+#word .apercu-majuscules { text-transform: uppercase; }
+#word .apercu-chapeau { font-size: 1.15em; color: var(--w-secondaire); }
+#word .apercu-bloc-code { font-family: Consolas, 'Cascadia Mono', 'Courier New', monospace; background: var(--w-code); border-radius: 3px; padding: 0 6px; }
 
 #word .page figure.w-objet {
   margin: 8px 0;

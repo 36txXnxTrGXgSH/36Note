@@ -447,3 +447,6 @@ table.tableau button.supprimer:hover { color: var(--danger); }
   #lateral { width: 100%; flex: 0 0 auto; max-height: 45vh; border-right: none; border-bottom: 1px solid var(--bord); }
   #editeur { padding: 16px; }
 }
+
+/* Code en ligne (1.27, D-061) : fond gris arrondi, tiré de la couleur du texte. */
+.code-en-ligne { background-color: color-mix(in srgb, var(--texte) 11%, transparent); border-radius: 3px; }

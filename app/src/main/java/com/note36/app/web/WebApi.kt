@@ -525,6 +525,8 @@ class WebApi(context: Context) {
         if (vise.type == BlockType.IMAGE) {
             return HttpResponse.erreur(400, "Une image ne se met pas en forme")
         }
+        // Style de paragraphe du menu « Styles » (1.27, D-061) : chapeau ou bloc de code.
+        if (corps.has("paragraphe")) return styleParagraphe(item, blocs, vise, corps)
         if (vise.type == BlockType.TABLE) return styleCellules(item, blocs, vise, corps)
 
         val effacer = corps.optBoolean("effacer", false)
@@ -558,6 +560,30 @@ class WebApi(context: Context) {
         access.stageBlocks(item.id, nouveaux)
         access.flushPendingEncrypt()
         return HttpResponse.json(JSONObject().put("ok", true).put("change", true).toString())
+    }
+
+    /**
+     * Chapeau ou bloc de code sur les lignes visées (`debut`/`fin` dans le texte du bloc), avec les
+     * règles du téléphone ([PageWord.basculerStyle]) : un second appui retire le style, un bloc de
+     * code rejoint ceux qui le touchent. `paragraphe` vaut `chapeau`, `code`, ou `aucun` pour le
+     * retirer (« Effacer les styles »). La page relit ensuite la note : rien n'est deviné en JS.
+     */
+    private fun styleParagraphe(item: Item, blocs: List<Block>, vise: Block, corps: JSONObject): HttpResponse {
+        if (vise.type == BlockType.TABLE) return HttpResponse.erreur(400, "Un tableau ne prend pas de style de paragraphe")
+        val valeur = corps.optString("paragraphe")
+        val debut = corps.optInt("debut", 0).coerceIn(0, vise.text.length)
+        val fin = corps.optInt("fin", debut).coerceIn(0, vise.text.length)
+        val nouveaux = when (valeur) {
+            Block.STYLE_CHAPEAU, Block.STYLE_CODE -> PageWord.basculerStyle(blocs, vise.id, debut, fin, valeur)
+            "aucun" -> PageWord.definirStyle(blocs, vise.id, debut, fin, null)
+            else -> return HttpResponse.erreur(400, "Style de paragraphe inconnu : « $valeur »")
+        }
+        val change = nouveaux != blocs
+        if (change) {
+            access.stageBlocks(item.id, nouveaux)
+            access.flushPendingEncrypt()
+        }
+        return HttpResponse.json(JSONObject().put("ok", true).put("change", change).toString())
     }
 
     /**

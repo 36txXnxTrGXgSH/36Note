@@ -119,6 +119,29 @@ verifier('bloc : inconnu gardé', garde.champFutur, { v: 1 });
 verifier('bloc : texte et portions', [garde.text, garde.spans], ['abc', [{ start: 0, end: 3, police: 'Mono' }]]);
 verifier('bloc neuf sans inconnus', f.assembler('TEXT', 'b2', [ligne], undefined, undefined).champFutur, undefined);
 
+// 6. Menu « Styles » (1.27, D-061) : code, machine à écrire, majuscules, style de paragraphe.
+verifier('portion de code non vide', f.portionVide({ start: 0, end: 3, code: true }), false);
+verifier('portion mono non vide', f.portionVide({ start: 0, end: 3, mono: true }), false);
+verifier('portion majuscules non vide', f.portionVide({ start: 0, end: 3, majuscules: true }), false);
+verifier('code et mono ne fusionnent pas',
+  f.fusionnerPortions([{ start: 0, end: 2, code: true }, { start: 2, end: 4, mono: true }]).length, 2);
+verifier('deux portions de code fusionnent',
+  f.fusionnerPortions([{ start: 0, end: 2, code: true }, { start: 2, end: 4, code: true }]), [{ start: 0, end: 4, code: true }]);
+verifier('code connu, pas inconnu', f.memeStyle({ code: true }, { code: true, start: 9 }), true);
+const styles = { dataset: {} };
+f.ecrireDonnees(styles, { start: 0, end: 3, code: true, mono: true, majuscules: true, colorIndex: null });
+verifier('data-k, data-m, data-u', [styles.dataset.k, styles.dataset.m, styles.dataset.u, styles.dataset.x], ['1', '1', '1', undefined]);
+const relus = f.lireDonnees(styles);
+verifier('relu : code, mono, majuscules', [relus.code, relus.mono, relus.majuscules], [true, true, true]);
+verifier('styles relus non vides', f.styleVide(relus), false);
+['c', 't', 'g', 'i', 's', 'b', 'h', 'p', 'pt', 'k', 'm', 'u'].forEach((k) => { delete styles.dataset[k]; });
+verifier('effacer retire ces styles', f.styleVide(f.lireDonnees(styles)), true);
+const style = f.assembler('TEXT', 'c1', [{ texte: 'x', portions: [] }], undefined, { id: 'c1', type: 'TEXT', text: 'x', spans: [], style: 'code' }, 'code');
+verifier('bloc : style de paragraphe relu, pas inconnu', [style.style, Object.keys(style).filter((k) => k === 'style').length], ['code', 1]);
+verifier('bloc : style futur gardé tel quel',
+  f.assembler('TEXT', 'f1', [{ texte: 'x', portions: [] }], undefined, undefined, 'encadre').style, 'encadre');
+verifier('bloc sans style : pas de champ', 'style' in f.assembler('TEXT', 'n1', [{ texte: 'x', portions: [] }], undefined, undefined, undefined), false);
+
 if (echecs.length) {
   echecs.forEach((e) => console.log('ÉCHEC ' + e));
   process.exit(1);

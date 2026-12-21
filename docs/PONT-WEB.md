@@ -359,6 +359,25 @@ numéros de ligne, barre d'état. Aucune conversion de données : la page est re
 - Téléphone, effacement en début de ligne : sentinelle `​` en tête de chaque champ (masquée
   par `SansSentinelle`) ; sa disparition déclenche `PageWord.fusionnerAvecPrecedent`.
 
+## 1.27 — menu « Styles » (D-061 de 36Note Windows)
+
+- **Format** : `StyleSpan.code`, `mono`, `majuscules` (écrits seulement à `true`,
+  `@EncodeDefault(NEVER)`) et `Block.style` (`chapeau` | `code` ; une valeur inconnue est gardée
+  telle quelle). Une note sans ces champs ne change pas d'un octet, empreinte comprise : vecteurs
+  écrits par le PC dans `app/src/test/resources/vecteurs-rust/styles-d061.json`.
+- **Page du navigateur** : `data-k` (code), `data-m` (machine à écrire), `data-u` (majuscules)
+  sur les `span.f`, basculés dans le DOM comme le gras et relus par `lireDonnees` ; `data-st` sur
+  les `<p>` / `<ul>` / `<ol>` d'un bloc stylé, relu par `lirePage` (`CLES_BLOC` contient `style`).
+  Chapeau et bloc de code passent par `POST /api/style` avec `paragraphe` : c'est
+  `PageWord.basculerStyle` qui coupe et réunit, puis la page relit la note.
+- Menu « Styles » du ruban (`construireStyles`) ; raccourcis dans `touche()` **avant** Ctrl+H /
+  Ctrl+U : Ctrl+Maj+E/M/H/U/P/C d'après la lettre (`e.key`), Ctrl+Maj+, aussi par « < » (QWERTY)
+  et « ? » (AZERTY), Ctrl+Espace. ⚠️ Certains navigateurs se réservent des combinaisons
+  (Ctrl+Maj+P = fenêtre privée de Firefox, Ctrl+Maj+C = inspecteur) : le menu reste disponible.
+- Bloc de code : `white-space: pre`, page en `overflow-x: auto` ; Entrée sur la dernière ligne
+  vide en sort (`entreeStylee`), collage en texte brut (jamais un tableau). Majuscules :
+  `text-transform`, et `copier` remet le texte enregistré dans le presse-papiers.
+
 ## 1.24 — résolution d'origine conservée
 
 Plus de réduction à 2048 px (`COTE_MAX` supprimé, `reduireImage` ne réduit plus). Le fichier est

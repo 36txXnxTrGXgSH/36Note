@@ -239,9 +239,15 @@ pleine), 423.
 ### `POST /api/style`
 
 Met en forme une portion d'un bloc : `{id, bloc, debut, fin, couleur?, taille?, surligneur?,
-retirerSurligneur?, taillePt?, basculer?, effacer?}`.
+retirerSurligneur?, taillePt?, basculer?, effacer?, paragraphe?}`.
 - `couleur`, `surligneur` : indice de palette ; `taille` : cran de -2 à 3 ; `taillePt` : 0 à 96 ;
-  `basculer` : `gras`, `italique`, `souligne`, `barre` ; `effacer` : retire la mise en forme.
+  `basculer` : `gras`, `italique`, `souligne`, `barre`, `indice`, `exposant`, et depuis la 1.27
+  `code` (code en ligne), `mono` (machine à écrire), `majuscules` (à l'affichage seulement) ;
+  `effacer` : retire la mise en forme (ces styles compris).
+- `paragraphe` (1.27) : `chapeau` ou `code` (bloc de code) bascule le style de paragraphe des
+  lignes visées par `debut`/`fin` (sans sélection : la ligne, ou tout le bloc s'il le porte déjà) ;
+  `aucun` le retire. Un bloc de code devient un paragraphe et rejoint les blocs de code voisins.
+  Pas sur un tableau (400).
 - Sur un tableau : `cellules: [{ligne, colonne}]` et `entiere?` (cellules entières).
 Réponse `{ok: true, change}` (+ `modifie` pour un tableau). 404 (bloc), 400 (image, cellule hors
 du tableau), 413 (trop de cellules), 423.

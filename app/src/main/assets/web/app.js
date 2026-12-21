@@ -438,7 +438,7 @@ function remapPortions(spans, ancien, nouveau) {
 
 /** Les clés d'une portion que cette version connaît ; les autres viennent d'une version plus récente. */
 const CLES_PORTION = ['start', 'end', 'colorIndex', 'sizeStep', 'bold', 'italic', 'underline', 'strike',
-  'highlight', 'position', 'taillePt'];
+  'highlight', 'position', 'taillePt', 'code', 'mono', 'majuscules'];
 
 /**
  * Champs inconnus d'un objet (portion, bloc…) : ceux qui ne sont pas dans [cles], ou `null`
@@ -471,6 +471,7 @@ function memeStyle(a, b) {
     !!a.bold === !!b.bold && !!a.italic === !!b.italic && !!a.underline === !!b.underline && !!a.strike === !!b.strike &&
     (a.highlight ?? null) === (b.highlight ?? null) && (a.position || 0) === (b.position || 0) &&
     (a.taillePt ?? null) === (b.taillePt ?? null) &&
+    !!a.code === !!b.code && !!a.mono === !!b.mono && !!a.majuscules === !!b.majuscules &&
     memeJson(champsInconnus(a, CLES_PORTION) || {}, champsInconnus(b, CLES_PORTION) || {});
 }
 
@@ -479,6 +480,7 @@ function portionVide(s) {
   return s.end <= s.start || ((s.colorIndex === null || s.colorIndex === undefined) && !s.sizeStep &&
     !s.bold && !s.italic && !s.underline && !s.strike &&
     (s.highlight === null || s.highlight === undefined) && !s.position && !s.taillePt &&
+    !s.code && !s.mono && !s.majuscules &&
     !champsInconnus(s, CLES_PORTION));
 }
 
@@ -505,6 +507,14 @@ function appliquerApparence(el, st) {
   // Surligneur : la teinte adoucie, comme sur le téléphone.
   el.style.backgroundColor = (st.highlight !== null && st.highlight !== undefined)
     ? 'color-mix(in srgb, ' + couleurDe(st.highlight) + ' 85%, transparent)' : '';
+  /*
+   * Menu « Styles » (1.27, D-061) : code en ligne = chasse fixe sur un fond gris arrondi (la
+   * feuille teintée vers le texte, assez peu pour garder un contraste de 4,5:1) ; machine à
+   * écrire = chasse fixe ; majuscules = à l'affichage seulement, le texte enregistré ne change pas.
+   */
+  el.style.fontFamily = (st.code || st.mono) ? "Consolas, 'Cascadia Mono', 'Courier New', monospace" : '';
+  el.classList.toggle('code-en-ligne', !!st.code);
+  el.style.textTransform = st.majuscules ? 'uppercase' : '';
 }
 
 /** Trie, retire les portions vides, fusionne celles qui se touchent à l'identique. */
