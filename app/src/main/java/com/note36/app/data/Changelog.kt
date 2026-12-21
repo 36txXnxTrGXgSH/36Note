@@ -33,6 +33,46 @@ object Changelog {
     /** De la plus récente à la plus ancienne : c'est l'ordre d'affichage. */
     val versions: List<VersionNote> = listOf(
         VersionNote(
+            code = 29,
+            nom = "1.27",
+            date = "21 décembre 2026",
+            lignes = listOf(
+                LigneNote(
+                    GenreNote.NOUVEAU,
+                    "Menu « Styles » dans le ruban de la page, comme sur 36Note pour Windows : code en ligne, " +
+                        "machine à écrire, surligneur, petit, majuscules, chapeau, bloc de code et « Effacer les " +
+                        "styles ». Chaque entrée est dessinée dans son style et cochée quand il est posé ; un " +
+                        "second appui le retire."
+                ),
+                LigneNote(
+                    GenreNote.NOUVEAU,
+                    "Bloc de code : une bande grise en chasse fixe, sans retour à la ligne automatique, qui " +
+                        "défile de côté. Entrée y ajoute une ligne ; sur la dernière ligne vide, elle en fait " +
+                        "sortir. Ce qu'on y colle reste du texte brut."
+                ),
+                LigneNote(
+                    GenreNote.NOUVEAU,
+                    "Majuscules à l'affichage seulement : le texte enregistré, la copie et la recherche gardent " +
+                        "les lettres telles qu'elles ont été tapées."
+                ),
+                LigneNote(
+                    GenreNote.NOUVEAU,
+                    "Les mêmes styles dans l'accès depuis un PC, avec les raccourcis de Windows (Ctrl+Maj+E, " +
+                        "Ctrl+Maj+M, Ctrl+Maj+H, Ctrl+Maj+, , Ctrl+Maj+U, Ctrl+Maj+P, Ctrl+Maj+C, Ctrl+Espace)."
+                ),
+                LigneNote(
+                    GenreNote.AMELIORE,
+                    "Export et import Markdown et HTML : le code en ligne, les blocs de code, la machine à " +
+                        "écrire, les majuscules et le chapeau passent d'une application à l'autre."
+                ),
+                LigneNote(
+                    GenreNote.AMELIORE,
+                    "Une note mise en forme sur le PC garde ses styles sur le téléphone, et la synchronisation " +
+                        "les transmet sans rien changer aux autres notes."
+                )
+            )
+        ),
+        VersionNote(
             code = 28,
             nom = "1.26",
             date = "19 décembre 2026",
