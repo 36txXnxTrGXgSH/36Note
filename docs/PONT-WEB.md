@@ -375,8 +375,20 @@ numéros de ligne, barre d'état. Aucune conversion de données : la page est re
   et « ? » (AZERTY), Ctrl+Espace. ⚠️ Certains navigateurs se réservent des combinaisons
   (Ctrl+Maj+P = fenêtre privée de Firefox, Ctrl+Maj+C = inspecteur) : le menu reste disponible.
 - Bloc de code : `white-space: pre`, page en `overflow-x: auto` ; Entrée sur la dernière ligne
-  vide en sort (`entreeStylee`), collage en texte brut (jamais un tableau). Majuscules :
-  `text-transform`, et `copier` remet le texte enregistré dans le presse-papiers.
+  vide en sort (`entreeStylee`), Tab y insère quatre espaces (comme le PC et le téléphone),
+  collage en texte brut (jamais un tableau). Majuscules : `text-transform`, et `copier` remet le
+  texte enregistré dans le presse-papiers (`texteCopie` : une ligne par paragraphe, les morceaux
+  d'une même ligne bout à bout).
+- « Effacer les styles » : la mise en forme (dans la page) puis `paragraphe: aucun`, en **une**
+  étape d'annulation ; sans sélection, le style est retiré de tout le bloc (lignes et sélection
+  lues avant l'effacement, qui sélectionne la ligne).
+- Dans une cellule de tableau, le menu est coché d'après les portions de la cellule
+  (`plagesDesCellules`, mêmes plages que `styleCellules`) : Surligneur et Petit se retirent au
+  second appui. Tout est vérifié dans un vrai Chromium par `StylesNavigateurTest` (pilote CDP
+  sans Playwright : `NODE_BIN` = Node 22+ ou Electron, `CHROMIUM` = un Chromium sans tête).
+- Limites acceptées : Ctrl+Maj+P / Ctrl+Maj+C peuvent être pris par le navigateur (le menu reste
+  là) ; « ß » en majuscules d'affichage devient « SS » dans la page (règle CSS), alors que le
+  téléphone et le PC le laissent tel quel.
 
 ## 1.24 — résolution d'origine conservée
 

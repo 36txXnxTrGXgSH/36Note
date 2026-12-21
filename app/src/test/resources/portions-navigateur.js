@@ -49,8 +49,11 @@ const code = [
   ...['champsInconnus', 'memeJson', 'memeStyle', 'portionVide', 'fusionnerPortions', 'remapPortions']
     .map((n) => fonction(sourceApp, n)),
   constante(sourceWord, 'CLES_BLOC'),
-  ...['ecrireDonnees', 'lireDonnees', 'styleVide', 'assembler'].map((n) => fonction(sourceWord, n)),
-  'this.f = { portionVide, fusionnerPortions, remapPortions, memeStyle, memeJson, ecrireDonnees, lireDonnees, styleVide, assembler };'
+  ...['ecrireDonnees', 'lireDonnees', 'styleVide', 'assembler', 'plagesDesCellules', 'couvertPar', 'etatDesCellules', 'texteCopie']
+    .map((n) => fonction(sourceWord, n)),
+  'const TEINTE_SURLIGNEUR = 10; const CRAN_PETIT = -1;',
+  'this.f = { portionVide, fusionnerPortions, remapPortions, memeStyle, memeJson, ecrireDonnees, lireDonnees, styleVide, assembler,',
+  '  plagesDesCellules, couvertPar, etatDesCellules, texteCopie };'
 ].join('\n');
 const contexte = {};
 vm.createContext(contexte);
@@ -141,6 +144,37 @@ verifier('bloc : style de paragraphe relu, pas inconnu', [style.style, Object.ke
 verifier('bloc : style futur gardé tel quel',
   f.assembler('TEXT', 'f1', [{ texte: 'x', portions: [] }], undefined, undefined, 'encadre').style, 'encadre');
 verifier('bloc sans style : pas de champ', 'style' in f.assembler('TEXT', 'n1', [{ texte: 'x', portions: [] }], undefined, undefined, undefined), false);
+
+// 7. Menu « Styles » dans une cellule de tableau : coché d'après les portions de la cellule,
+// pour que le second appui du Surligneur et de « Petit » les retire (comme `styleCellules`).
+const tableau = {
+  id: 't1', type: 'TABLE', table: {
+    rows: [['jaune', 'petit texte'], ['', 'moitié']],
+    cellSpans: { '0:0': [{ start: 0, end: 5, highlight: 10 }], '0:1': [{ start: 0, end: 11, sizeStep: -1 }], '1:1': [{ start: 0, end: 3, code: true }] }
+  }
+};
+const etatCellule = (visee) => f.etatDesCellules(f.plagesDesCellules(tableau, visee));
+verifier('cellule surlignée : cochée', etatCellule({ blocId: 't1', cellules: [{ ligne: 0, colonne: 0 }], debut: 2, fin: 2 }).surligneur, true);
+verifier('cellule petite : cochée', etatCellule({ blocId: 't1', cellules: [{ ligne: 0, colonne: 1 }], debut: 0, fin: 0 }).petit, true);
+verifier('deux cellules, une seule surlignée : pas cochée',
+  etatCellule({ blocId: 't1', cellules: [{ ligne: 0, colonne: 0 }, { ligne: 0, colonne: 1 }], entiere: true }).surligneur, false);
+verifier('cellule vide ignorée',
+  etatCellule({ blocId: 't1', cellules: [{ ligne: 0, colonne: 0 }, { ligne: 1, colonne: 0 }], entiere: true }).surligneur, true);
+verifier('sélection dans la partie en code : cochée', etatCellule({ blocId: 't1', cellules: [{ ligne: 1, colonne: 1 }], debut: 0, fin: 3 }).code, true);
+verifier('toute la cellule, en partie en code : pas cochée', etatCellule({ blocId: 't1', cellules: [{ ligne: 1, colonne: 1 }], debut: 4, fin: 4 }).code, false);
+verifier('sans cellule : rien de coché', f.etatDesCellules(f.plagesDesCellules(tableau, null)).surligneur, false);
+verifier('couvert : trou au milieu', f.couvertPar([{ start: 0, end: 2, bold: true }, { start: 3, end: 5, bold: true }], 0, 5, (s) => s.bold), false);
+verifier('couvert : portions jointives', f.couvertPar([{ start: 3, end: 5, bold: true }, { start: 0, end: 3, bold: true }], 0, 5, (s) => s.bold), true);
+
+// 8. Copie d'un texte en majuscules d'affichage : une ligne par paragraphe, jamais un saut de
+// ligne entre deux morceaux d'une même ligne.
+const texteN = (t) => ({ nodeType: 3, nodeValue: t, textContent: t });
+const el = (tag, t, enfants) => ({ nodeType: 1, tagName: tag, textContent: t, querySelectorAll: () => enfants || [] });
+verifier('copie dans un paragraphe : morceaux bout à bout',
+  f.texteCopie([texteN('ab'), el('SPAN', 'cd'), texteN('ef')]), 'abcdef');
+verifier('copie de deux paragraphes', f.texteCopie([el('P', 'un'), el('P', 'deux')]), 'un\ndeux');
+verifier('copie d une liste', f.texteCopie([el('UL', 'ab', [el('LI', 'a'), el('LI', 'b')]), el('P', 'c')]), 'a\nb\nc');
+verifier('copie : tableau sauté', f.texteCopie([el('P', 'x'), el('FIGURE', 'cellules'), el('P', 'y')]), 'x\ny');
 
 if (echecs.length) {
   echecs.forEach((e) => console.log('ÉCHEC ' + e));

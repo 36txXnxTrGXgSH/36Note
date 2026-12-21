@@ -324,4 +324,45 @@ class StylesRenduTest {
         assertEquals("a\nb", blocs.single().text)
         assertEquals(Block.STYLE_CODE, blocs.single().style)
     }
+
+    /** Un seul bloc éditable, curseur en [curseur] ; rend le bloc tel que la page le reçoit. */
+    private fun blocSeul(depart: Block, curseur: Int): () -> Block {
+        var bloc by mutableStateOf(depart)
+        var focus: Int? = curseur
+        compose.setContent {
+            MaterialTheme {
+                Surface {
+                    BlocPage(
+                        bloc, 1, editing = true, mono = false, couleurs = couleursPage(Color(0xFF26A69A)),
+                        onChange = { bloc = it },
+                        onDelete = {}, onMove = {}, onRequestEdit = {}, onSelectionChange = { _, _, _ -> },
+                        focusOffset = focus, onFocusServi = { focus = null }
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+        return { bloc }
+    }
+
+    @Test
+    fun `Tab dans un bloc de code met quatre espaces, ailleurs une tabulation`() {
+        val code = blocSeul(Block(id = "c", text = "si x:\n", style = Block.STYLE_CODE), "si x:\n".length)
+        compose.onAllNodes(hasSetTextAction())[0].performTextInput("\t")
+        compose.waitForIdle()
+        compose.onAllNodes(hasSetTextAction())[0].performTextInput("y")
+        compose.waitForIdle()
+        assertEquals("si x:\n    y", code().text)
+        assertEquals(Block.STYLE_CODE, code().style)
+    }
+
+    @Test
+    fun `Tab dans un paragraphe ordinaire reste une tabulation, pas un tableau vide`() {
+        // Avant la 1.27, une tabulation seule passait pour un tableau collé d'une ligne et deux
+        // colonnes : le paragraphe ne la recevait pas.
+        val texte = blocSeul(Block(id = "p", text = "ab"), 2)
+        compose.onAllNodes(hasSetTextAction())[0].performTextInput("\t")
+        compose.waitForIdle()
+        assertEquals("ab\t", texte().text)
+    }
 }

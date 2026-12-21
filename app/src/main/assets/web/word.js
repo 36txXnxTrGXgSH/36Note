@@ -443,8 +443,79 @@ const Word = (() => {
     });
   }
 
+  /**
+   * La mise en forme vise-t-elle des cellules de tableau ? (Le champ d'une cellule a le focus, ou
+   * des cellules sont choisies à la souris.) Elle passe alors par le téléphone (`appliquerStyle`).
+   */
+  function dansLesCellules() {
+    const actif = document.activeElement;
+    return !!((actif && actif.closest && actif.closest('figure')) ||
+      (typeof choixCellules !== 'undefined' && choixCellules));
+  }
+
+  /**
+   * Cellules visées par la mise en forme et leur plage, avec les règles de `WebApi.styleCellules`
+   * et `TextStyles.cible` : plusieurs cellules (ou cellules entières) → tout leur texte ; une
+   * cellule → la sélection du champ, sinon tout son texte. Une cellule vide ne compte pas.
+   */
+  function plagesDesCellules(bloc, visee) {
+    if (!bloc || !bloc.table || !visee || !Array.isArray(visee.cellules)) return [];
+    const entiere = !!visee.entiere || visee.cellules.length > 1;
+    const plages = [];
+    visee.cellules.forEach((c) => {
+      const texte = ((bloc.table.rows || [])[c.ligne] || [])[c.colonne] || '';
+      const portions = (bloc.table.cellSpans && bloc.table.cellSpans[c.ligne + ':' + c.colonne]) || [];
+      let debut = 0;
+      let fin = texte.length;
+      if (!entiere) {
+        const a = Math.max(0, Math.min(texte.length, visee.debut || 0));
+        const b = Math.max(a, Math.min(texte.length, visee.fin || 0));
+        if (b > a) { debut = a; fin = b; }
+      }
+      if (fin > debut) plages.push({ portions: portions, debut: debut, fin: fin });
+    });
+    return plages;
+  }
+
+  /**
+   * Chaque caractère de [debut, fin) est-il couvert par une portion qui répond à [critere] ?
+   * (`TextStyles.couvert` du téléphone.) Faux pour une plage vide.
+   */
+  function couvertPar(portions, debut, fin, critere) {
+    if (fin <= debut) return false;
+    let position = debut;
+    (portions || []).filter((s) => critere(s) && s.end > debut && s.start < fin)
+      .sort((a, b) => a.start - b.start)
+      .forEach((s) => {
+        if (s.start <= position) position = Math.max(position, s.end);
+      });
+    return position >= fin;
+  }
+
+  /** État du menu pour des plages de cellules ([plagesDesCellules]) : chaque plage entière. */
+  function etatDesCellules(plages) {
+    const tous = (critere) => plages.length > 0 && plages.every((p) => couvertPar(p.portions, p.debut, p.fin, critere));
+    return {
+      code: tous((s) => !!s.code),
+      mono: tous((s) => !!s.mono),
+      surligneur: tous((s) => s.highlight === TEINTE_SURLIGNEUR),
+      petit: tous((s) => s.sizeStep === CRAN_PETIT && !s.taillePt),
+      majuscules: tous((s) => !!s.majuscules),
+      chapeau: false,
+      blocCode: false,
+      effacer: false
+    };
+  }
+
   /** Ce que le menu montre coché (comme `MenuStyles.etat` sur le téléphone). */
   function etatStyles() {
+    // Dans un tableau, d'après les portions des cellules : le second appui du Surligneur et de
+    // « Petit » les retire, comme dans un paragraphe.
+    if (dansLesCellules()) {
+      const visee = typeof selection !== 'undefined' ? selection : null;
+      const bloc = visee && note ? note.blocs.find((b) => b.id === visee.blocId) : null;
+      return etatDesCellules(plagesDesCellules(bloc, visee));
+    }
     const vus = morceauxVises() || [];
     const tous = (critere) => vus.length > 0 && vus.every(critere);
     const ici = blocDuCurseur();
@@ -480,11 +551,20 @@ const Word = (() => {
       return;
     }
     if (style.effacerStyles) {
-      // La mise en forme des caractères, puis le style de paragraphe, comme sur le PC.
+      /*
+       * La mise en forme des caractères, puis le style de paragraphe, comme sur le PC — en UNE
+       * étape d'annulation. Le style vise les lignes d'avant « Effacer » : sans sélection, tout
+       * le bloc (la mise en forme, elle, sélectionne la ligne entière qu'elle vient d'effacer).
+       */
       const ici = blocDuCurseur();
+      const r = selectionDansPage();
+      const avant = { ici: ici, replie: !r || r.collapsed, curseur: positionCurseur() };
+      const sommet = historique[historique.length - 1];
       mettreEnForme({ effacer: true });
+      // `mettreEnForme` a déjà empilé l'état d'avant : le style de paragraphe n'en ajoute pas.
+      avant.sansHistorique = historique[historique.length - 1] !== sommet;
       const conteneur = ici && ici.id && !ici.figure ? page.querySelector('[data-bloc="' + CSS.escape(ici.id) + '"]') : null;
-      if (conteneur && conteneur.dataset.st) styleParagraphe('aucun');
+      if (conteneur && conteneur.dataset.st) styleParagraphe('aucun', avant);
       return;
     }
     const e = etatStyles();
@@ -511,20 +591,30 @@ const Word = (() => {
   /**
    * Chapeau ou bloc de code (ou `aucun`) sur les lignes du curseur : c'est le téléphone qui
    * coupe, réunit et convertit (`PageWord.basculerStyle`), puis la page relit la note.
+   *
+   * [avant] (« Effacer les styles ») : le bloc, la sélection et le curseur d'avant la mise en
+   * forme qui vient d'être effacée, et `sansHistorique` si elle a déjà empilé l'état d'avant.
    */
-  async function styleParagraphe(valeur) {
+  async function styleParagraphe(valeur, avant) {
     if (!note || !note.modifiable) return;
-    const ici = blocDuCurseur();
+    const o = avant || {};
+    const ici = o.ici || blocDuCurseur();
     if (!ici || ici.figure || !ici.id) {
       signaler('Placez le curseur dans un paragraphe ou une liste.');
       return;
     }
     const r = selectionDansPage();
-    const curseur = positionCurseur();
-    avantCommande();
+    const replie = o.replie !== undefined ? o.replie : (!r || r.collapsed);
+    const curseur = o.curseur !== undefined ? o.curseur : positionCurseur();
+    if (o.sansHistorique) {
+      terminerSaisie();
+      synchroniser();
+    } else {
+      avantCommande();
+    }
     const bloc = note.blocs.find((b) => b.id === ici.id);
     if (!bloc || bloc.type === 'TABLE' || bloc.type === 'IMAGE') return;
-    const bornes = bornesDesLignes(bloc, ici, !r || r.collapsed);
+    const bornes = bornesDesLignes(bloc, ici, replie);
     try {
       // Ce qui vient d'être tapé part d'abord : le téléphone doit voir le même texte.
       toucher();
@@ -623,16 +713,41 @@ const Word = (() => {
     const r = selectionDansPage();
     if (!r || r.collapsed || !e.clipboardData) return;
     const fragment = r.cloneContents();
-    if (!fragment.querySelector('span[data-u]')) return;
-    const lignes = [];
-    Array.from(fragment.childNodes).forEach((n) => {
-      if (n.nodeType === 3) lignes.push(n.nodeValue);
-      else if (n.tagName === 'UL' || n.tagName === 'OL') n.querySelectorAll('li').forEach((li) => lignes.push(li.textContent));
-      else if (n.tagName !== 'FIGURE') lignes.push(n.textContent);
-    });
+    // Une sélection prise dans un seul morceau en majuscules ne clone que son texte, sans le span.
+    const enMajuscules = (n) => {
+      const el = n && (n.nodeType === 1 ? n : n.parentElement);
+      return !!(el && el.closest && el.closest('span[data-u]'));
+    };
+    if (!fragment.querySelector('span[data-u]') && !enMajuscules(r.startContainer) && !enMajuscules(r.endContainer)) return;
     e.preventDefault();
-    e.clipboardData.setData('text/plain', lignes.join('\n'));
+    e.clipboardData.setData('text/plain', texteCopie(Array.from(fragment.childNodes)));
     if (e.type === 'cut' && note && note.modifiable) document.execCommand('delete');
+  }
+
+  /**
+   * Texte brut d'un morceau de page copié ([noeuds] : les enfants du fragment) : une ligne par
+   * paragraphe ou élément de liste ; les morceaux d'une même ligne (sélection prise dans un seul
+   * paragraphe : le fragment n'a alors que des `span` et du texte) sont mis bout à bout, sans
+   * saut de ligne entre eux. Un tableau ou une image ne donne rien.
+   */
+  function texteCopie(noeuds) {
+    const lignes = [];
+    let enCours = null;
+    noeuds.forEach((n) => {
+      const balise = n.nodeType === 1 ? n.tagName : '';
+      if (['P', 'DIV', 'UL', 'OL', 'LI', 'FIGURE'].indexOf(balise) < 0) {
+        enCours = (enCours === null ? '' : enCours) + (n.nodeType === 3 ? n.nodeValue : (n.textContent || ''));
+        return;
+      }
+      if (enCours !== null) {
+        lignes.push(enCours);
+        enCours = null;
+      }
+      if (balise === 'UL' || balise === 'OL') Array.from(n.querySelectorAll('li')).forEach((li) => lignes.push(li.textContent));
+      else if (balise !== 'FIGURE') lignes.push(n.textContent);
+    });
+    if (enCours !== null) lignes.push(enCours);
+    return lignes.join('\n');
   }
 
   function majBoutonsAffichage() {
@@ -1301,9 +1416,10 @@ const Word = (() => {
       if (t === 'h') { e.preventDefault(); ouvrirRecherche(true); return; }
     }
     if (e.key === 'Tab' && !ctrl) {
-      // Comme Notepad : une tabulation dans le texte, pas un saut vers le bouton suivant.
+      // Comme Notepad : une tabulation dans le texte, pas un saut vers le bouton suivant. Dans un
+      // bloc de code (1.27), quatre espaces, comme sur le PC et le téléphone.
       e.preventDefault();
-      document.execCommand('insertText', false, '\t');
+      document.execCommand('insertText', false, ligneDeCode() ? '    ' : '\t');
     }
   }
 
@@ -1440,9 +1556,7 @@ const Word = (() => {
    */
   function mettreEnForme(action) {
     if (!note || !note.modifiable) return;
-    const actif = document.activeElement;
-    const dansTableau = actif && actif.closest && actif.closest('figure');
-    if (dansTableau || (typeof choixCellules !== 'undefined' && choixCellules)) {
+    if (dansLesCellules()) {
       if (!selection) {
         signaler('Choisissez d’abord des cellules ou du texte.');
         return;

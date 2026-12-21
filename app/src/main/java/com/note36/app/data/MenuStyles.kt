@@ -108,6 +108,29 @@ object MenuStyles {
         )
     }
 
+    /** Ce que Tab insère dans un bloc de code : quatre espaces, comme le PC (`dans_le_code`). */
+    const val ESPACES_TAB = "    "
+
+    /**
+     * Tab tapée dans un bloc de code (clavier physique, ou touche Tab d'un clavier à l'écran) : le
+     * champ a reçu une tabulation seule, juste avant le curseur [curseur] de [apres]. Rend le texte
+     * où elle est remplacée par [ESPACES_TAB] et le nouveau curseur ; `null` pour toute autre
+     * saisie — un texte collé garde ses tabulations (texte brut ; seule une tabulation collée
+     * toute seule, impossible à distinguer de la touche, devient des espaces).
+     */
+    fun tabulationEnEspaces(avant: String, apres: String, curseur: Int): Pair<String, Int>? {
+        val p = curseur - 1
+        if (p !in apres.indices || apres[p] != '\t') return null
+        val sans = apres.removeRange(p, p + 1)
+        // Simple frappe : le reste est inchangé. Frappe sur une sélection : elle l'a remplacée.
+        val frappe = sans == avant || (
+            apres.length <= avant.length &&
+                avant.startsWith(apres.substring(0, p)) && avant.endsWith(apres.substring(p + 1))
+            )
+        if (!frappe) return null
+        return (apres.substring(0, p) + ESPACES_TAB + apres.substring(p + 1)) to (p + ESPACES_TAB.length)
+    }
+
     /**
      * Texte tel qu'il s'affiche : en majuscules sur les portions [StyleSpan.majuscules], caractère
      * pour caractère. Un caractère dont la capitale fait plusieurs lettres (« ß » → « SS ») reste

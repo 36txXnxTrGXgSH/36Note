@@ -528,6 +528,18 @@ internal fun BlocPage(
                             return@BasicTextField
                         }
                     }
+                    // Tab dans un bloc de code (1.27) : quatre espaces, comme sur le PC, et non
+                    // une tabulation dont la largeur changerait d'un éditeur à l'autre.
+                    if (code && nouveau.selection.collapsed) {
+                        val espaces = com.note36.app.data.MenuStyles.tabulationEnEspaces(block.text, texte, nouveau.selection.start - 1)
+                        if (espaces != null) {
+                            val (avecEspaces, curseur) = espaces
+                            champ = TextFieldValue(SENTINELLE + avecEspaces, TextRange(curseur + 1))
+                            onSelectionChange(block.id, null, TextRange(curseur))
+                            onChange(block.copy(text = avecEspaces, spans = TextStyles.remap(block.spans, block.text, avecEspaces)))
+                            return@BasicTextField
+                        }
+                    }
                     // Un tableau collé (cellules séparées par des tabulations) devient un vrai
                     // tableau sous la ligne du curseur, au lieu d'un texte plein de tabulations.
                     // Pas dans un bloc de code : on y colle du texte brut, tabulations comprises.
@@ -535,7 +547,9 @@ internal fun BlocPage(
                         val prefixe = block.text.commonPrefixWith(texte).length
                         val suffixe = block.text.substring(prefixe).commonSuffixWith(texte.substring(prefixe)).length
                         val insere = texte.substring(prefixe, texte.length - suffixe)
-                        val grille = if ('	' in insere) com.note36.app.data.CopieTableau.depuisTexte(insere) else null
+                        // Une tabulation seule est la touche Tab (clavier physique), pas un tableau
+                        // vide d'une ligne et deux colonnes : elle reste dans le texte.
+                        val grille = if ('	' in insere && insere != "\t") com.note36.app.data.CopieTableau.depuisTexte(insere) else null
                         if (grille != null) {
                             onCollerTableau(prefixe, grille)
                             return@BasicTextField

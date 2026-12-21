@@ -163,6 +163,22 @@ class StylesD061Test {
         assertEquals("abc", MenuStyles.texteAffiche("abc", listOf(StyleSpan(0, 3, code = true))))
     }
 
+    @Test
+    fun `Tab dans un bloc de code, quatre espaces comme le PC, un collage garde ses tabulations`() {
+        // Tab au bout d'une ligne, puis au milieu : quatre espaces, le curseur après eux.
+        assertEquals("if x:\n    " to 10, MenuStyles.tabulationEnEspaces("if x:\n", "if x:\n\t", 7))
+        assertEquals("a    b" to 5, MenuStyles.tabulationEnEspaces("ab", "a\tb", 2))
+        // Tab sur une sélection (« XYZ ») : elle est remplacée par les espaces.
+        assertEquals("ab    cd" to 6, MenuStyles.tabulationEnEspaces("abXYZcd", "ab\tcd", 3))
+        // Juste après une tabulation déjà là (collée) : seule la nouvelle change.
+        assertEquals("a\t    b" to 6, MenuStyles.tabulationEnEspaces("a\tb", "a\t\tb", 3))
+        // Un collage de plusieurs caractères, une autre lettre, un curseur ailleurs : rien.
+        assertNull(MenuStyles.tabulationEnEspaces("ab", "a1\t2b", 4))
+        assertNull(MenuStyles.tabulationEnEspaces("ab", "axb", 2))
+        assertNull(MenuStyles.tabulationEnEspaces("ab", "a\tb", 3))
+        assertNull(MenuStyles.tabulationEnEspaces("ab", "a\tb", 0))
+    }
+
     // ------------------------------------------------------------------ menu
 
     @Test

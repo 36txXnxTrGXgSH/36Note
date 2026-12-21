@@ -35,7 +35,7 @@ object Changelog {
         VersionNote(
             code = 29,
             nom = "1.27",
-            date = "21 décembre 2026",
+            date = "22 décembre 2026",
             lignes = listOf(
                 LigneNote(
                     GenreNote.NOUVEAU,
@@ -48,7 +48,7 @@ object Changelog {
                     GenreNote.NOUVEAU,
                     "Bloc de code : une bande grise en chasse fixe, sans retour à la ligne automatique, qui " +
                         "défile de côté. Entrée y ajoute une ligne ; sur la dernière ligne vide, elle en fait " +
-                        "sortir. Ce qu'on y colle reste du texte brut."
+                        "sortir ; Tab y met quatre espaces. Ce qu'on y colle reste du texte brut."
                 ),
                 LigneNote(
                     GenreNote.NOUVEAU,
@@ -57,8 +57,8 @@ object Changelog {
                 ),
                 LigneNote(
                     GenreNote.NOUVEAU,
-                    "Les mêmes styles dans l'accès depuis un PC, avec les raccourcis de Windows (Ctrl+Maj+E, " +
-                        "Ctrl+Maj+M, Ctrl+Maj+H, Ctrl+Maj+, , Ctrl+Maj+U, Ctrl+Maj+P, Ctrl+Maj+C, Ctrl+Espace)."
+                    "Les mêmes styles dans l'accès depuis un PC, avec les raccourcis de Windows : Ctrl+Maj+E, " +
+                        "Ctrl+Maj+M, Ctrl+Maj+H, Ctrl+Maj+virgule, Ctrl+Maj+U, Ctrl+Maj+P, Ctrl+Maj+C et Ctrl+Espace."
                 ),
                 LigneNote(
                     GenreNote.AMELIORE,
@@ -69,6 +69,11 @@ object Changelog {
                     GenreNote.AMELIORE,
                     "Une note mise en forme sur le PC garde ses styles sur le téléphone, et la synchronisation " +
                         "les transmet sans rien changer aux autres notes."
+                ),
+                LigneNote(
+                    GenreNote.CORRIGE,
+                    "Avec un clavier physique, Tab dans un paragraphe ajoute une tabulation au lieu d'insérer un " +
+                        "tableau vide."
                 )
             )
         ),
