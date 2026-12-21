@@ -5,6 +5,13 @@ Tenu par l'agent Package, version par version, en français et du point de vue d
 Chaque version reprend les lignes de son entrée dans `crates/note36-app/src/nouveautes.rs`
 (fenêtre « Nouveautés » de l'application) : les deux sont modifiés ensemble.
 
+## 0.1.3 — 21 décembre 2026
+
+- **Nouveau** : les caractères japonais, chinois, coréens, grecs et russes, les symboles et les
+  émojis (en noir et blanc) s’affichent : 36Note emprunte à la demande les polices de Windows,
+  sans rien copier. L’arabe et l’hébreu restent sans liaison des lettres ni sens de droite à
+  gauche.
+
 ## 0.1.2 — 20 décembre 2026
 
 - **Nouveau** : 27 thèmes rangés par catégorie (Classiques, Sombres, Clairs, Pastels, Néons,

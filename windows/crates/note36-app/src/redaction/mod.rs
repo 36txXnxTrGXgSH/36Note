@@ -25,7 +25,7 @@ mod liens;
 mod mesures;
 mod mise_en_forme;
 mod page;
-mod polices;
+pub(crate) mod polices;
 mod recherche;
 mod rendu;
 pub mod ruban;
@@ -2858,5 +2858,7 @@ fn peindre_plage(
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_caracteres;
 #[cfg(test)]
 mod tests_saisie;

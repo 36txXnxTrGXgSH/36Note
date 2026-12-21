@@ -28,6 +28,7 @@ rfd.workspace = true
 anyhow.workspace = true
 image.workspace = true
 arboard.workspace = true
+ttf-parser.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 clipboard-win.workspace = true

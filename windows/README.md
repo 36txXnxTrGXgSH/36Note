@@ -10,7 +10,7 @@ plus récent.
 
 > 🇫🇷 Application en français uniquement. 🤖 Entièrement réalisée avec Claude.
 
-**Version 0.1.2 du 20 décembre 2026.** L'avancement est suivi dans [`backlog/`](backlog/)
+**Version 0.1.3 du 21 décembre 2026.** L'avancement est suivi dans [`backlog/`](backlog/)
 (une fiche par fonction) ; les choix sont consignés dans [`docs/DECISIONS.md`](docs/DECISIONS.md),
 les versions dans [`CHANGELOG.md`](CHANGELOG.md).
 
@@ -74,12 +74,12 @@ retrouve sa taille, sa place et son thème de couleurs.
 
 ## Télécharger
 
-Dans la page de version **`windows-v0.1.2`** de ce dépôt (rubrique *Releases*), deux fichiers,
+Dans la page de version **`windows-v0.1.3`** de ce dépôt (rubrique *Releases*), deux fichiers,
 au choix :
 
-- **`36Note-Setup-0.1.2.exe`** : l'installeur, conseillé. Un seul fichier qui pose 36Note
+- **`36Note-Setup-0.1.3.exe`** : l'installeur, conseillé. Un seul fichier qui pose 36Note
   pour votre compte Windows.
-- **`36Note-Portable-0.1.2.exe`** : la version portable, sans installation, à poser où vous
+- **`36Note-Portable-0.1.3.exe`** : la version portable, sans installation, à poser où vous
   voulez (clé USB).
 
 `SHA256SUMS.txt`, à côté, donne leurs empreintes SHA-256. Il n'y a plus d'archive zip (la
@@ -87,19 +87,19 @@ version 0.1.0 était livrée en archive avec `installer.bat`).
 
 ## Installer
 
-Lancez `36Note-Setup-0.1.2.exe` : une petite fenêtre montre le dossier d'installation, une case
+Lancez `36Note-Setup-0.1.3.exe` : une petite fenêtre montre le dossier d'installation, une case
 « Raccourci sur le bureau » (cochée), « Installer », puis « Lancer 36Note ». Aucun droit
 d'administrateur, rien de téléchargé.
 
 - Les programmes vont dans `%LOCALAPPDATA%\Programs\36Note` ; les raccourcis « 36Note » (vue
   complète) et « 36Note Rapide » (notes rapides) apparaissent dans le menu Démarrer, et sur le
-  bureau si la case est cochée. Sans fenêtre : `36Note-Setup-0.1.2.exe --silencieux
+  bureau si la case est cochée. Sans fenêtre : `36Note-Setup-0.1.3.exe --silencieux
   [--sans-bureau]`.
 - **Mettre à jour** : fermez 36Note (et le client IA qui utilise le connecteur), puis lancez le
   `36Note-Setup-<version>.exe` de la nouvelle version, par-dessus l'ancienne. Tant que l'un
   d'eux tourne, la mise à jour est refusée et rien n'est changé ; sinon les programmes sont
   remplacés d'un coup.
-- **Installé avec l'archive de la version 0.1.0 ?** Lancez simplement `36Note-Setup-0.1.2.exe` :
+- **Installé avec l'archive de la version 0.1.0 ?** Lancez simplement `36Note-Setup-0.1.3.exe` :
   il reprend l'installation faite par `installer.bat` (même dossier), remplace les programmes,
   les raccourcis et l'entrée « Applications installées », et retire les anciens scripts
   (`desinstaller.ps1`, `commun.ps1`). Si vous gardiez l'archive décompressée dans un dossier à
@@ -121,7 +121,7 @@ Le détail est dans le `LISEZ-MOI.txt` posé avec les programmes
 
 ## Version portable
 
-`36Note-Portable-0.1.2.exe` est un seul fichier, sans installation : posez-le où vous voulez
+`36Note-Portable-0.1.3.exe` est un seul fichier, sans installation : posez-le où vous voulez
 (clé USB, dossier à vous) et lancez-le.
 
 - Notes, réglages et taille des fenêtres vont dans `36Note-donnees\` à côté de lui (créé au
@@ -141,9 +141,9 @@ Le détail est dans le `LISEZ-MOI.txt` posé avec les programmes
 
 36Note n'est **pas signé** : au premier lancement de l'un des deux `.exe`, Windows peut afficher
 « Windows a protégé votre ordinateur ». Cliquez sur « Informations complémentaires », puis
-« Exécuter quand même », si le fichier vient bien de la page de version `windows-v0.1.2` de ce
+« Exécuter quand même », si le fichier vient bien de la page de version `windows-v0.1.3` de ce
 dépôt ; vérifiez au besoin son empreinte avec `SHA256SUMS.txt`
-(`Get-FileHash .\36Note-Setup-0.1.2.exe` dans PowerShell).
+(`Get-FileHash .\36Note-Setup-0.1.3.exe` dans PowerShell).
 
 ## 36Note et NVIDIA App
 
@@ -158,6 +158,29 @@ logiciel de Windows ; changer de rendu ne l'éviterait donc pas (D-058).
 Si elle vous gêne, la superposition se désactive dans les paramètres de NVIDIA App (l'intitulé
 et l'emplacement du réglage varient selon la version) ; désactivée, elle ne s'affiche plus non
 plus dans les jeux.
+
+## Caractères
+
+36Note affiche le **japonais, le chinois, le coréen**, le grec, le cyrillique, les symboles
+(✓ ★ ♪ → ∞) et les émojis, dans les deux vues : texte des notes, titres, onglets, listes,
+recherche, saisie par l'éditeur de méthode de saisie (IME) de Windows et collage. Les caractères
+que ses polices intégrées n'ont pas sont pris, au moment où ils apparaissent à l'écran, dans les
+polices installées avec Windows (Yu Gothic, Microsoft YaHei, Microsoft JhengHei, Malgun Gothic,
+Segoe UI Symbol, Segoe UI Emoji, Nirmala UI…). Elles sont **lues sur place**, jamais copiées ni
+modifiées, y compris par la version portable. Rien n'est chargé tant qu'une note n'en a pas
+besoin ; une police chargée occupe de 1 à 22 Mo de mémoire jusqu'à la fermeture.
+
+Limites connues :
+
+- **Arabe, hébreu** : les lettres s'affichent une à une, **sans liaison** (arabe) et **de gauche
+  à droite** (le texte de droite à gauche apparaît à l'envers à l'écran ; le texte enregistré,
+  lui, n'est pas modifié).
+- **Écritures indiennes (devanagari…), thaï, khmer** : lettres présentes, mais **sans
+  ligatures** ni placement fin des voyelles.
+- **Émojis** en noir et blanc.
+- Une écriture dont Windows n'a aucune police (poste sans police supplémentaire, écriture rare)
+  reste en carrés ; aucun plantage. Les sinogrammes communs au japonais et au chinois prennent la
+  forme japonaise.
 
 ## Raccourcis clavier
 
@@ -271,6 +294,8 @@ d'agents dans [`docs/AGENTS.md`](docs/AGENTS.md). Les fichiers de 36Note Android
   téléphone n'a pas de corbeille : le connecteur IA n'y propose pas la suppression.
 - **Pas de signature de code** : avertissement SmartScreen au premier lancement (voir
   « Avertissement SmartScreen »).
+- **Écritures de droite à gauche et mise en forme complexe** (arabe, hébreu, écritures
+  indiennes) : lettres affichées une à une, sans liaison ni inversion (voir « Caractères »).
 
 ## Licence
 

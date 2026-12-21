@@ -39,9 +39,13 @@ pub fn dossier_systeme() -> Option<PathBuf> {
         .map(|w| PathBuf::from(w).join("Fonts"))
 }
 
-/// Lit les quatre fichiers de Consolas ; `None` si l'un manque ou se lit mal.
+/// Lit les quatre fichiers de Consolas ; `None` si l'un manque, se lit mal, est démesuré ou
+/// n'est pas une police qu'egui sait lire (il paniquerait : `WINDIR` peut désigner un autre
+/// dossier, FR-135).
 pub fn lire(dossier: &Path) -> Option<[Vec<u8>; 4]> {
-    let lire_un = |nom: &str| std::fs::read(dossier.join(nom)).ok().filter(|o| !o.is_empty());
+    use crate::polices_secours::{TAILLE_MAX, face_utilisable, lire_police};
+    let lire_un =
+        |nom: &str| lire_police(&dossier.join(nom), TAILLE_MAX).filter(|o| face_utilisable(o, 0).is_some());
     Some([
         lire_un(CONSOLAS[0].0)?,
         lire_un(CONSOLAS[1].0)?,
@@ -93,7 +97,8 @@ fn cle() -> Id {
 pub fn installer_depuis(ctx: &Context, dossier: Option<&Path>) -> Polices {
     let polices = match dossier.and_then(lire) {
         Some(fichiers) => {
-            ctx.set_fonts(definitions(fichiers));
+            // Les polices de secours déjà chargées restent à la fin des familles (FR-135).
+            crate::polices_secours::poser_base(ctx, definitions(fichiers));
             Polices::Consolas
         }
         None => Polices::Hack,
@@ -126,6 +131,22 @@ mod tests {
         let p = installer_depuis(&ctx, dossier);
         let _ = ctx.run(RawInput::default(), |_| {});
         (ctx, p)
+    }
+
+    /// Revue FR-135 : quatre fichiers de Consolas qui ne sont pas des polices (dossier `WINDIR`
+    /// détourné) — repli sur Hack ; avant, egui paniquait à l'image suivante.
+    #[test]
+    fn repli_sur_hack_si_consolas_illisible() {
+        let dossier =
+            std::env::temp_dir().join(format!("36note-test-consolas-abimee-{}", std::process::id()));
+        std::fs::create_dir_all(&dossier).unwrap();
+        for (fichier, _) in CONSOLAS {
+            std::fs::write(dossier.join(fichier), b"pas une police, mais pas vide").unwrap();
+        }
+        assert!(lire(&dossier).is_none());
+        let (ctx, p) = contexte(Some(&dossier));
+        assert_eq!((p, courantes(&ctx)), (Polices::Hack, Polices::Hack));
+        let _ = std::fs::remove_dir_all(&dossier);
     }
 
     #[test]

@@ -71,6 +71,17 @@ pub struct Entree {
 /// Toutes les versions, **la plus récente en tête** (ordre d'affichage).
 pub const NOUVEAUTES: &[Entree] = &[
     Entree {
+        version: "0.1.3",
+        date: "21 décembre 2026",
+        lignes: &[Ligne {
+            genre: Genre::Nouveau,
+            texte: "Les caractères japonais, chinois, coréens, grecs et russes, les symboles et les \
+                    émojis (en noir et blanc) s’affichent : 36Note emprunte à la demande les \
+                    polices de Windows, sans rien copier. L’arabe et l’hébreu restent sans \
+                    liaison des lettres ni sens de droite à gauche.",
+        }],
+    },
+    Entree {
         version: "0.1.2",
         date: "20 décembre 2026",
         lignes: &[

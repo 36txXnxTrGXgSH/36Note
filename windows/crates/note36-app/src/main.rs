@@ -39,6 +39,7 @@ mod menus;
 mod mode;
 mod nouveautes;
 mod onglets;
+mod polices_secours;
 mod portable;
 mod redaction;
 mod reglage_couleurs;

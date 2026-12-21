@@ -139,7 +139,10 @@ impl Note36App {
         let magasin = dossier_notes
             .ouvrir_magasin(lancement.emplacement.clone())
             .map(Arc::new);
-        // Polices de la zone de rédaction : Consolas du système, sinon Hack (D-027).
+        // Polices de secours du système, lues à la demande (FR-135, D-060), puis polices de la
+        // zone de rédaction : Consolas du système, sinon Hack (D-027).
+        crate::polices_secours::installer(&cc.egui_ctx);
+        crate::polices_secours::mesurer(lancement.mesure);
         redaction::installer_polices(&cc.egui_ctx);
         // Boîtes de dialogue rattachées à la fenêtre (FR-093).
         crate::dialogues::noter_fenetre(cc);

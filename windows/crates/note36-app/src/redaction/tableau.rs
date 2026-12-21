@@ -68,26 +68,61 @@ pub struct MesuresCellule {
     pub interligne: f32,
 }
 
-/// Nombre de lignes qu'occupe `texte` replié à `capacite` caractères par ligne : chaque `\n`
-/// commence une ligne, et une ligne trop longue se coupe comme egui le fait
-/// (`epaint::text::text_layout::line_break`) : après le dernier blanc qui tient (pas l'espace
-/// insécable), à défaut après un tiret, une ponctuation, enfin n'importe où.
+/// Colonnes qu'occupe un caractère dans la police à chasse fixe : 2 pour les caractères larges
+/// (japonais, chinois, coréen, pleine chasse, émojis : une police de secours, FR-135), 1 sinon.
+/// Un peu plus large que le vrai glyphe (≈ 1,8 avance) : la cellule a de la marge, jamais trop
+/// peu.
+pub fn colonnes(c: char) -> usize {
+    match u32::from(c) {
+        0x1100..=0x115F
+        | 0x2E80..=0x303E
+        | 0x3041..=0x33FF
+        | 0x3400..=0x4DBF
+        | 0x4E00..=0x9FFF
+        | 0xA000..=0xA4CF
+        | 0xA960..=0xA97F
+        | 0xAC00..=0xD7A3
+        | 0xF900..=0xFAFF
+        | 0xFE30..=0xFE4F
+        | 0xFF00..=0xFF60
+        | 0xFFE0..=0xFFE6
+        | 0x1F300..=0x1F64F
+        | 0x1F900..=0x1FAFF
+        | 0x20000..=0x3FFFD => 2,
+        _ => 1,
+    }
+}
+
+/// Largeur d'un texte en colonnes ([`colonnes`]).
+pub fn largeur_en_colonnes(texte: &str) -> usize {
+    texte.chars().map(colonnes).sum()
+}
+
+/// Nombre de lignes qu'occupe `texte` replié à `capacite` colonnes par ligne (un caractère
+/// large en compte deux : [`colonnes`]) : chaque `\n` commence une ligne, et une ligne trop
+/// longue se coupe comme egui le fait (`epaint::text::text_layout::line_break`) : après le
+/// dernier blanc qui tient (pas l'espace insécable), à défaut après un tiret, une ponctuation,
+/// enfin n'importe où.
 pub fn rangees_de_texte(texte: &str, capacite: usize) -> usize {
     let capacite = capacite.max(1);
     let mut total = 0;
     for paragraphe in texte.split('\n') {
         let mut rangees = 1;
+        // Colonne où commence la rangée courante.
         let mut debut = 0;
-        // Dernier blanc, tiret, ponctuation, caractère quelconque vus depuis `debut`.
+        let mut colonne = 0;
+        // Colonne qui suit le dernier blanc, tiret, ponctuation, caractère quelconque vus
+        // depuis `debut`.
         let mut candidats: [Option<usize>; 4] = [None; 4];
-        for (i, c) in paragraphe.chars().enumerate() {
-            if i + 1 - debut > capacite
+        for c in paragraphe.chars() {
+            let fin = colonne + colonnes(c);
+            if fin - debut > capacite
                 && let Some(k) = candidats.iter().flatten().next().copied()
             {
                 rangees += 1;
-                debut = k + 1;
+                debut = k;
                 for candidat in &mut candidats {
-                    *candidat = candidat.filter(|&x| x >= debut);
+                    *candidat = candidat.filter(|&x| x > debut);
                 }
             }
             let rang = if c.is_whitespace() && c != '\u{a0}' {
@@ -100,9 +135,10 @@ pub fn rangees_de_texte(texte: &str, capacite: usize) -> usize {
                 None
             };
             if let Some(r) = rang {
-                candidats[r] = Some(i);
+                candidats[r] = Some(fin);
             }
-            candidats[3] = Some(i);
+            candidats[3] = Some(fin);
+            colonne = fin;
         }
         total += rangees;
     }
@@ -110,8 +146,8 @@ pub fn rangees_de_texte(texte: &str, capacite: usize) -> usize {
 }
 
 impl Grille {
-    /// Colonnes d'après le plus long texte de chacune (chasse fixe : nombre de caractères ×
-    /// avance), bornées, puis réduites ensemble si le tableau dépasse `largeur_max` ; rangées
+    /// Colonnes d'après le plus long texte de chacune (chasse fixe : nombre de colonnes ×
+    /// avance, un caractère large en vaut deux), bornées, puis réduites ensemble si le tableau dépasse `largeur_max` ; rangées
     /// d'après le texte replié de leur plus haute cellule.
     pub fn de(
         table: &TableData,
@@ -126,7 +162,7 @@ impl Grille {
         let mut largeurs = vec![COLONNE_MIN * zoom; nb];
         for ligne in &table.rows {
             for (c, cellule) in ligne.iter().enumerate().take(nb) {
-                let plus_longue = cellule.split('\n').map(|l| l.chars().count()).max().unwrap_or(0);
+                let plus_longue = cellule.split('\n').map(largeur_en_colonnes).max().unwrap_or(0);
                 let voulu = plus_longue as f32 * avance + 2.0 * marge + 1.0;
                 largeurs[c] = largeurs[c].max(voulu.min(COLONNE_MAX * zoom));
             }
@@ -493,6 +529,11 @@ mod tests {
         // Les sauts de ligne comptent, l'espace insécable ne coupe pas.
         assert_eq!(rangees_de_texte("a\nb\n", 10), 3);
         assert_eq!(rangees_de_texte("aaaa\u{a0}bbbb cc", 10), 2);
+        // Caractères larges (FR-135) : deux colonnes chacun, coupables n'importe où.
+        assert_eq!(rangees_de_texte("中文中文中", 10), 1, "pile la largeur");
+        assert_eq!(rangees_de_texte("中文中文中文", 10), 2);
+        assert_eq!(rangees_de_texte("ジャン abc 한국어", 10), 2);
+        assert_eq!(largeur_en_colonnes("ジャン abc"), 10);
         assert_eq!(
             rangees_de_texte("abc", 0),
             3,

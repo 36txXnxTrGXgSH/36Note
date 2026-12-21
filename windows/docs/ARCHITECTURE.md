@@ -402,6 +402,34 @@ note36-installeur (binaire 36note-installeur, publié 36Note-Setup-<version>.exe
   (`barre_outils_rapide.rs`, 28 px, réduite à ce bouton en attendant FR-034) et **Ctrl+Maj+K**
   dans les deux vues (`reglage_couleurs::RACCOURCI`). FR-045 l'intégrera aux Paramètres.
 
+### `note36-app::polices_secours` — polices de secours du système (FR-135, D-060)
+- Branché par `polices_secours::installer` au démarrage (avant `redaction::installer_polices`,
+  qui pose sa base par `polices_secours::poser_base` au lieu de `ctx.set_fonts`) : un greffon
+  `Context::on_end_pass` parcourt les `Shape::Text` peints de toutes les couches
+  (`Memory::layer_ids` + fond), une seule fois par `Galley` (gardée une passe : son adresse ne
+  peut pas resservir), et examine chaque caractère non ASCII encore jamais vu.
+- Caractère absent des polices embarquées (une `Fonts` d'egui aux définitions d'origine,
+  `has_glyph`) → candidats de son écriture (`ordre`, table `familles_pour`) dans `CANDIDATS` ;
+  le premier fichier présent qui le couvre est retenu. Catalogue commun au processus
+  (`CATALOGUE`, par chemin) : face choisie par nom dans un `.ttc`, couverture en plages de
+  points de code (ttf-parser : chaque point des plans 0 à 3 demandé au `cmap` Unicode, glyphe
+  non nul — travail borné quel que soit le fichier), octets gardés seulement pour une
+  police retenue (`Box::leak` → `FontData::from_static`, sans copie par egui). Lecture par
+  `lire_police` : fichier ordinaire de `TAILLE_MAX` (64 Mo) au plus ; `face_utilisable` contrôle
+  toute face avant egui (secours et Consolas).
+- Police ajoutée : définitions = base + secours **à la fin de chaque famille**, dans l'ordre
+  des candidats ; `set_fonts` + `request_discard` (la passe est rejouée avec les polices,
+  aucune image avec des carrés) + `request_repaint`.
+- Panne : fichier absent/illisible/abîmé → suivant ; aucun → carré, message borné sur la sortie
+  d'erreur. `NOTE36_MESURE` écrit le temps de chargement (`polices_secours::mesurer`).
+- Tests : `polices_secours/tests.rs` (rendu hors écran à 3 densités × 6 tailles × familles, glyphe
+  de remplacement repéré par ses coordonnées dans l'atlas ; absents, abîmés, ordre, nom des
+  faces, lecture seule), `polices_secours/tests_ecrans.rs` (vrais écrans des deux vues avec le
+  banc de rendu de FR-134, zooms 50/100/300 %, captures PNG avec `NOTE36_APERCUS`),
+  `redaction/tests_caracteres.rs` (curseur, sélection, numéros avec caractères larges ;
+  double-clic et Ctrl+flèches ; composition IME simulée, annulée, validée, gras et italique,
+  dans les deux éditeurs ; collage) ; fichiers piégés et démesurés (`police_minimale`).
+
 ### `note36-app::redaction` — zone de rédaction des notes rapides (FR-032)
 - **Widget propre** plutôt que `TextEdit` (décision) : le texte édité est un `lignes::Document`
   (FR-029) avec des lignes atomiques (tableau, image) que `TextEdit` ne sait pas représenter, et

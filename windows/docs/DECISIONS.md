@@ -547,3 +547,62 @@ Vulkan.
   contre 11 en Sépia).
 - **Coût** : les vignettes de la grille sont calculées une fois par vue (cache), pas à chaque
   image (~2 ms en version optimisée pour 23 thèmes).
+
+## D-060 (2026-12-21) — tous les caractères : polices de secours du système, à la demande (FR-135)
+Demande de l'utilisateur : « ジャン » s'affichait en carrés. Les polices embarquées d'egui
+(Ubuntu-Light, Hack, Noto Emoji) couvrent le latin, le grec, le cyrillique et beaucoup
+d'émojis, pas le japonais, le chinois, le coréen ni la plupart des autres écritures.
+- **Source** : polices de Windows lues **à l'exécution**, en lecture seule, dans
+  `%WINDIR%\Fonts` (variable `WINDIR`, à défaut `SystemRoot` : même règle que Consolas, D-027 ;
+  aucune lettre de lecteur, aucun appel système maison). Rien n'est copié ni embarqué (licences),
+  rien n'est écrit : la version portable fait de même (D-056).
+- **À la demande** (module `polices_secours`) : à la fin de chaque passe d'egui, les textes
+  réellement peints de toutes les couches sont parcourus (une fois par texte inchangé) ; un
+  caractère qu'aucune police embarquée n'a (règle d'egui lui-même : polices d'origine
+  consultées par `Fonts::has_glyph`) fait chercher une police. La passe est **rejouée** aussitôt
+  (`request_discard`) avec la police ajoutée : aucune image avec des carrés, aucune perte de
+  saisie ni de composition IME. Une police retenue reste chargée jusqu'à la fermeture.
+- **Ordre** (= ordre dans les familles d'egui, toujours **après** les polices embarquées et
+  Consolas, ajoutées aux familles proportionnelle, chasse fixe et styles de Consolas) : Segoe UI
+  (hébreu, arabe, arménien, géorgien…) ; japonais Yu Gothic UI, Meiryo UI, MS UI Gothic ; chinois
+  simplifié Microsoft YaHei UI, SimSun ; chinois traditionnel Microsoft JhengHei UI, PMingLiU ;
+  coréen Malgun Gothic, Gulim ; Nirmala UI (écritures indiennes) ; Leelawadee UI (thaï, lao,
+  khmer) ; Ebrima, Myanmar Text, Gadugi, Microsoft Himalaya, Mongolian Baiti, Microsoft Yi Baiti,
+  Segoe UI Historic ; Segoe UI Symbol ; Segoe UI Emoji (contours monochromes) ; SimSun-ExtB
+  (sinogrammes rares). Les **sinogrammes** communs prennent la forme **japonaise** (demande de
+  l'utilisateur : du japonais), puis chinoise simplifiée, traditionnelle, coréenne ; un caractère
+  propre au chinois simplifié (« 记 », « 简 ») vient de YaHei, un peu plus gras que Yu Gothic :
+  assumé. Variantes « UI » : hauteurs de ligne resserrées, glyphes à la taille d'Ubuntu-Light.
+- **Recherche par écriture** : seuls les candidats de l'écriture du caractère sont lus (kana →
+  polices japonaises ; hangeul → coréennes ; sinogrammes → les quatre langues ; symboles →
+  Segoe UI Symbol d'abord, etc.) ; écriture non répertoriée : tous dans l'ordre. Usage privé,
+  non-caractères, étiquettes : jamais cherchés (carré). Un fichier lu pour rien est relâché, sa
+  couverture seule est gardée (pas de seconde lecture).
+- **Panne** : fichier absent, illisible ou abîmé → candidat suivant, puis carré ; message borné
+  (10) sur la sortie d'erreur, jamais de plantage ; un fichier que ttf-parser refuse n'est jamais
+  confié à egui (ab_glyph panique sur une police illisible). Une face d'un `.ttc` est choisie par
+  son nom de famille (table `name`).
+- **Dossier détourné** (`WINDIR` modifié, lecteur réseau, fichiers piégés ; revue) : seuls les
+  noms de fichier attendus sont ouverts, fichiers ordinaires de 64 Mo au plus (`TAILLE_MAX`,
+  lecture bornée même si le fichier grossit) ; la couverture est relevée en demandant à la face
+  chaque point de code des plans 0 à 3 (au plus 256 Ki demandes, 1–6 ms par police en version
+  optimisée), jamais en parcourant les plages que le `cmap` déclare (un format 12 piégé en
+  déclare 2³² par groupe : boucle sans fin, dizaines de Go). Les quatre fichiers de Consolas
+  (D-027) passent le même contrôle : illisibles, repli sur Hack au lieu de la panique d'egui.
+- **Dépendance** : `ttf-parser` 0.25 (déjà compilée pour egui par ab_glyph, même version, sans
+  `unsafe`), seulement pour le nom des faces, la couverture et le contrôle des fichiers.
+- **Mémoire** : les octets d'une police retenue sont gardés pour la vie du processus (fuite
+  volontaire, `&'static [u8]`) : egui les lit sans les copier à chaque reconstruction des
+  polices. Mesures (debug, `NOTE36_MESURE`, 3 lancements chacun) : sans caractère hors des
+  polices embarquées, aucune police lue, première image ~280–310 ms, mémoire privée 82–87 Mo ;
+  note japonaise seule en mode rapide : Yu Gothic UI prête en 44–53 ms, +13 Mo ; vue complète
+  avec titres japonais, chinois et coréens : trois polices prêtes en 250–270 ms (debug), +45 Mo.
+- **Interface** : ses glyphes restent garantis par les polices **embarquées** seules (D-052,
+  test global inchangé) ; les secours ne servent qu'au contenu des utilisateurs.
+- **Notes rapides** : les caractères larges suivent la mise en page d'egui (curseur, sélection,
+  rangées de 22 px, numéros inchangés) ; la largeur estimée des colonnes de tableau compte deux
+  colonnes par caractère large (`tableau::colonnes`).
+- **Limites** (README, section Caractères) : egui ne fait pas la mise en forme complexe — arabe
+  sans liaison des lettres, hébreu et arabe affichés de gauche à droite, écritures indiennes et
+  thaï sans ligatures ni placement fin des voyelles ; émojis en noir et blanc. Bien rendus : CJK,
+  grec, cyrillique, symboles, latin étendu.

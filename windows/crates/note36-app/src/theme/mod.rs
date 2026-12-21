@@ -35,7 +35,7 @@ mod tests;
 #[cfg(test)]
 mod tests_ambiances;
 #[cfg(test)]
-mod tests_lisibilite;
+pub(crate) mod tests_lisibilite;
 
 pub use ambiances::{Ambiance, accent as accent_ambiance};
 pub use appliquer::{appliquer, est_sombre};

@@ -26,9 +26,9 @@ use crate::onglets::session::SessionRapide;
 use crate::vue_complete::VueComplete;
 
 /// Taille de la fenêtre simulée.
-const ECRAN: egui::Vec2 = egui::Vec2::new(1100.0, 720.0);
+pub(crate) const ECRAN: egui::Vec2 = egui::Vec2::new(1100.0, 720.0);
 
-struct Dossier(PathBuf);
+pub(crate) struct Dossier(pub(crate) PathBuf);
 
 impl Drop for Dossier {
     fn drop(&mut self) {
@@ -68,7 +68,7 @@ fn magasin(nom: &str) -> (Dossier, Arc<Magasin>, Vec<String>) {
     (Dossier(chemin), m, rapides)
 }
 
-fn session(m: &Arc<Magasin>, notes: &[String]) -> SessionRapide {
+pub(crate) fn session(m: &Arc<Magasin>, notes: &[String]) -> SessionRapide {
     let mut s = SessionRapide::ouvrir(m, || {}).unwrap();
     for id in notes {
         s.ouvrir_note(m, id);
@@ -80,7 +80,7 @@ fn session(m: &Arc<Magasin>, notes: &[String]) -> SessionRapide {
 
 /// Les écrans capturés.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Scene {
+pub(crate) enum Scene {
     /// Barre de titre et onglets, barre d'outils (ruban), zone de rédaction, barre d'état.
     Rapide,
     /// Les mêmes, sous la fenêtre « Paramètres ».
@@ -105,7 +105,7 @@ impl Scene {
         Scene::CompleteCouleurs,
     ];
 
-    fn mode(self) -> Mode {
+    pub(crate) fn mode(self) -> Mode {
         match self {
             Scene::Rapide | Scene::RapideParametres | Scene::RapideCorbeille => Mode::Rapide,
             _ => Mode::Complete,
@@ -114,8 +114,8 @@ impl Scene {
 }
 
 /// Un rendu : le contexte (pour tessellation) et les textures reçues (polices).
-struct Rendu {
-    ctx: Context,
+pub(crate) struct Rendu {
+    pub(crate) ctx: Context,
     textures: HashMap<TextureId, ColorImage>,
     /// Horloge simulée : chaque image avance d'une demi-seconde, les animations d'egui (fondu
     /// d'ouverture des fenêtres) sont donc finies à l'image suivante.
@@ -123,7 +123,7 @@ struct Rendu {
 }
 
 impl Rendu {
-    fn nouveau() -> Self {
+    pub(crate) fn nouveau() -> Self {
         let ctx = Context::default();
         ctx.set_embed_viewports(true);
         Rendu {
@@ -133,7 +133,7 @@ impl Rendu {
         }
     }
 
-    fn image(&mut self, dessin: impl FnMut(&Context)) -> FullOutput {
+    pub(crate) fn image(&mut self, dessin: impl FnMut(&Context)) -> FullOutput {
         self.temps += 0.5;
         let entree = RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, ECRAN)),
@@ -165,7 +165,7 @@ impl Rendu {
 
 /// Dessine une scène dans un thème (trois images : la mise en page se stabilise) ; rend la
 /// dernière sortie.
-fn dessiner(
+pub(crate) fn dessiner(
     rendu: &mut Rendu,
     scene: Scene,
     theme: &Theme,
@@ -430,7 +430,7 @@ fn echantillon(image: &ColorImage, uv: Pos2) -> [f32; 4] {
 }
 
 /// Rastérise une sortie d'egui (1 pixel par point) sur un fond `base`.
-fn rasteriser(rendu: &Rendu, sortie: &FullOutput, base: Color32) -> image::RgbaImage {
+pub(crate) fn rasteriser(rendu: &Rendu, sortie: &FullOutput, base: Color32) -> image::RgbaImage {
     let (l, h) = (ECRAN.x as usize, ECRAN.y as usize);
     let mut pixels = vec![base.to_array().map(|c| f32::from(c) / 255.0); l * h];
     let primitives = rendu.ctx.tessellate(sortie.shapes.clone(), 1.0);

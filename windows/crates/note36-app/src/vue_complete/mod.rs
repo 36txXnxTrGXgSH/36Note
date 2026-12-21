@@ -334,6 +334,12 @@ impl VueComplete {
         vue
     }
 
+    /// Essais : texte du champ de recherche de la colonne des pages.
+    #[cfg(test)]
+    pub(crate) fn poser_recherche(&mut self, texte: &str) {
+        self.recherche = texte.to_owned();
+    }
+
     /// Relit les données et recalcule l'arborescence et ce qui est ouvert.
     pub fn rafraichir(&mut self) {
         match self.magasin.lire() {
