@@ -72,6 +72,10 @@ object TextStyles {
                     italic = if (attribut == Attribut.ITALIQUE) valeur else existing?.italic ?: false,
                     underline = if (attribut == Attribut.SOULIGNE) valeur else existing?.underline ?: false,
                     strike = if (attribut == Attribut.BARRE) valeur else existing?.strike ?: false,
+                    // Menu « Styles » (1.27, D-061) : mêmes règles que le gras.
+                    code = if (attribut == Attribut.CODE) valeur else existing?.code ?: false,
+                    mono = if (attribut == Attribut.MONO) valeur else existing?.mono ?: false,
+                    majuscules = if (attribut == Attribut.MAJUSCULES) valeur else existing?.majuscules ?: false,
                     position = when {
                         attribut == Attribut.EXPOSANT -> if (valeur) 1 else 0
                         attribut == Attribut.INDICE -> if (valeur) -1 else 0
@@ -100,10 +104,18 @@ object TextStyles {
      * ne l'est pas, **ou seulement en partie**, et retire le gras d'une sélection entièrement en
      * gras. Un intervalle vide ne porte rien.
      */
-    fun entierementEn(spans: List<StyleSpan>, start: Int, end: Int, attribut: Attribut): Boolean {
+    fun entierementEn(spans: List<StyleSpan>, start: Int, end: Int, attribut: Attribut): Boolean =
+        couvert(spans, start, end) { it.a(attribut) }
+
+    /**
+     * Chaque caractère de [start, end) est-il couvert par une portion qui répond à [critere] ?
+     * Faux pour un intervalle vide. Sert aussi au menu « Styles » (surligneur jaune, « Petit »),
+     * qui n'est pas un simple attribut.
+     */
+    fun couvert(spans: List<StyleSpan>, start: Int, end: Int, critere: (StyleSpan) -> Boolean): Boolean {
         if (end <= start) return false
         var position = start
-        spans.filter { it.a(attribut) && it.end > start && it.start < end }
+        spans.filter { critere(it) && it.end > start && it.start < end }
             .sortedBy { it.start }
             .forEach { span ->
                 if (span.start > position) return false
@@ -119,7 +131,8 @@ object TextStyles {
     /**
      * Retire toute mise en forme sur l'intervalle donné.
      *
-     * « Toute » : tout ce que l'utilisateur voit et peut reposer d'un bouton. Les champs inconnus
+     * « Toute » : tout ce que l'utilisateur voit et peut reposer d'un bouton — styles du menu
+     * « Styles » compris (code en ligne, machine à écrire, majuscules, D-061). Les champs inconnus
      * d'une version plus récente restent (D-040) — cette version ne les affiche pas, l'utilisateur
      * ne sait donc pas qu'il les efface, et ne pourrait pas les remettre.
      */

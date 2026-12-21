@@ -1,6 +1,7 @@
 package com.note36.app.data
 
 import java.util.UUID
+import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.KeepGeneratedSerializer
 import kotlinx.serialization.Serializable
@@ -321,6 +322,13 @@ data class TableData(
  * [highlight] : surligneur, une teinte de la palette (1.16).
  * [position] : 1 exposant, -1 indice, 0 normal (1.16).
  * [taillePt] : taille en points choisie dans la liste du ruban ; prime sur [sizeStep] (1.16).
+ * [code], [mono], [majuscules] : menu « Styles » (1.27, décision D-061 du dépôt Windows) — code
+ * en ligne (chasse fixe sur un fond gris), machine à écrire (chasse fixe), majuscules (affichage
+ * seulement : le texte enregistré, copié, cherché garde sa casse).
+ *
+ * ⚠️ Ces trois-là ne sont écrits **que s'ils sont vrais** (`@EncodeDefault(NEVER)`) : avec
+ * `encodeDefaults = true`, un `"code":false` écrit partout changerait les octets de toutes les
+ * notes existantes et leur empreinte de synchronisation, que le PC calcule sans eux.
  *
  * Les quatre drapeaux ont une valeur par défaut : une note ou une sauvegarde écrite avant la 1.14
  * se relit sans eux, et une version antérieure de 36Note ignore ces champs qu'elle ne connaît
@@ -341,6 +349,12 @@ data class StyleSpan(
     val highlight: Int? = null,
     val position: Int = 0,
     val taillePt: Int? = null,
+    /** Code en ligne (D-061) : chasse fixe sur un fond gris. Écrit seulement s'il est vrai. */
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val code: Boolean = false,
+    /** Machine à écrire (D-061) : chasse fixe, sans fond. Écrit seulement s'il est vrai. */
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val mono: Boolean = false,
+    /** Majuscules (D-061), à l'affichage seulement. Écrit seulement s'il est vrai. */
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val majuscules: Boolean = false,
     /** Champs inconnus d'une version plus récente, réécrits tels quels (FR-089). */
     @Transient val inconnus: JsonObject = AUCUN_INCONNU
 ) {
@@ -361,13 +375,15 @@ data class StyleSpan(
     val isEmpty: Boolean
         get() = end <= start ||
             (colorIndex == null && sizeStep == 0 && !bold && !italic && !underline && !strike &&
-                highlight == null && position == 0 && taillePt == null && inconnus.isEmpty())
+                highlight == null && position == 0 && taillePt == null && !code && !mono && !majuscules &&
+                inconnus.isEmpty())
 
     /** Mêmes attributs, quelles que soient les bornes : deux portions qui se touchent fusionnent. */
     fun memeStyleQue(autre: StyleSpan): Boolean =
         colorIndex == autre.colorIndex && sizeStep == autre.sizeStep && bold == autre.bold &&
             italic == autre.italic && underline == autre.underline && strike == autre.strike &&
             highlight == autre.highlight && position == autre.position && taillePt == autre.taillePt &&
+            code == autre.code && mono == autre.mono && majuscules == autre.majuscules &&
             inconnus == autre.inconnus
 
     fun a(attribut: Attribut): Boolean = when (attribut) {
@@ -377,13 +393,18 @@ data class StyleSpan(
         Attribut.BARRE -> strike
         Attribut.EXPOSANT -> position == 1
         Attribut.INDICE -> position == -1
+        Attribut.CODE -> code
+        Attribut.MONO -> mono
+        Attribut.MAJUSCULES -> majuscules
     }
 }
 
 /** Les attributs de texte qui s'activent et se désactivent d'un bouton. */
 enum class Attribut(val cle: String) {
     GRAS("gras"), ITALIQUE("italique"), SOULIGNE("souligne"), BARRE("barre"),
-    EXPOSANT("exposant"), INDICE("indice");
+    EXPOSANT("exposant"), INDICE("indice"),
+    /** Menu « Styles » (1.27, D-061) : mêmes clés que le PC (`Attribut::cle`) et `/api/style`. */
+    CODE("code"), MONO("mono"), MAJUSCULES("majuscules");
 
     companion object {
         fun depuis(cle: String?): Attribut? = entries.firstOrNull { it.cle == cle }
@@ -409,11 +430,32 @@ data class Block(
      * version future) se lit alors comme « à gauche » au lieu de faire échouer toute la note.
      */
     val alignement: String? = null,
+    /**
+     * Style de paragraphe (1.27, D-061) : [STYLE_CHAPEAU], [STYLE_CODE], ou une valeur d'une
+     * version future, gardée et réécrite telle quelle (affichée comme un paragraphe normal).
+     * Écrit **seulement s'il est présent**, comme le PC : une note sans style ne change pas d'un
+     * octet, ni son empreinte de synchronisation.
+     */
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val style: String? = null,
     /** Champs inconnus d'une version plus récente, réécrits tels quels (FR-089). */
     @Transient val inconnus: JsonObject = AUCUN_INCONNU
 ) {
     /** Champs connus par le sérialiseur généré, les autres dans [inconnus] (FR-089). */
     internal object Serialiseur : AvecInconnus<Block>(generatedSerializer(), { it.inconnus }, { v, x -> v.copy(inconnus = x) })
+
+    /** Bloc de code (D-061) : un paragraphe au style [STYLE_CODE] (une liste n'en est jamais un). */
+    val estCode: Boolean get() = type == BlockType.TEXT && style == STYLE_CODE
+
+    /** Chapeau (D-061) : paragraphe ou liste au style [STYLE_CHAPEAU]. */
+    val estChapeau: Boolean get() = style == STYLE_CHAPEAU && type != BlockType.TABLE && type != BlockType.IMAGE
+
+    companion object {
+        /** Style de paragraphe « Chapeau » : paragraphe d'introduction, un peu plus grand. */
+        const val STYLE_CHAPEAU = "chapeau"
+
+        /** Style de paragraphe « Bloc de code » : lignes préformatées sur une bande grise. */
+        const val STYLE_CODE = "code"
+    }
 }
 
 /** Alignements possibles d'un paragraphe. */

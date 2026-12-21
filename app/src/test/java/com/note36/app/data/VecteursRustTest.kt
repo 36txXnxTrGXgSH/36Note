@@ -44,7 +44,10 @@ class VecteursRustTest {
     private val listeBlocs = ListSerializer(Block.serializer())
 
     /** Vecteurs vérifiés par un autre test. */
-    private val verifiesAilleurs = setOf("empreintes.json") // EmpreinteTest (FR-073)
+    private val verifiesAilleurs = setOf(
+        "empreintes.json", // EmpreinteTest (FR-073)
+        "styles-d061.json" // StylesD061Test (menu « Styles », D-061)
+    )
 
     @Before
     fun preparer() {

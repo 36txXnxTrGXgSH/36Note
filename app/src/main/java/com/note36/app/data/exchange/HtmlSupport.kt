@@ -3,6 +3,8 @@ package com.note36.app.data.exchange
 import com.note36.app.data.Block
 import com.note36.app.data.BlockType
 import com.note36.app.data.Item
+import com.note36.app.data.PageWord
+import com.note36.app.data.StyleSpan
 
 /**
  * Passerelle HTML — le format d'échange le plus fidèle avec Microsoft OneNote.
@@ -22,15 +24,59 @@ object HtmlSupport {
         .replace(">", "&gt;")
         .replace("\"", "&quot;")
 
-    private fun paragraphHtml(text: String): String =
-        escape(text).replace("\n", "<br>")
+    private fun paragraphHtml(text: String, spans: List<StyleSpan> = emptyList()): String =
+        enLigneHtml(text, spans).replace("\n", "<br>")
+
+    /** Chapeau (1.27, D-061) : la classe `lead` et son rendu en style (14 pt, couleur secondaire). */
+    private const val OUVRE_CHAPEAU = "<p class=\"lead\" style=\"font-size:14pt;color:#5b5d72\">"
+
+    /**
+     * Texte échappé, avec le menu « Styles » (1.27, D-061, comme le PC) : `<code>` pour le code en
+     * ligne, `<tt>` pour la machine à écrire, `text-transform:uppercase` pour les majuscules — le
+     * texte reste celui d'origine. Les autres mises en forme ne sont pas exportées ici.
+     */
+    internal fun enLigneHtml(texte: String, spans: List<StyleSpan>): String {
+        val utiles = spans.filter { (it.code || it.mono || it.majuscules) && it.end > it.start }
+        if (utiles.isEmpty()) return escape(texte)
+        val bornes = sortedSetOf(0, texte.length)
+        utiles.forEach { bornes += it.start.coerceIn(0, texte.length); bornes += it.end.coerceIn(0, texte.length) }
+        val sortie = StringBuilder()
+        bornes.toList().zipWithNext().forEach { (debut, fin) ->
+            if (fin <= debut) return@forEach
+            val dessus = utiles.filter { it.start <= debut && fin <= it.end }
+            val code = dessus.any { it.code }
+            val mono = !code && dessus.any { it.mono }
+            val majuscules = dessus.any { it.majuscules }
+            if (majuscules) sortie.append("<span style=\"text-transform:uppercase\">")
+            if (code) sortie.append("<code>")
+            if (mono) sortie.append("<tt>")
+            sortie.append(escape(texte.substring(debut, fin)))
+            if (mono) sortie.append("</tt>")
+            if (code) sortie.append("</code>")
+            if (majuscules) sortie.append("</span>")
+        }
+        return sortie.toString()
+    }
+
+    /** Éléments d'une liste : lignes non vides, rognées, avec leurs styles en ligne. */
+    private fun elementsHtml(block: Block): List<String> =
+        PageWord.lignes(block).filter { it.texte.isNotBlank() }.map { ligne ->
+            val gauche = ligne.texte.length - ligne.texte.trimStart().length
+            val coeur = ligne.texte.trim()
+            enLigneHtml(coeur, PageWord.portionsEntre(ligne.portions, gauche, gauche + coeur.length))
+        }
 
     fun blocksToHtmlBody(blocks: List<Block>): String {
         val sb = StringBuilder()
         blocks.forEach { block ->
             when (block.type) {
-                BlockType.TEXT ->
-                    if (block.text.isNotBlank()) sb.append("<p>").append(paragraphHtml(block.text)).append("</p>\n")
+                // Bloc de code (1.27) : ses lignes à la lettre.
+                BlockType.TEXT -> when {
+                    block.text.isBlank() -> Unit
+                    block.estCode -> sb.append("<pre><code>").append(escape(block.text)).append("</code></pre>\n")
+                    block.estChapeau -> sb.append(OUVRE_CHAPEAU).append(paragraphHtml(block.text, block.spans)).append("</p>\n")
+                    else -> sb.append("<p>").append(paragraphHtml(block.text, block.spans)).append("</p>\n")
+                }
 
                 /*
                  * Un `<img>` exigerait les octets de l'image, donc un accès au stockage que ce
@@ -42,21 +88,16 @@ object HtmlSupport {
                     .append(escape(block.text.trim().ifBlank { "sans légende" }))
                     .append("]</em></p>\n")
 
-                BlockType.BULLET -> {
-                    val items = block.text.split("\n").filter { it.isNotBlank() }
+                BlockType.BULLET, BlockType.NUMBERED -> {
+                    val items = elementsHtml(block)
                     if (items.isNotEmpty()) {
-                        sb.append("<ul>\n")
-                        items.forEach { sb.append("  <li>").append(escape(it.trim())).append("</li>\n") }
-                        sb.append("</ul>\n")
-                    }
-                }
-
-                BlockType.NUMBERED -> {
-                    val items = block.text.split("\n").filter { it.isNotBlank() }
-                    if (items.isNotEmpty()) {
-                        sb.append("<ol>\n")
-                        items.forEach { sb.append("  <li>").append(escape(it.trim())).append("</li>\n") }
-                        sb.append("</ol>\n")
+                        val balise = if (block.type == BlockType.BULLET) "ul" else "ol"
+                        // Liste chapeau : le rendu du chapeau sur la liste entière.
+                        sb.append("<").append(balise)
+                        if (block.estChapeau) sb.append(" class=\"lead\" style=\"font-size:14pt;color:#5b5d72\"")
+                        sb.append(">\n")
+                        items.forEach { sb.append("  <li>").append(it).append("</li>\n") }
+                        sb.append("</").append(balise).append(">\n")
                     }
                 }
 
@@ -67,9 +108,9 @@ object HtmlSupport {
                     table.rows.forEachIndexed { index, row ->
                         sb.append("  <tr>")
                         val tag = if (index == 0 && table.headerRow) "th" else "td"
-                        row.forEach { cell ->
+                        row.forEachIndexed { col, cell ->
                             sb.append("<").append(tag).append(">")
-                                .append(escape(cell))
+                                .append(enLigneHtml(cell, table.spansAt(index, col)))
                                 .append("</").append(tag).append(">")
                         }
                         sb.append("</tr>\n")
@@ -88,7 +129,10 @@ object HtmlSupport {
         append("<title>").append(escape(title.ifBlank { "Note" })).append("</title>\n")
         append(
             "<style>body{font-family:Calibri,Segoe UI,Arial,sans-serif;font-size:11pt;}" +
-                "table{border-collapse:collapse;}th{background:#f0f0f0;text-align:left;}</style>\n"
+                "table{border-collapse:collapse;}th{background:#f0f0f0;text-align:left;}" +
+                // Menu « Styles » (1.27) : code en ligne et bloc de code sur un fond gris.
+                "code,tt,pre{font-family:Consolas,monospace;}code{background:#eeeef2;border-radius:3px;}" +
+                "pre{background:#eeeef2;padding:6px 10px;border-radius:4px;overflow-x:auto;}pre code{background:none;}</style>\n"
         )
         append("</head>\n<body>\n")
         append("<h1>").append(escape(title.ifBlank { "Note" })).append("</h1>\n")
@@ -106,7 +150,10 @@ object HtmlSupport {
         append("<title>").append(escape(folder.title.ifBlank { "Dossier" })).append("</title>\n")
         append(
             "<style>body{font-family:Calibri,Segoe UI,Arial,sans-serif;font-size:11pt;}" +
-                "table{border-collapse:collapse;}th{background:#f0f0f0;text-align:left;}</style>\n"
+                "table{border-collapse:collapse;}th{background:#f0f0f0;text-align:left;}" +
+                // Menu « Styles » (1.27) : code en ligne et bloc de code sur un fond gris.
+                "code,tt,pre{font-family:Consolas,monospace;}code{background:#eeeef2;border-radius:3px;}" +
+                "pre{background:#eeeef2;padding:6px 10px;border-radius:4px;overflow-x:auto;}pre code{background:none;}</style>\n"
         )
         append("</head>\n<body>\n")
         append("<h1>").append(escape(folder.title.ifBlank { "Dossier" })).append("</h1>\n")

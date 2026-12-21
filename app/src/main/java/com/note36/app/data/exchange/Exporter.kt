@@ -10,6 +10,7 @@ import com.note36.app.data.BlockType
 import com.note36.app.data.ImageStore
 import com.note36.app.data.Item
 import com.note36.app.data.Note36Document
+import com.note36.app.data.StyleSpan
 import com.note36.app.data.lireAvecInconnus
 import com.note36.app.util.AppForeground
 import java.io.File
@@ -38,11 +39,79 @@ object Exporter {
 /** Légende d'une image, ou un mot par défaut : un marqueur vide ne dirait rien au lecteur. */
     private fun legende(bloc: Block): String = bloc.text.trim().ifBlank { "Image" }
 
+    /**
+     * Texte d'un bloc ou d'une cellule en Markdown : tel quel, sauf le code en ligne (1.27, D-061)
+     * entre accents graves — sans eux, le code se lirait comme du texte. Mêmes règles que le PC
+     * (`enrichi::poser` sans emphase) : les marques ne franchissent jamais un saut de ligne et
+     * laissent les espaces de bord à l'extérieur ; une suite d'accents graves plus longue que
+     * toutes celles du texte, et une espace de chaque côté s'il commence ou finit par l'un d'eux.
+     */
+    internal fun texteMarkdown(texte: String, portions: List<StyleSpan>): String {
+        val utiles = portions.map { (it.start.coerceIn(0, texte.length)) to it.end.coerceIn(0, texte.length) }
+            .zip(portions)
+            .filter { (bornes, p) -> bornes.first < bornes.second && p.code }
+            .map { it.first }
+        if (utiles.isEmpty()) return texte
+        val bornes = sortedSetOf(0, texte.length)
+        utiles.forEach { (debut, fin) -> bornes += debut; bornes += fin }
+        texte.forEachIndexed { i, c -> if (c == '\n') { bornes += i; bornes += i + 1 } }
+        // Morceaux en code ou non, réunis quand ils se suivent.
+        val morceaux = mutableListOf<Triple<Int, Int, Boolean>>()
+        bornes.toList().zipWithNext().forEach { (debut, fin) ->
+            val code = texte.substring(debut, fin) != "\n" && utiles.any { (d, f) -> d <= debut && fin <= f }
+            val dernier = morceaux.lastOrNull()
+            if (dernier != null && dernier.third == code) morceaux[morceaux.lastIndex] = Triple(dernier.first, fin, code)
+            else morceaux += Triple(debut, fin, code)
+        }
+        val sortie = StringBuilder(texte.length + 16)
+        morceaux.forEach { (debut, fin, code) ->
+            val morceau = texte.substring(debut, fin)
+            val coeur = morceau.trim()
+            if (!code || coeur.isEmpty()) {
+                sortie.append(morceau)
+                return@forEach
+            }
+            sortie.append(morceau, 0, morceau.length - morceau.trimStart().length)
+            sortie.append(enCode(coeur))
+            sortie.append(morceau, morceau.trimEnd().length, morceau.length)
+        }
+        return sortie.toString()
+    }
+
+    /** [coeur] en code en ligne Markdown (`en_code` du PC). */
+    private fun enCode(coeur: String): String {
+        var plusLongue = 0
+        var suite = 0
+        coeur.forEach { c ->
+            suite = if (c == '`') suite + 1 else 0
+            plusLongue = maxOf(plusLongue, suite)
+        }
+        val marque = "`".repeat(plusLongue + 1)
+        val espace = if (coeur.startsWith('`') || coeur.endsWith('`')) " " else ""
+        return marque + espace + coeur + espace + marque
+    }
+
+    /**
+     * Clôture d'un bloc de code : trois accents graves, ou plus si le texte en contient déjà une
+     * suite de trois en début de ligne (elle fermerait le bloc trop tôt).
+     */
+    internal fun clotureDeCode(texte: String): String {
+        val plusLongue = texte.split('\n').maxOfOrNull { l -> l.trimStart().takeWhile { it == '`' }.length } ?: 0
+        return "`".repeat(maxOf(plusLongue, 2) + 1)
+    }
+
     fun blocksToMarkdown(blocks: List<Block>): String {
         val sb = StringBuilder()
         blocks.forEach { block ->
             when (block.type) {
-                BlockType.TEXT -> sb.append(block.text).append("\n\n")
+                // Bloc de code (1.27) : préformaté, à la lettre, entre deux clôtures. Un chapeau
+                // est un paragraphe.
+                BlockType.TEXT -> if (block.estCode) {
+                    val cloture = clotureDeCode(block.text)
+                    sb.append(cloture).append('\n').append(block.text).append('\n').append(cloture).append("\n\n")
+                } else {
+                    sb.append(texteMarkdown(block.text, block.spans)).append("\n\n")
+                }
 
                 /*
                  * Markdown ne transporte pas les octets d'une image, et un lien vers un fichier
@@ -53,7 +122,7 @@ object Exporter {
                 BlockType.IMAGE -> sb.append("*(image : ").append(legende(block)).append(")*\n\n")
 
                 BlockType.BULLET -> {
-                    block.text.split("\n").forEach { line ->
+                    texteMarkdown(block.text, block.spans).split("\n").forEach { line ->
                         sb.append("- ").append(line).append("\n")
                     }
                     sb.append("\n")
@@ -61,7 +130,7 @@ object Exporter {
 
                 // La numérotation repart à 1 à chaque bloc : un bloc = une liste.
                 BlockType.NUMBERED -> {
-                    block.text.split("\n").forEachIndexed { index, line ->
+                    texteMarkdown(block.text, block.spans).split("\n").forEachIndexed { index, line ->
                         sb.append(index + 1).append(". ").append(line).append("\n")
                     }
                     sb.append("\n")
@@ -73,7 +142,11 @@ object Exporter {
                     val cols = table.colCount
                     table.rows.forEachIndexed { index, row ->
                         sb.append("| ")
-                            .append(row.joinToString(" | ") { it.replace("|", "\\|").ifBlank { " " } })
+                            .append(
+                                row.withIndex().joinToString(" | ") { (col, cellule) ->
+                                    texteMarkdown(cellule, table.spansAt(index, col)).replace("|", "\\|").ifBlank { " " }
+                                }
+                            )
                             .append(" |\n")
                         if (index == 0) {
                             sb.append("|").append(" --- |".repeat(cols)).append("\n")

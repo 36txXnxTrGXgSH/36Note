@@ -3,7 +3,9 @@ package com.note36.app.data.exchange
 import com.note36.app.data.Block
 import com.note36.app.data.BlockType
 import com.note36.app.data.ParsedNote
+import com.note36.app.data.StyleSpan
 import com.note36.app.data.TableData
+import com.note36.app.data.TextStyles
 
 /**
  * Conversion d'une page HTML (ou d'un fichier `.mht` exporté par OneNote) en blocs 36Note :
@@ -63,6 +65,70 @@ object HtmlImporter {
         return null
     }
 
+    /*
+     * Menu « Styles » (1.27, D-061, comme le collage du PC) : `<code>`, `<kbd>`, `<samp>` →
+     * code en ligne ; `<tt>` ou une police à chasse fixe → machine à écrire ;
+     * `text-transform:uppercase` → majuscules ; `<pre>` → bloc de code (blancs gardés) ;
+     * `class="lead"` → chapeau.
+     *
+     * Pendant la lecture, ces styles sont des **marques** (caractères privés, jamais dans un
+     * texte réel) glissées dans le texte : elles traversent sans dommage le nettoyage des blancs,
+     * puis [extraire] les retire et en fait des portions.
+     */
+    private const val OUVRE_CODE = '\uE036'
+    private const val FERME_CODE = '\uE037'
+    private const val OUVRE_MONO = '\uE038'
+    private const val FERME_MONO = '\uE039'
+    private const val OUVRE_MAJ = '\uE03A'
+    private const val FERME_MAJ = '\uE03B'
+    private val MARQUES = setOf(OUVRE_CODE, FERME_CODE, OUVRE_MONO, FERME_MONO, OUVRE_MAJ, FERME_MAJ)
+
+    /** Texte sans ses marques, et ses portions ; [sansCode] : dans un bloc de code, le code va de soi. */
+    internal fun extraire(brut: String, sansCode: Boolean = false): Pair<String, List<StyleSpan>> {
+        if (brut.none { it in MARQUES }) return brut to emptyList()
+        val texte = StringBuilder()
+        val portions = mutableListOf<StyleSpan>()
+        var code = 0
+        var mono = 0
+        var maj = 0
+        brut.forEach { c ->
+            when (c) {
+                OUVRE_CODE -> code++
+                FERME_CODE -> code = maxOf(0, code - 1)
+                OUVRE_MONO -> mono++
+                FERME_MONO -> mono = maxOf(0, mono - 1)
+                OUVRE_MAJ -> maj++
+                FERME_MAJ -> maj = maxOf(0, maj - 1)
+                else -> {
+                    val enCode = code > 0 && !sansCode
+                    val enMono = mono > 0 && !sansCode && !enCode
+                    if (enCode || enMono || maj > 0) {
+                        portions += StyleSpan(texte.length, texte.length + 1, code = enCode, mono = enMono, majuscules = maj > 0)
+                    }
+                    texte.append(c)
+                }
+            }
+        }
+        // Les marques n'entourent pas les blancs de bord : le texte rogné garde ses portions.
+        val sortie = texte.toString()
+        return sortie to TextStyles.normalize(portions)
+    }
+
+    /** Valeur d'un attribut dans le texte d'une balise ([source] de [debut] à [fin]). */
+    private fun attribut(source: String, debut: Int, fin: Int, nom: String): String? {
+        val balise = source.substring(debut, fin)
+        val motif = Regex("\\b" + nom + "\\s*=\\s*(\"([^\"]*)\"|'([^']*)'|([^\\s>]+))", RegexOption.IGNORE_CASE)
+        val m = motif.find(balise) ?: return null
+        return m.groupValues.drop(2).firstOrNull { it.isNotEmpty() } ?: ""
+    }
+
+    /** Texte et portions d'un morceau lu, rogné comme le texte l'était avant les styles. */
+    private fun rogner(brut: String): Pair<String, List<StyleSpan>> {
+        val (texte, portions) = extraire(brut)
+        val propre = texte.trim()
+        return propre to TextStyles.remap(portions, texte, propre)
+    }
+
     fun parse(rawSource: String): ParsedNote {
         val source = prepare(rawSource)
 
@@ -78,6 +144,11 @@ object HtmlImporter {
         var inTable = false
         var inCell = false
         var headingOpen = false
+        // Menu « Styles » (1.27) : `<pre>` ouvert, paragraphe `lead`, balises de style ouvertes
+        // (nom et marques à refermer).
+        var dansPre = false
+        var chapeau = false
+        val enLigne = ArrayDeque<Pair<String, String>>()
 
         fun takeBuffer(): String {
             val value = buffer.toString()
@@ -88,13 +159,16 @@ object HtmlImporter {
         }
 
         fun flushParagraph() {
-            val text = takeBuffer()
-            if (text.isNotBlank()) blocks += Block(type = BlockType.TEXT, text = text)
+            val (text, portions) = rogner(takeBuffer())
+            if (text.isNotBlank()) {
+                blocks += Block(type = BlockType.TEXT, text = text, spans = portions, style = if (chapeau) Block.STYLE_CHAPEAU else null)
+            }
+            chapeau = false
         }
 
         fun flushListItem() {
             val text = takeBuffer()
-            if (text.isNotBlank()) listItems += text
+            if (rogner(text).first.isNotBlank()) listItems += text
         }
 
         fun flushCell() {
@@ -110,7 +184,16 @@ object HtmlImporter {
         // Le type doit être lu AVANT de dépiler la liste courante, sinon tout devient des puces.
         fun emitList(type: BlockType) {
             if (listItems.isNotEmpty()) {
-                blocks += Block(type = type, text = listItems.joinToString("\n"))
+                val texte = StringBuilder()
+                val portions = mutableListOf<StyleSpan>()
+                listItems.forEachIndexed { k, brut ->
+                    if (k > 0) texte.append('\n')
+                    val (ligne, p) = rogner(brut)
+                    val decalage = texte.length
+                    p.forEach { portions += it.copy(start = it.start + decalage, end = it.end + decalage) }
+                    texte.append(ligne)
+                }
+                blocks += Block(type = type, text = texte.toString(), spans = TextStyles.normalize(portions))
                 listItems.clear()
             }
         }
@@ -119,9 +202,18 @@ object HtmlImporter {
             if (tableRows.isNotEmpty()) {
                 val width = tableRows.maxOf { it.size }.coerceAtLeast(1)
                 val normalized = tableRows.map { row -> row + List(width - row.size) { "" } }
+                // Les cellules perdent leurs marques ; leurs styles deviennent des portions.
+                val cellSpans = mutableMapOf<String, List<StyleSpan>>()
+                val rows = normalized.mapIndexed { r, row ->
+                    row.mapIndexed { c, brut ->
+                        val (texte, portions) = rogner(brut)
+                        if (portions.isNotEmpty()) cellSpans[TableData.cellKey(r, c)] = portions
+                        texte
+                    }
+                }
                 blocks += Block(
                     type = BlockType.TABLE,
-                    table = TableData(rows = normalized, headerRow = normalized.size > 1)
+                    table = TableData(rows = rows, headerRow = normalized.size > 1, cellSpans = cellSpans)
                 )
                 tableRows.clear()
             }
@@ -129,7 +221,12 @@ object HtmlImporter {
 
         fun appendText(raw: String) {
             if (raw.isEmpty()) return
-            val text = HtmlSupport.decodeEntities(raw).replace(Regex("\\s+"), " ")
+            // Dans un `<pre>`, les blancs et les sauts de ligne sont gardés tels quels.
+            if (dansPre) {
+                buffer.append(HtmlSupport.decodeEntities(raw).replace("\r\n", "\n").replace(MARQUES_REGEX, ""))
+                return
+            }
+            val text = HtmlSupport.decodeEntities(raw).replace(Regex("\\s+"), " ").replace(MARQUES_REGEX, "")
             if (text.isBlank() && buffer.isEmpty()) return
             buffer.append(text)
         }
@@ -141,8 +238,45 @@ object HtmlImporter {
             cursor = found.end
 
             val closing = found.closing
+            // Styles en ligne (1.27) : une marque ouvrante, refermée par la balise fermante.
+            if (found.name in BALISES_STYLE) {
+                if (closing) {
+                    val i = enLigne.indexOfLast { it.first == found.name }
+                    if (i >= 0) {
+                        buffer.append(enLigne[i].second)
+                        while (enLigne.size > i) enLigne.removeLast()
+                    }
+                } else if (!source.substring(found.start, found.end).trimEnd('>').endsWith("/")) {
+                    val css = attribut(source, found.start, found.end, "style").orEmpty().lowercase()
+                    val ouvre = StringBuilder()
+                    val ferme = StringBuilder()
+                    fun marque(o: Char, f: Char) { ouvre.append(o); ferme.insert(0, f) }
+                    when (found.name) {
+                        "code", "kbd", "samp" -> marque(OUVRE_CODE, FERME_CODE)
+                        "tt" -> marque(OUVRE_MONO, FERME_MONO)
+                    }
+                    if (Regex("font-family\\s*:[^;]*(mono|courier|consolas|menlo|hack)").containsMatchIn(css)) marque(OUVRE_MONO, FERME_MONO)
+                    if (Regex("text-transform\\s*:\\s*uppercase").containsMatchIn(css)) marque(OUVRE_MAJ, FERME_MAJ)
+                    if (!dansPre) buffer.append(ouvre)
+                    enLigne.addLast(found.name to (if (dansPre) "" else ferme.toString()))
+                }
+                continue
+            }
             when (val tag = found.name) {
                 "br" -> buffer.append("\n")
+
+                // Bloc de code : ses lignes à la lettre, sans le saut de ligne qui suit `<pre>`.
+                "pre" -> if (closing) {
+                    if (dansPre) {
+                        dansPre = false
+                        val brut = buffer.toString().removePrefix("\n").removeSuffix("\n")
+                        buffer.setLength(0)
+                        if (brut.isNotBlank()) blocks += Block(type = BlockType.TEXT, text = brut, style = Block.STYLE_CODE)
+                    }
+                } else if (!inTable && listStack.isEmpty() && !headingOpen) {
+                    flushParagraph()
+                    dansPre = true
+                }
 
                 "ul", "ol" -> if (closing) {
                     flushListItem()
@@ -202,7 +336,7 @@ object HtmlImporter {
                 }
 
                 "h1", "h2", "h3", "h4", "h5", "h6" -> if (closing) {
-                    val text = takeBuffer()
+                    val text = extraire(takeBuffer()).first.trim()
                     headingOpen = false
                     if (text.isNotBlank()) {
                         if (title == null && blocks.isEmpty()) title = text
@@ -215,13 +349,19 @@ object HtmlImporter {
 
                 "p", "div", "blockquote", "section", "article" ->
                     when {
+                        dansPre -> if (closing) buffer.append("\n")
                         inCell || listStack.isNotEmpty() || headingOpen -> if (closing) buffer.append("\n")
                         closing -> flushParagraph()
-                        else -> flushParagraph()
+                        else -> {
+                            flushParagraph()
+                            // Chapeau (1.27) : un paragraphe de classe `lead`.
+                            chapeau = attribut(source, found.start, found.end, "class")
+                                ?.split(Regex("\\s+"))?.any { it.equals("lead", ignoreCase = true) } == true
+                        }
                     }
 
                 "title" -> if (closing) {
-                    val text = takeBuffer()
+                    val text = extraire(takeBuffer()).first.trim()
                     if (title == null && text.isNotBlank()) title = text
                 } else {
                     buffer.setLength(0)
@@ -231,6 +371,12 @@ object HtmlImporter {
             }
         }
         appendText(source.substring(cursor))
+        if (dansPre) {
+            // `<pre>` jamais refermé : il s'arrête à la fin du document.
+            val brut = buffer.toString().removePrefix("\n").removeSuffix("\n")
+            buffer.setLength(0)
+            if (brut.isNotBlank()) blocks += Block(type = BlockType.TEXT, text = brut, style = Block.STYLE_CODE)
+        }
 
         // Un texte final hors liste ne doit pas devenir une puce
         if (listStack.isNotEmpty() || listItems.isNotEmpty()) {
@@ -247,6 +393,12 @@ object HtmlImporter {
             blocks = blocks.filter { it.type != BlockType.TEXT || it.text.isNotBlank() }
         )
     }
+
+    /** Balises qui portent un style en ligne (ou peuvent en porter un, par leur `style`). */
+    private val BALISES_STYLE = setOf("code", "kbd", "samp", "tt", "span", "font")
+
+    /** Les marques, retirées d'un texte venu du document (elles n'y ont rien à faire). */
+    private val MARQUES_REGEX = Regex("[\\uE036-\\uE03B]")
 
     private fun prepare(rawSource: String): String {
         var source = rawSource

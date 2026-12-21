@@ -51,7 +51,8 @@ object PageWord {
 
     /**
      * Coupe un bloc avant la ligne [k] : lignes [0, k) et [k, fin). Une moitié vide est `null`.
-     * La seconde moitié reçoit un nouvel identifiant.
+     * La seconde moitié reçoit un nouvel identifiant, le type, l'alignement et le style de
+     * paragraphe du bloc (chapeau, bloc de code : 1.27, comme `couper` sur le PC, D-061).
      *
      * Champs inconnus du bloc (D-040, même règle que `couper` sur le PC) : la première moitié est
      * le bloc d'origine raccourci et les garde ; la seconde est un bloc neuf, sans eux — rien ne
@@ -63,7 +64,8 @@ object PageWord {
         val toutes = lignes(bloc)
         if (k <= 0) return null to bloc
         if (k >= toutes.size) return bloc to null
-        return assembler(bloc, toutes.take(k)) to assembler(Block(type = bloc.type, alignement = bloc.alignement), toutes.drop(k))
+        return assembler(bloc, toutes.take(k)) to
+            assembler(Block(type = bloc.type, alignement = bloc.alignement, style = bloc.style), toutes.drop(k))
     }
 
     /**
@@ -100,7 +102,12 @@ object PageWord {
         val (avant, reste) = couper(bloc, premiere)
         val (milieu, apres) = if (reste == null) null to null else couper(reste, derniere - premiere + 1)
         // Le milieu garde l'identifiant du bloc s'il en est le début : le curseur y reste.
-        val converti = milieu?.copy(type = versType, id = if (avant == null) bloc.id else milieu.id)
+        // Une liste n'est pas un bloc de code (D-061) : ce style-là se perd ; un chapeau reste.
+        val converti = milieu?.copy(
+            type = versType,
+            id = if (avant == null) bloc.id else milieu.id,
+            style = milieu.style.takeUnless { versType != BlockType.TEXT && it == Block.STYLE_CODE }
+        )
         return blocs.subList(0, i) + listOfNotNull(avant, converti, apres) + blocs.subList(i + 1, blocs.size)
     }
 
@@ -188,6 +195,145 @@ object PageWord {
             removeAt(i)
         }
         return resultat to (precedent.id to decalage)
+    }
+
+    // ------------------------------------------------------------ styles de paragraphe (1.27)
+
+    /**
+     * Lignes (du bloc) visées par un style de paragraphe : celles de la sélection ; sans
+     * sélection, la ligne du curseur — ou tout le bloc s'il porte déjà un style : le retirer
+     * retire celui de tout le bloc de code, pas d'une seule de ses lignes (règle du PC, D-061).
+     */
+    fun lignesDuStyle(bloc: Block, debut: Int, fin: Int): IntRange {
+        if (debut == fin && bloc.style != null) return 0..bloc.text.count { it == '\n' }
+        return ligneDe(bloc.text, minOf(debut, fin))..ligneDe(bloc.text, maxOf(debut, fin))
+    }
+
+    /**
+     * Le bloc du curseur porte-t-il le style [style] ? (Le menu le montre coché.) Sur le
+     * téléphone, une sélection ne dépasse jamais son bloc : c'est tout ce qu'il faut regarder.
+     */
+    fun portentLeStyle(blocs: List<Block>, blocId: String?, style: String): Boolean {
+        val bloc = blocs.firstOrNull { it.id == blocId } ?: return false
+        if (bloc.type == BlockType.TABLE || bloc.type == BlockType.IMAGE) return false
+        return bloc.style == style
+    }
+
+    /**
+     * Pose (ou retire, [style] nul) un style de paragraphe sur les lignes visées, comme
+     * [aligner] : si le reste du bloc garde le sien, les lignes visées deviennent un bloc à part.
+     * Un bloc de code est un paragraphe (une liste visée redevient du texte) et rejoint les blocs
+     * de code qui le touchent : une seule bande, un seul bloc ```` ``` ```` à l'export
+     * (`definir_style` du PC). Tableaux et images ne changent pas.
+     */
+    fun definirStyle(blocs: List<Block>, blocId: String?, debut: Int, fin: Int, style: String?): List<Block> {
+        val i = blocs.indexOfFirst { it.id == blocId }
+        if (i < 0) return blocs
+        val bloc = blocs[i]
+        if (bloc.type == BlockType.TABLE || bloc.type == BlockType.IMAGE) return blocs
+        val lignes = lignesDuStyle(bloc, debut, fin)
+        val toutes = bloc.text.count { it == '\n' } + 1
+        fun styler(b: Block) = b.copy(style = style, type = if (style == Block.STYLE_CODE) BlockType.TEXT else b.type)
+        val remplacement = if (lignes.first <= 0 && lignes.last >= toutes - 1) {
+            listOf(styler(bloc))
+        } else {
+            val (avant, reste) = couper(bloc, lignes.first)
+            val (milieu, apres) = if (reste == null) null to null else couper(reste, lignes.last - lignes.first + 1)
+            listOfNotNull(avant, milieu?.let { styler(it.copy(id = if (avant == null) bloc.id else it.id)) }, apres)
+        }
+        val styles = remplacement.filter { it.style == style }.map { it.id }.toSet()
+        val resultat = blocs.subList(0, i) + remplacement + blocs.subList(i + 1, blocs.size)
+        return if (style == Block.STYLE_CODE) fusionnerCode(resultat, styles) else resultat
+    }
+
+    /** Second appui = retire : pose [style] sur les lignes visées, ou l'en retire s'il y est déjà. */
+    fun basculerStyle(blocs: List<Block>, blocId: String?, debut: Int, fin: Int, style: String): List<Block> =
+        definirStyle(blocs, blocId, debut, fin, style.takeUnless { portentLeStyle(blocs, blocId, style) })
+
+    /** Réunit deux blocs de code voisins dont l'un vient d'être stylé ([styles]). */
+    private fun fusionnerCode(blocs: List<Block>, styles: Set<String>): List<Block> {
+        val sortie = mutableListOf<Block>()
+        val vus = styles.toMutableSet()
+        blocs.forEach { bloc ->
+            val precedent = sortie.lastOrNull()
+            if (precedent != null && precedent.estCode && bloc.estCode && (precedent.id in vus || bloc.id in vus)) {
+                val decalage = precedent.text.length + 1
+                sortie[sortie.lastIndex] = precedent.copy(
+                    text = precedent.text + "\n" + bloc.text,
+                    spans = TextStyles.normalize(precedent.spans + bloc.spans.map { it.copy(start = it.start + decalage, end = it.end + decalage) })
+                )
+                vus += precedent.id
+            } else {
+                sortie += bloc
+            }
+        }
+        return sortie
+    }
+
+    /**
+     * Position « globale » du curseur : les textes des blocs mis bout à bout, un saut de ligne
+     * entre deux. Couper un bloc à un saut de ligne ou en réunir deux par un saut de ligne ne la
+     * change pas — c'est ce qui permet de retrouver le curseur après un style de paragraphe, qui
+     * peut faire les deux à la fois.
+     */
+    fun positionGlobale(blocs: List<Block>, blocId: String, curseur: Int): Int? {
+        var total = 0
+        blocs.forEach { bloc ->
+            if (bloc.id == blocId) return total + curseur.coerceIn(0, bloc.text.length)
+            total += bloc.text.length + 1
+        }
+        return null
+    }
+
+    /** Bloc de texte et position correspondant à une [positionGlobale]. */
+    fun depuisPositionGlobale(blocs: List<Block>, position: Int): Pair<String, Int>? {
+        var reste = position
+        blocs.forEach { bloc ->
+            if (reste <= bloc.text.length) {
+                return if (bloc.type == BlockType.TABLE || bloc.type == BlockType.IMAGE) null else bloc.id to reste
+            }
+            reste -= bloc.text.length + 1
+        }
+        return blocs.lastOrNull { it.type != BlockType.TABLE && it.type != BlockType.IMAGE }?.let { it.id to it.text.length }
+    }
+
+    /**
+     * Entrée tapée en [position] d'un bloc stylé (D-061, comme `entree` du PC). Rend `null` quand
+     * Entrée doit simplement ajouter une ligne au bloc, sinon les blocs et l'endroit du curseur :
+     * - **bloc de code** : Entrée reste dans le bloc ; sur la dernière ligne **vide**, on en sort —
+     *   la ligne vide devient un paragraphe normal placé après lui (un bloc fait de cette seule
+     *   ligne vide redevient un paragraphe) ;
+     * - **chapeau** : comme un titre, Entrée le coupe ; en fin de ligne, la ligne suivante est un
+     *   paragraphe normal ; au milieu, les deux moitiés restent chapeau.
+     */
+    fun entreeDansStyle(blocs: List<Block>, blocId: String, position: Int): Pair<List<Block>, Pair<String, Int>>? {
+        val i = blocs.indexOfFirst { it.id == blocId }
+        if (i < 0) return null
+        val bloc = blocs[i]
+        val p = position.coerceIn(0, bloc.text.length)
+        val k = ligneDe(bloc.text, p)
+        val lignes = bloc.text.split("\n")
+        if (bloc.estCode) {
+            if (k < lignes.lastIndex || lignes[k].isNotEmpty()) return null
+            if (k == 0) {
+                return blocs.toMutableList().apply { set(i, bloc.copy(style = null)) } to (bloc.id to 0)
+            }
+            val texte = bloc.text.dropLast(1)
+            val raccourci = bloc.copy(text = texte, spans = TextStyles.remap(bloc.spans, bloc.text, texte))
+            val nouveau = Block(type = BlockType.TEXT)
+            return blocs.toMutableList().apply {
+                set(i, raccourci)
+                add(i + 1, nouveau)
+            } to (nouveau.id to 0)
+        }
+        if (!bloc.estChapeau) return null
+        val finDeLigne = lignes.take(k + 1).sumOf { it.length + 1 } - 1
+        val auBout = p >= finDeLigne
+        val texte = bloc.text.substring(0, p) + "\n" + bloc.text.substring(p)
+        val tape = bloc.copy(text = texte, spans = TextStyles.remap(bloc.spans, bloc.text, texte))
+        val (avant, apres) = couper(tape, k + 1)
+        val suite = apres?.let { if (auBout) it.copy(style = null) else it } ?: return null
+        return (blocs.subList(0, i) + listOfNotNull(avant, suite) + blocs.subList(i + 1, blocs.size)) to (suite.id to 0)
     }
 
     /** Trie les lignes d'un bloc, ordre alphabétique français, nombres compris (« 2 » avant « 10 »). */

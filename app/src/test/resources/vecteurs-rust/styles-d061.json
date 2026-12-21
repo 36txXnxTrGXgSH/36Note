@@ -1,0 +1,221 @@
+{
+  "format": 1,
+  "producteur": "36Note Windows",
+  "versionWindows": "0.1.4",
+  "description": "Format D-061 (menu « Styles ») tel que l'écrit le PC : portions code / mono / majuscules et style de paragraphe des blocs, écrits seulement s'ils sont présents ; formes canoniques et empreintes de synchronisation ; export Markdown (blocs_vers_markdown). Toutes les données sont inventées.",
+  "cas": [
+    {
+      "nom": "sans-style",
+      "description": "Note sans aucun style D-061 : aucun champ code, mono, majuscules ni style n'est écrit.",
+      "entreeTexte": "{\"id\":\"d061-sans-style\",\"parentId\":null,\"type\":\"NOTE\",\"title\":\"Courses\",\"colorIndex\":0,\"createdAt\":1766300000000,\"updatedAt\":1766300001000,\"expiresAt\":null,\"blocks\":[{\"id\":\"b1\",\"type\":\"TEXT\",\"text\":\"Pain et lait\",\"table\":null,\"spans\":[{\"start\":0,\"end\":4,\"colorIndex\":null,\"sizeStep\":0,\"bold\":true,\"italic\":false,\"underline\":false,\"strike\":false,\"highlight\":null,\"position\":0,\"taillePt\":null}],\"image\":null,\"alignement\":null},{\"id\":\"b2\",\"type\":\"BULLET\",\"text\":\"pommes\\npoires\",\"table\":null,\"spans\":[],\"image\":null,\"alignement\":\"CENTRE\"}],\"encrypted\":null,\"lockOwnerId\":null,\"lock\":null,\"pinned\":false,\"openedAt\":0,\"position\":0,\"imageIds\":[]}",
+      "formeCanonique": "{\"blocks\":[{\"alignement\":null,\"id\":\"b1\",\"image\":null,\"spans\":[{\"bold\":true,\"colorIndex\":null,\"end\":4,\"highlight\":null,\"italic\":false,\"position\":0,\"sizeStep\":0,\"start\":0,\"strike\":false,\"taillePt\":null,\"underline\":false}],\"table\":null,\"text\":\"Pain et lait\",\"type\":\"TEXT\"},{\"alignement\":\"CENTRE\",\"id\":\"b2\",\"image\":null,\"spans\":[],\"table\":null,\"text\":\"pommes\\npoires\",\"type\":\"BULLET\"}],\"colorIndex\":0,\"createdAt\":1766300000000,\"encrypted\":null,\"expiresAt\":null,\"id\":\"d061-sans-style\",\"imageIds\":[],\"lock\":null,\"lockOwnerId\":null,\"parentId\":null,\"pinned\":false,\"position\":0,\"title\":\"Courses\",\"type\":\"NOTE\",\"updatedAt\":1766300001000}",
+      "empreinte": "bbdd637fd9295bcc628f9553f8adef038c0d188f99e91ee0f16c19557bc27f2b"
+    },
+    {
+      "nom": "portions-code-mono-majuscules",
+      "description": "Trois portions : code en ligne, machine à écrire, majuscules (et une qui les cumule avec le gras).",
+      "entreeTexte": "{\"id\":\"d061-portions\",\"parentId\":null,\"type\":\"NOTE\",\"title\":\"Commandes\",\"colorIndex\":0,\"createdAt\":0,\"updatedAt\":1766300002000,\"expiresAt\":null,\"blocks\":[{\"id\":\"b1\",\"type\":\"TEXT\",\"text\":\"lancer cargo test puis LIRE le journal\",\"table\":null,\"spans\":[{\"start\":7,\"end\":17,\"colorIndex\":null,\"sizeStep\":0,\"bold\":false,\"italic\":false,\"underline\":false,\"strike\":false,\"highlight\":null,\"position\":0,\"taillePt\":null,\"code\":true},{\"start\":23,\"end\":27,\"colorIndex\":null,\"sizeStep\":0,\"bold\":false,\"italic\":false,\"underline\":false,\"strike\":false,\"highlight\":null,\"position\":0,\"taillePt\":null,\"mono\":true},{\"start\":28,\"end\":30,\"colorIndex\":null,\"sizeStep\":0,\"bold\":false,\"italic\":false,\"underline\":false,\"strike\":false,\"highlight\":null,\"position\":0,\"taillePt\":null,\"majuscules\":true},{\"start\":31,\"end\":38,\"colorIndex\":null,\"sizeStep\":0,\"bold\":true,\"italic\":false,\"underline\":false,\"strike\":false,\"highlight\":null,\"position\":0,\"taillePt\":null,\"code\":true,\"mono\":true,\"majuscules\":true}],\"image\":null,\"alignement\":null}],\"encrypted\":null,\"lockOwnerId\":null,\"lock\":null,\"pinned\":false,\"openedAt\":0,\"position\":0,\"imageIds\":[]}",
+      "formeCanonique": "{\"blocks\":[{\"alignement\":null,\"id\":\"b1\",\"image\":null,\"spans\":[{\"bold\":false,\"code\":true,\"colorIndex\":null,\"end\":17,\"highlight\":null,\"italic\":false,\"position\":0,\"sizeStep\":0,\"start\":7,\"strike\":false,\"taillePt\":null,\"underline\":false},{\"bold\":false,\"colorIndex\":null,\"end\":27,\"highlight\":null,\"italic\":false,\"mono\":true,\"position\":0,\"sizeStep\":0,\"start\":23,\"strike\":false,\"taillePt\":null,\"underline\":false},{\"bold\":false,\"colorIndex\":null,\"end\":30,\"highlight\":null,\"italic\":false,\"majuscules\":true,\"position\":0,\"sizeStep\":0,\"start\":28,\"strike\":false,\"taillePt\":null,\"underline\":false},{\"bold\":true,\"code\":true,\"colorIndex\":null,\"end\":38,\"highlight\":null,\"italic\":false,\"majuscules\":true,\"mono\":true,\"position\":0,\"sizeStep\":0,\"start\":31,\"strike\":false,\"taillePt\":null,\"underline\":false}],\"table\":null,\"text\":\"lancer cargo test puis LIRE le journal\",\"type\":\"TEXT\"}],\"colorIndex\":0,\"createdAt\":0,\"encrypted\":null,\"expiresAt\":null,\"id\":\"d061-portions\",\"imageIds\":[],\"lock\":null,\"lockOwnerId\":null,\"parentId\":null,\"pinned\":false,\"position\":0,\"title\":\"Commandes\",\"type\":\"NOTE\",\"updatedAt\":1766300002000}",
+      "empreinte": "b012f24e5621fa2600248b49fd00429fed63479baf041c5e95fb6b5dbec635a2"
+    },
+    {
+      "nom": "bloc-chapeau-et-bloc-code",
+      "description": "Un chapeau (paragraphe d'introduction), un bloc de code de deux lignes, une liste chapeau.",
+      "entreeTexte": "{\"id\":\"d061-blocs\",\"parentId\":null,\"type\":\"NOTE\",\"title\":\"Mode d'emploi\",\"colorIndex\":0,\"createdAt\":0,\"updatedAt\":1766300003000,\"expiresAt\":null,\"blocks\":[{\"id\":\"c1\",\"type\":\"TEXT\",\"text\":\"Pour commencer, une introduction.\",\"table\":null,\"spans\":[],\"image\":null,\"alignement\":null,\"style\":\"chapeau\"},{\"id\":\"c2\",\"type\":\"TEXT\",\"text\":\"let x = 1;\\nlet y = x + 1;\",\"table\":null,\"spans\":[],\"image\":null,\"alignement\":null,\"style\":\"code\"},{\"id\":\"c3\",\"type\":\"BULLET\",\"text\":\"premier point\\nsecond point\",\"table\":null,\"spans\":[],\"image\":null,\"alignement\":null,\"style\":\"chapeau\"},{\"id\":\"c4\",\"type\":\"TEXT\",\"text\":\"Suite normale.\",\"table\":null,\"spans\":[],\"image\":null,\"alignement\":null}],\"encrypted\":null,\"lockOwnerId\":null,\"lock\":null,\"pinned\":false,\"openedAt\":0,\"position\":0,\"imageIds\":[]}",
+      "formeCanonique": "{\"blocks\":[{\"alignement\":null,\"id\":\"c1\",\"image\":null,\"spans\":[],\"style\":\"chapeau\",\"table\":null,\"text\":\"Pour commencer, une introduction.\",\"type\":\"TEXT\"},{\"alignement\":null,\"id\":\"c2\",\"image\":null,\"spans\":[],\"style\":\"code\",\"table\":null,\"text\":\"let x = 1;\\nlet y = x + 1;\",\"type\":\"TEXT\"},{\"alignement\":null,\"id\":\"c3\",\"image\":null,\"spans\":[],\"style\":\"chapeau\",\"table\":null,\"text\":\"premier point\\nsecond point\",\"type\":\"BULLET\"},{\"alignement\":null,\"id\":\"c4\",\"image\":null,\"spans\":[],\"table\":null,\"text\":\"Suite normale.\",\"type\":\"TEXT\"}],\"colorIndex\":0,\"createdAt\":0,\"encrypted\":null,\"expiresAt\":null,\"id\":\"d061-blocs\",\"imageIds\":[],\"lock\":null,\"lockOwnerId\":null,\"parentId\":null,\"pinned\":false,\"position\":0,\"title\":\"Mode d'emploi\",\"type\":\"NOTE\",\"updatedAt\":1766300003000}",
+      "empreinte": "28568dd2d18903b41ab15a0a35d0e2a388d3a8c4b5eca62ecdfb25b372d47ebb"
+    },
+    {
+      "nom": "style-de-paragraphe-futur",
+      "description": "Valeur de style inconnue (version future) : gardée et réécrite telle quelle.",
+      "entreeTexte": "{\"id\":\"d061-futur\",\"parentId\":null,\"type\":\"NOTE\",\"title\":\"\",\"colorIndex\":0,\"createdAt\":0,\"updatedAt\":1766300004000,\"expiresAt\":null,\"blocks\":[{\"id\":\"f1\",\"type\":\"TEXT\",\"text\":\"Encadré\",\"table\":null,\"spans\":[],\"image\":null,\"alignement\":null,\"style\":\"encadre\"}],\"encrypted\":null,\"lockOwnerId\":null,\"lock\":null,\"pinned\":false,\"openedAt\":0,\"position\":0,\"imageIds\":[]}",
+      "formeCanonique": "{\"blocks\":[{\"alignement\":null,\"id\":\"f1\",\"image\":null,\"spans\":[],\"style\":\"encadre\",\"table\":null,\"text\":\"Encadré\",\"type\":\"TEXT\"}],\"colorIndex\":0,\"createdAt\":0,\"encrypted\":null,\"expiresAt\":null,\"id\":\"d061-futur\",\"imageIds\":[],\"lock\":null,\"lockOwnerId\":null,\"parentId\":null,\"pinned\":false,\"position\":0,\"title\":\"\",\"type\":\"NOTE\",\"updatedAt\":1766300004000}",
+      "empreinte": "9e6a3d92f7ae457ad8fecdbf16b68ea20ccf6d379cee833c5ca989967859f94f"
+    },
+    {
+      "nom": "cellule-en-code",
+      "description": "Portion de code dans une cellule de tableau.",
+      "entreeTexte": "{\"id\":\"d061-tableau\",\"parentId\":null,\"type\":\"NOTE\",\"title\":\"\",\"colorIndex\":0,\"createdAt\":0,\"updatedAt\":1766300005000,\"expiresAt\":null,\"blocks\":[{\"id\":\"t1\",\"type\":\"TABLE\",\"text\":\"\",\"table\":{\"rows\":[[\"Commande\",\"Effet\"],[\"ls -l\",\"liste\"]],\"headerRow\":true,\"cellSpans\":{\"1:0\":[{\"start\":0,\"end\":5,\"colorIndex\":null,\"sizeStep\":0,\"bold\":false,\"italic\":false,\"underline\":false,\"strike\":false,\"highlight\":null,\"position\":0,\"taillePt\":null,\"code\":true}]}},\"spans\":[],\"image\":null,\"alignement\":null}],\"encrypted\":null,\"lockOwnerId\":null,\"lock\":null,\"pinned\":false,\"openedAt\":0,\"position\":0,\"imageIds\":[]}",
+      "formeCanonique": "{\"blocks\":[{\"alignement\":null,\"id\":\"t1\",\"image\":null,\"spans\":[],\"table\":{\"cellSpans\":{\"1:0\":[{\"bold\":false,\"code\":true,\"colorIndex\":null,\"end\":5,\"highlight\":null,\"italic\":false,\"position\":0,\"sizeStep\":0,\"start\":0,\"strike\":false,\"taillePt\":null,\"underline\":false}]},\"headerRow\":true,\"rows\":[[\"Commande\",\"Effet\"],[\"ls -l\",\"liste\"]]},\"text\":\"\",\"type\":\"TABLE\"}],\"colorIndex\":0,\"createdAt\":0,\"encrypted\":null,\"expiresAt\":null,\"id\":\"d061-tableau\",\"imageIds\":[],\"lock\":null,\"lockOwnerId\":null,\"parentId\":null,\"pinned\":false,\"position\":0,\"title\":\"\",\"type\":\"NOTE\",\"updatedAt\":1766300005000}",
+      "empreinte": "9b761faec66698b7829867d010bf1d77754625394f46d3b60925c2bd97a84649"
+    },
+    {
+      "nom": "faux-explicites",
+      "description": "Entrée écrite à la main avec code/mono/majuscules faux et style null : le PC ne les réécrit pas.",
+      "entreeTexte": "{\"id\":\"d061-faux-explicites\",\"blocks\":[{\"id\":\"x1\",\"type\":\"TEXT\",\"text\":\"abc\",\"spans\":[{\"start\":0,\"end\":3,\"bold\":true,\"code\":false,\"mono\":false,\"majuscules\":false}],\"style\":null}]}",
+      "reecrit": "{\"id\":\"d061-faux-explicites\",\"parentId\":null,\"type\":\"NOTE\",\"title\":\"\",\"colorIndex\":0,\"createdAt\":0,\"updatedAt\":0,\"expiresAt\":null,\"blocks\":[{\"id\":\"x1\",\"type\":\"TEXT\",\"text\":\"abc\",\"table\":null,\"spans\":[{\"start\":0,\"end\":3,\"colorIndex\":null,\"sizeStep\":0,\"bold\":true,\"italic\":false,\"underline\":false,\"strike\":false,\"highlight\":null,\"position\":0,\"taillePt\":null}],\"image\":null,\"alignement\":null}],\"encrypted\":null,\"lockOwnerId\":null,\"lock\":null,\"pinned\":false,\"openedAt\":0,\"position\":0,\"imageIds\":[]}",
+      "formeCanonique": "{\"blocks\":[{\"alignement\":null,\"id\":\"x1\",\"image\":null,\"spans\":[{\"bold\":true,\"colorIndex\":null,\"end\":3,\"highlight\":null,\"italic\":false,\"position\":0,\"sizeStep\":0,\"start\":0,\"strike\":false,\"taillePt\":null,\"underline\":false}],\"table\":null,\"text\":\"abc\",\"type\":\"TEXT\"}],\"colorIndex\":0,\"createdAt\":0,\"encrypted\":null,\"expiresAt\":null,\"id\":\"d061-faux-explicites\",\"imageIds\":[],\"lock\":null,\"lockOwnerId\":null,\"parentId\":null,\"pinned\":false,\"position\":0,\"title\":\"\",\"type\":\"NOTE\",\"updatedAt\":0}",
+      "empreinte": "d7c653774b133e4e784c7082cf58009d083cdc243f1435e1656701792772f141"
+    }
+  ],
+  "markdown": {
+    "blocs": [
+      {
+        "id": "m1",
+        "type": "TEXT",
+        "text": "Pour commencer, une introduction.",
+        "table": null,
+        "spans": [],
+        "image": null,
+        "alignement": null,
+        "style": "chapeau"
+      },
+      {
+        "id": "m2",
+        "type": "TEXT",
+        "text": "lancer cargo test puis relire",
+        "table": null,
+        "spans": [
+          {
+            "start": 7,
+            "end": 17,
+            "colorIndex": null,
+            "sizeStep": 0,
+            "bold": false,
+            "italic": false,
+            "underline": false,
+            "strike": false,
+            "highlight": null,
+            "position": 0,
+            "taillePt": null,
+            "code": true
+          },
+          {
+            "start": 23,
+            "end": 29,
+            "colorIndex": null,
+            "sizeStep": 0,
+            "bold": false,
+            "italic": false,
+            "underline": false,
+            "strike": false,
+            "highlight": null,
+            "position": 0,
+            "taillePt": null,
+            "mono": true,
+            "majuscules": true
+          }
+        ],
+        "image": null,
+        "alignement": null
+      },
+      {
+        "id": "m3",
+        "type": "TEXT",
+        "text": "un `accent` grave",
+        "table": null,
+        "spans": [
+          {
+            "start": 3,
+            "end": 11,
+            "colorIndex": null,
+            "sizeStep": 0,
+            "bold": false,
+            "italic": false,
+            "underline": false,
+            "strike": false,
+            "highlight": null,
+            "position": 0,
+            "taillePt": null,
+            "code": true
+          }
+        ],
+        "image": null,
+        "alignement": null
+      },
+      {
+        "id": "m4",
+        "type": "TEXT",
+        "text": "let x = 1;\n```\nfin",
+        "table": null,
+        "spans": [],
+        "image": null,
+        "alignement": null,
+        "style": "code"
+      },
+      {
+        "id": "m5",
+        "type": "TEXT",
+        "text": "a\nb",
+        "table": null,
+        "spans": [],
+        "image": null,
+        "alignement": null,
+        "style": "code"
+      },
+      {
+        "id": "m6",
+        "type": "BULLET",
+        "text": "lancer make\nsans code",
+        "table": null,
+        "spans": [
+          {
+            "start": 7,
+            "end": 11,
+            "colorIndex": null,
+            "sizeStep": 0,
+            "bold": false,
+            "italic": false,
+            "underline": false,
+            "strike": false,
+            "highlight": null,
+            "position": 0,
+            "taillePt": null,
+            "code": true
+          }
+        ],
+        "image": null,
+        "alignement": null
+      },
+      {
+        "id": "m7",
+        "type": "TABLE",
+        "text": "",
+        "table": {
+          "rows": [
+            [
+              "Commande",
+              "Effet"
+            ],
+            [
+              "ls -l",
+              "liste"
+            ]
+          ],
+          "headerRow": true,
+          "cellSpans": {
+            "1:0": [
+              {
+                "start": 0,
+                "end": 5,
+                "colorIndex": null,
+                "sizeStep": 0,
+                "bold": false,
+                "italic": false,
+                "underline": false,
+                "strike": false,
+                "highlight": null,
+                "position": 0,
+                "taillePt": null,
+                "code": true
+              }
+            ]
+          }
+        },
+        "spans": [],
+        "image": null,
+        "alignement": null
+      },
+      {
+        "id": "m8",
+        "type": "TEXT",
+        "text": "Normal.",
+        "table": null,
+        "spans": [],
+        "image": null,
+        "alignement": null
+      }
+    ],
+    "markdown": "Pour commencer, une introduction.\n\nlancer `cargo test` puis relire\n\nun `` `accent` `` grave\n\n````\nlet x = 1;\n```\nfin\n````\n\n```\na\nb\n```\n\n- lancer `make`\n- sans code\n\n| Commande | Effet |\n| --- | --- |\n| `ls -l` | liste |\n\nNormal.\n"
+  }
+}
