@@ -80,6 +80,7 @@ fn zone() -> Zone {
         mode: Mode::Complete,
         largeur: 1000.0,
         hauteur: 800.0,
+        pixels_par_point: 1.0,
     }
 }
 

@@ -45,7 +45,7 @@ use super::protection::Deverrouillage;
 use super::temporaires::EcranTemporaire;
 use crate::barre_etat::{DUREE_MESSAGE, EtatNote, HISTORIQUE_EFFACE, Infos, comptes};
 use crate::images::{Images, Proprietaire};
-use crate::redaction::{Note, Redaction};
+use crate::redaction::{InsertionImages, Note, Redaction};
 use crate::theme::Theme;
 use crate::veille::Veille;
 use crate::zoom::SuiviZoom;
@@ -108,6 +108,8 @@ pub struct Contenu {
     pub fermeture: bool,
     /// Mise à la corbeille demandée : plus aucune écriture, l'onglet se ferme à la réponse.
     pub supprimee: bool,
+    /// Images collées ou déposées en préparation, à écrire (FR-136, `images_rapides`).
+    pub images: InsertionImages,
 }
 
 impl Contenu {
@@ -135,6 +137,7 @@ impl Contenu {
             presse: false,
             fermeture: false,
             supprimee: false,
+            images: InsertionImages::default(),
         }
     }
 
@@ -675,6 +678,11 @@ impl SessionRapide {
 
     /// Dessine les onglets dans la zone centrale de la barre de titre et applique les actions.
     pub fn afficher_onglets(&mut self, ui: &mut Ui, magasin: &Magasin, theme: &Theme) {
+        // « Rechercher « … » dans toutes les notes » du menu clic droit (FR-137) : la liste ▾.
+        if let Some(requete) = crate::redaction::menu_contextuel::prendre_recherche_partout(ui.ctx()) {
+            self.barre.liste_ouverte = true;
+            self.barre.recherche = requete;
+        }
         for onglet in self.onglets.tous_mut() {
             onglet.titre = onglet.contenu.titre(&onglet.titre);
         }
@@ -722,7 +730,10 @@ impl SessionRapide {
         if let Some(onglet) = self.onglets.actif_mut() {
             // Identifiants egui propres à la note : défilement et focus gardés par onglet.
             // Images et bandeau « vue complète » de la note : FR-038.
-            let redaction = &mut onglet.contenu.redaction;
+            // Images collées, déposées, copiées (FR-136) : autour de la zone.
+            let contenu = &mut onglet.contenu;
+            // « Enregistrer l'image sous… » d'une note protégée prévient (revue de FR-137).
+            contenu.redaction.signaler_note_protegee(onglet.protege);
             let note = Note {
                 id: onglet.id.as_str(),
                 images: &mut self.images,
@@ -730,7 +741,7 @@ impl SessionRapide {
                 dossier: magasin.emplacement().racine(),
             };
             ui.push_id(("onglet", onglet.id.as_str()), |ui| {
-                redaction.afficher_note(ui, theme, Some(note))
+                super::images_rapides::afficher(contenu, ui, theme, note)
             });
             return;
         }

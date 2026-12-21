@@ -49,6 +49,7 @@ fn demande_texte(texte: &str, occurrence: Occurrence, changements: Vec<Changemen
         },
         changements,
         alignement: None,
+        style: None,
     }
 }
 
@@ -109,6 +110,7 @@ fn plage_en_caracteres_unicode() {
         cible: Cible::Plage { debut: 2, fin: 6 },
         changements: vec![Changement::couleur(5)],
         alignement: Some(Some("CENTRE".into())),
+        style: None,
     };
     assert_eq!(faire(&mut blocs, &demande_), Some(1));
     let portion = &blocs[0].spans[0];
@@ -141,6 +143,7 @@ fn cellule_de_tableau() {
         },
         changements: vec![Changement::attribut(Attribut::Italique, true)],
         alignement: None,
+        style: None,
     };
     assert_eq!(faire(&mut blocs, &demande_), Some(1));
     let table = blocs[1].table.as_ref().unwrap();
@@ -441,4 +444,111 @@ fn demande_sans_effet_rien_d_ecrit_ni_journalise() {
         std::fs::read(Emplacement::dans(&dossier.0).donnees()).unwrap(),
         fichier
     );
+}
+
+/// FR-139 (D-061) : code en ligne, machine à écrire, majuscules et style de paragraphe, puis
+/// relus par `lire_note` au format `blocs`.
+#[test]
+fn styles_du_menu_par_le_serveur() {
+    let lire = |v: Value| lire_demande(v.as_object().unwrap());
+    let d = lire(json!({ "id": "n", "cible": { "texte": "x" },
+                         "attributs": { "code": true, "mono": false, "majuscules": true, "style": "code" } }))
+    .unwrap();
+    assert_eq!(d.changements.len(), 3);
+    assert_eq!(d.style, Some(Some("code".into())));
+    let d = lire(json!({ "id": "n", "cible": { "texte": "x" }, "attributs": { "style": null } })).unwrap();
+    assert_eq!(d.style, Some(None));
+    assert!(
+        lire(json!({ "id": "n", "cible": { "texte": "x" }, "attributs": { "style": "titre" } })).is_err()
+    );
+
+    // Le style de paragraphe ne va pas à une cellule ; une liste devenue bloc de code est du texte.
+    let mut blocs = vec![
+        Block {
+            genre: BlockType::Bullet,
+            ..paragraphe("l", "cargo build")
+        },
+        tableau("t"),
+    ];
+    let style = Demande {
+        bloc: Some("t".into()),
+        cellule: Some((1, 0)),
+        cible: Cible::Texte {
+            texte: "Lyon".into(),
+            occurrence: Occurrence::Rang(1),
+        },
+        changements: Vec::new(),
+        alignement: None,
+        style: Some(Some("code".into())),
+    };
+    assert!(appliquer_demande(&mut blocs, &style).is_err());
+    let style = Demande {
+        bloc: Some("l".into()),
+        cellule: None,
+        cible: Cible::Texte {
+            texte: "cargo".into(),
+            occurrence: Occurrence::Rang(1),
+        },
+        ..style
+    };
+    assert_eq!(faire(&mut blocs, &style), Some(1));
+    assert!(blocs[0].est_code());
+
+    let dossier = Dossier::nouveau();
+    let (magasin, _) = Magasin::ouvrir(Emplacement::dans(&dossier.0)).unwrap();
+    magasin
+        .modifier(|base| {
+            base.push(Item {
+                id: "n".into(),
+                genre: ItemType::Note,
+                title: "Mémo inventé".into(),
+                blocks: vec![
+                    paragraphe("a", "Lancer make puis relire"),
+                    paragraphe("b", "Introduction"),
+                ],
+                ..Item::default()
+            });
+            Ok::<_, ErreurMagasin>(())
+        })
+        .unwrap();
+    let mut serveur = Serveur::new(
+        Registre::standard().unwrap(),
+        Contexte::new(Emplacement::dans(&dossier.0)),
+    );
+    serveur
+        .traiter_ligne(
+            br#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#,
+        )
+        .unwrap();
+    for arguments in [
+        json!({ "id": "n", "cible": { "texte": "make" }, "attributs": { "code": true } }),
+        json!({ "id": "n", "cible": { "texte": "relire" }, "attributs": { "majuscules": true, "mono": true } }),
+        json!({ "id": "n", "bloc": "b", "cible": { "debut": 0, "fin": 1 }, "attributs": { "style": "chapeau" } }),
+    ] {
+        let (erreur, texte, _) = appeler(&mut serveur, "mettre_en_forme", arguments.clone());
+        assert!(!erreur, "{arguments} → {texte}");
+    }
+    let (erreur, texte, _) = appeler(
+        &mut serveur,
+        "mettre_en_forme",
+        json!({ "id": "n", "cible": { "texte": "make" }, "attributs": { "style": "encadre" } }),
+    );
+    assert!(erreur && texte.contains("Arguments non conformes"), "{texte}");
+
+    let (_, _, lue) = appeler(&mut serveur, "lire_note", json!({ "id": "n", "format": "blocs" }));
+    let blocs = &lue["blocs"];
+    let spans = blocs[0]["spans"].as_array().unwrap();
+    let code = spans.iter().find(|s| s["code"] == true).unwrap();
+    assert_eq!(
+        (code["start"].as_i64(), code["end"].as_i64()),
+        (Some(7), Some(11))
+    );
+    assert!(code.get("mono").is_none(), "faux : non écrit");
+    let relire = spans.iter().find(|s| s["majuscules"] == true).unwrap();
+    assert_eq!(relire["mono"], true);
+    assert_eq!(blocs[1]["style"], "chapeau");
+    assert!(blocs[0].get("style").is_none());
+    // Le Markdown enrichi montre le code en ligne ; le texte enregistré n'est pas en capitales.
+    let (_, texte, _) = appeler(&mut serveur, "lire_note", json!({ "id": "n" }));
+    assert!(texte.contains("`make`") && texte.contains("relire"), "{texte}");
 }

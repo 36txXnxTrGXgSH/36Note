@@ -1128,10 +1128,30 @@ fn copier_une_image_seule_la_met_en_image() {
     });
     assert_eq!(copiee, Some([3, 2]));
     assert_eq!(texte_copie(&sortie), None);
-    // Couper l'image : refusé, elle reste.
+    // Couper l'image seule (FR-136) : copiée comme image, effacée ; Ctrl+Z la rend.
     let avant = r.edition.doc.vers_blocs();
-    image_note_dans(&ctx, &mut r, &mut images, "n5", &dossier, vec![Event::Cut]);
+    let sortie = image_note_dans(&ctx, &mut r, &mut images, "n5", &dossier, vec![Event::Cut]);
+    assert!(
+        sortie
+            .platform_output
+            .commands
+            .iter()
+            .any(|c| matches!(c, egui::OutputCommand::CopyImage(i) if i.size == [3, 2]))
+    );
+    assert_eq!(r.edition.doc.nb_lignes(), 2, "avant, après");
+    r.edition.annuler();
     assert_eq!(r.edition.doc.vers_blocs(), avant);
+    // Mêlée à du texte, elle ne part pas avec Couper (seul le texte se copierait).
+    r.edition.tout_selectionner();
+    image_note_dans(&ctx, &mut r, &mut images, "n5", &dossier, vec![Event::Cut]);
+    assert!(
+        r.edition
+            .doc
+            .vers_blocs()
+            .iter()
+            .any(|b| b.genre == BlockType::Image),
+        "l'image reste"
+    );
     drop(images);
     let _ = std::fs::remove_dir_all(&dossier);
 }

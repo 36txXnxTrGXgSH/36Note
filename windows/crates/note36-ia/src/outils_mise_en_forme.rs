@@ -19,7 +19,8 @@
 //!   journalisé.
 
 use note36_core::modele::{
-    Alignement, Block, BlockType, PALETTE_TAILLE, StyleSpan, TAILLES_POINTS, TableData,
+    Alignement, Block, BlockType, PALETTE_TAILLE, STYLE_CHAPEAU, STYLE_CODE, StyleSpan, TAILLES_POINTS,
+    TableData,
 };
 use note36_core::operations::{ErreurOperation, IssueContenu, Operations};
 use note36_core::styles::{self, Attribut, Changement};
@@ -38,13 +39,20 @@ const CHERCHE_MAX: u64 = 10_000;
 /// Positions et indices reçus : au plus ce nombre.
 const POSITION_MAX: u64 = 10_000_000;
 
-/// Les attributs booléens, avec leur clé dans le schéma.
-const BASCULES: [(&str, Attribut); 4] = [
+/// Les attributs booléens, avec leur clé dans le schéma (ceux du menu « Styles », D-061 :
+/// `code`, `mono`, `majuscules`).
+const BASCULES: [(&str, Attribut); 7] = [
     ("gras", Attribut::Gras),
     ("italique", Attribut::Italique),
     ("souligne", Attribut::Souligne),
     ("barre", Attribut::Barre),
+    ("code", Attribut::Code),
+    ("mono", Attribut::Mono),
+    ("majuscules", Attribut::Majuscules),
 ];
+
+/// Styles de paragraphe acceptés par `attributs.style` (D-061).
+const STYLES_PARAGRAPHE: [&str; 2] = [STYLE_CHAPEAU, STYLE_CODE];
 
 /// Combien d'occurrences viser.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,6 +86,8 @@ pub struct Demande {
     pub changements: Vec<Changement>,
     /// `Some(None)` : à gauche (valeur retirée) ; `Some(Some(nom))` : `CENTRE`…
     pub alignement: Option<Option<String>>,
+    /// Style de paragraphe (D-061) : `Some(None)` le retire ; `Some(Some("chapeau" | "code"))`.
+    pub style: Option<Option<String>>,
 }
 
 /// Où se trouve un texte : le texte d'un bloc, ou une cellule.
@@ -141,7 +151,7 @@ fn texte_de(blocs: &[Block], zone: Zone) -> &str {
 
 /// Applique une demande aux blocs d'une note ; rend le nombre d'intervalles mis en forme.
 pub fn appliquer_demande(blocs: &mut [Block], demande_: &Demande) -> Result<usize, ErreurOperation> {
-    if demande_.changements.is_empty() && demande_.alignement.is_none() {
+    if demande_.changements.is_empty() && demande_.alignement.is_none() && demande_.style.is_none() {
         return Err(demande("Aucun attribut demandé"));
     }
     // Zones.
@@ -184,6 +194,11 @@ pub fn appliquer_demande(blocs: &mut [Block], demande_: &Demande) -> Result<usiz
     if demande_.alignement.is_some() && zones.iter().any(|z| matches!(z, Zone::Cellule(..))) {
         return Err(demande(
             "L'alignement s'applique à un paragraphe, pas à une cellule",
+        ));
+    }
+    if demande_.style.is_some() && zones.iter().any(|z| matches!(z, Zone::Cellule(..))) {
+        return Err(demande(
+            "Le style de paragraphe s'applique à un paragraphe, pas à une cellule",
         ));
     }
 
@@ -252,6 +267,13 @@ pub fn appliquer_demande(blocs: &mut [Block], demande_: &Demande) -> Result<usiz
                 bloc.spans = appliquer(&bloc.spans, a, b);
                 if let Some(alignement) = &demande_.alignement {
                     bloc.alignement = alignement.clone();
+                }
+                if let Some(style) = &demande_.style {
+                    bloc.style = style.clone();
+                    // Un bloc de code est un paragraphe (D-061), comme dans l'éditeur.
+                    if bloc.style.as_deref() == Some(STYLE_CODE) {
+                        bloc.genre = BlockType::Text;
+                    }
                 }
             }
             Zone::Cellule(i, ligne, colonne) => {
@@ -348,12 +370,19 @@ pub fn lire_demande(arguments: &Map<String, Value>) -> Result<Demande, String> {
         // `GAUCHE` (ou toute valeur non reconnue) : valeur retirée, comme Android.
         Alignement::depuis(nom).map(|a| a.nom().to_owned())
     });
+    let style = match attributs.get("style") {
+        None => None,
+        Some(Value::Null) => Some(None),
+        Some(Value::String(nom)) if STYLES_PARAGRAPHE.contains(&nom.as_str()) => Some(Some(nom.clone())),
+        Some(_) => return Err("« style » : \"chapeau\", \"code\" ou null".into()),
+    };
     Ok(Demande {
         bloc,
         cellule,
         cible,
         changements,
         alignement,
+        style,
     })
 }
 
@@ -368,8 +397,10 @@ impl Outil for MettreEnForme {
         "Mettre en forme du texte"
     }
     fn description(&self) -> &'static str {
-        "Met en forme du texte d'une note (gras, italique, souligné, barré, couleur, surligneur, \
-         taille, alignement du paragraphe). Cible : « texte » cherché (occurrence 1 par défaut, \
+        "Met en forme du texte d'une note (gras, italique, souligné, barré, code en ligne, \
+         machine à écrire, majuscules affichées, couleur, surligneur, taille ; alignement et style \
+         du paragraphe : « chapeau » pour un paragraphe d'introduction, « code » pour un bloc de \
+         code, null pour le retirer). Cible : « texte » cherché (occurrence 1 par défaut, \
          ou un rang, ou \"toutes\") ou une plage « debut » / « fin » en caractères comptés depuis 0 \
          dans le bloc « bloc » (fin exclue). Sans « bloc », le texte est cherché dans tous les \
          paragraphes ; « bloc » + « cellule » vise une cellule de tableau (ligne et colonne depuis \
@@ -410,6 +441,10 @@ impl Outil for MettreEnForme {
                         "italique": { "type": "boolean" },
                         "souligne": { "type": "boolean" },
                         "barre": { "type": "boolean" },
+                        "code": { "type": "boolean", "description": "Code en ligne (chasse fixe sur un fond)." },
+                        "mono": { "type": "boolean", "description": "Machine à écrire (chasse fixe)." },
+                        "majuscules": { "type": "boolean",
+                                        "description": "Affiché en capitales ; le texte enregistré ne change pas." },
                         "couleur": couleur,
                         "surligneur": couleur,
                         "taille": { "type": "integer", "minimum": -2, "maximum": 3,
@@ -417,6 +452,8 @@ impl Outil for MettreEnForme {
                         "taillePt": { "type": "integer", "enum": tailles,
                                       "description": "Taille en points (0 la retire)." },
                         "alignement": { "type": "string", "enum": ["GAUCHE", "CENTRE", "DROITE", "JUSTIFIE"] },
+                        "style": { "type": ["string", "null"], "enum": ["chapeau", "code", null],
+                                   "description": "Style du paragraphe entier : chapeau (introduction), code (bloc de code), null le retire." },
                     }
                 },
             }

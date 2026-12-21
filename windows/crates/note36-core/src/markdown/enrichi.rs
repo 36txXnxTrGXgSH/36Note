@@ -1,6 +1,8 @@
 //! Markdown enrichi (pour l'IA) : `**gras**`, `*italique*`, `~~barré~~` posés d'après les
-//! portions. Les autres attributs (couleur, taille, surligneur…) n'ont pas d'équivalent Markdown
-//! et sont ignorés.
+//! portions, et le code en ligne `` `code` `` (D-061, aussi dans l'export Android : sans lui, le
+//! code se lirait comme du texte). Les autres attributs (couleur, taille, surligneur, machine à
+//! écrire, majuscules…) n'ont pas d'équivalent Markdown et sont ignorés : le texte d'origine
+//! est écrit tel quel.
 //!
 //! Les marques ne franchissent jamais un saut de ligne (chaque ligne d'une liste devient un
 //! élément) et laissent les espaces de bord à l'extérieur (« ** mot** » ne serait pas lu comme du
@@ -14,14 +16,17 @@ struct Marques {
     gras: bool,
     italique: bool,
     barre: bool,
+    code: bool,
 }
 
 impl Marques {
-    fn de(portion: &StyleSpan) -> Self {
+    /// Marques d'une portion ; `tout` faux : le code en ligne seulement.
+    fn de(portion: &StyleSpan, tout: bool) -> Self {
         Self {
-            gras: portion.bold,
-            italique: portion.italic,
-            barre: portion.strike,
+            gras: tout && portion.bold,
+            italique: tout && portion.italic,
+            barre: tout && portion.strike,
+            code: portion.code,
         }
     }
 
@@ -29,6 +34,7 @@ impl Marques {
         self == Self::default()
     }
 
+    /// Marques d'emphase ouvrantes (sans le code).
     fn ouvrir(self) -> String {
         let mut marque = String::new();
         if self.barre {
@@ -48,16 +54,35 @@ impl Marques {
     }
 }
 
+/// `coeur` en code en ligne : une suite d'accents graves plus longue que toutes celles du texte,
+/// et une espace de chaque côté quand le texte commence ou finit par un accent grave.
+fn en_code(coeur: &str) -> String {
+    let mut plus_longue = 0;
+    let mut suite = 0;
+    for c in coeur.chars() {
+        suite = if c == '`' { suite + 1 } else { 0 };
+        plus_longue = plus_longue.max(suite);
+    }
+    let marque = "`".repeat(plus_longue + 1);
+    let espace = if coeur.starts_with('`') || coeur.ends_with('`') {
+        " "
+    } else {
+        ""
+    };
+    format!("{marque}{espace}{coeur}{espace}{marque}")
+}
+
 /// Octet correspondant à une borne UTF-16 de portion (négative = 0).
 fn octet(texte: &str, borne: i32) -> usize {
     utf16_vers_octet(texte, usize::try_from(borne).unwrap_or(0))
 }
 
-/// Le texte avec ses marques Markdown.
-pub(super) fn poser(texte: &str, portions: &[StyleSpan]) -> String {
+/// Le texte avec ses marques Markdown ; `tout` faux : le code en ligne seulement (export
+/// Android).
+pub(super) fn poser(texte: &str, portions: &[StyleSpan], tout: bool) -> String {
     let utiles: Vec<(usize, usize, Marques)> = portions
         .iter()
-        .map(|p| (octet(texte, p.start), octet(texte, p.end), Marques::de(p)))
+        .map(|p| (octet(texte, p.start), octet(texte, p.end), Marques::de(p, tout)))
         .filter(|(debut, fin, marques)| debut < fin && !marques.aucune())
         .collect();
     if utiles.is_empty() {
@@ -88,6 +113,7 @@ pub(super) fn poser(texte: &str, portions: &[StyleSpan]) -> String {
                     marques.gras |= m.gras;
                     marques.italique |= m.italique;
                     marques.barre |= m.barre;
+                    marques.code |= m.code;
                 }
             }
         }
@@ -109,7 +135,11 @@ pub(super) fn poser(texte: &str, portions: &[StyleSpan]) -> String {
         let apres = &morceau[morceau.trim_end().len()..];
         sortie.push_str(avant);
         sortie.push_str(&marques.ouvrir());
-        sortie.push_str(coeur);
+        if marques.code {
+            sortie.push_str(&en_code(coeur));
+        } else {
+            sortie.push_str(coeur);
+        }
         sortie.push_str(&marques.fermer());
         sortie.push_str(apres);
     }

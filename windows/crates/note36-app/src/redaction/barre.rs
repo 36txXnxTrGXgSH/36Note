@@ -1,6 +1,6 @@
 //! Mise en forme minimale de la barre unique du mode rapide (FR-034) : après les menus
 //! (`crate::menus`, dessinés à sa gauche par `barre_outils_rapide`, FR-035), « Niveau de titre », Liste à puces, Gras, Italique, Barré, Lien, Tableau
-//! (FR-036), et à droite l'état de la synchronisation.
+//! (FR-036), le menu « Styles » (FR-139), et à droite l'état de la synchronisation.
 //!
 //! La barre est dessinée **avant** la zone de rédaction (panneau du haut). Elle ne touche pas
 //! au document : elle lit l'état publié par la zone affichée à l'image précédente
@@ -15,6 +15,7 @@ use egui::{
 };
 use note36_core::styles::Attribut;
 
+use super::menu_styles::{self, EtatStyles, Style};
 use super::polices::{self, Polices};
 use crate::theme::Theme;
 
@@ -59,6 +60,8 @@ pub struct EtatBarre {
     /// Annuler / Rétablir possibles (FR-041), pour le menu Modifier (FR-035).
     pub annuler: bool,
     pub retablir: bool,
+    /// Entrées du menu « Styles » (FR-139).
+    pub styles: EtatStyles,
     /// Image où l'état a été publié.
     pub(super) image: u64,
 }
@@ -80,6 +83,8 @@ pub enum Action {
     Basculer(Attribut),
     Lien,
     Tableau,
+    /// Un style du menu « Styles » (FR-139), posé ou retiré.
+    Style(Style),
     /// Ctrl+Z / Ctrl+Y (FR-041), pour le menu Modifier (FR-035, branché par l'agent
     /// application).
     Annuler,
@@ -222,6 +227,10 @@ pub fn afficher(ui: &mut Ui, barre: Rect, theme: &Theme) {
                 if reponse.clicked() {
                     demander(ui.ctx(), action);
                 }
+            }
+            separateur(ui, theme);
+            if let Some(style) = menu_styles::bouton(ui, theme, &e.styles, possible) {
+                demander(ui.ctx(), Action::Style(style));
             }
         },
     );

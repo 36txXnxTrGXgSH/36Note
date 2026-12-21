@@ -37,9 +37,25 @@ fn legende(bloc: &Block) -> &str {
 
 fn texte_en<'a>(texte: &'a str, portions: &[StyleSpan], mise_en_forme: MiseEnForme) -> Cow<'a, str> {
     match mise_en_forme {
+        // Le code en ligne (D-061) garde ses accents graves : un texte sans code reste celui
+        // d'Android, caractère pour caractère.
+        MiseEnForme::Android if portions.iter().any(|p| p.code) => {
+            Cow::Owned(enrichi::poser(texte, portions, false))
+        }
         MiseEnForme::Android => Cow::Borrowed(texte),
-        MiseEnForme::Enrichie => Cow::Owned(enrichi::poser(texte, portions)),
+        MiseEnForme::Enrichie => Cow::Owned(enrichi::poser(texte, portions, true)),
     }
+}
+
+/// Clôture d'un bloc de code : trois accents graves, ou plus si le texte en contient déjà une
+/// suite de trois en début de ligne.
+fn cloture_de_code(texte: &str) -> String {
+    let plus_longue = texte
+        .split('\n')
+        .map(|l| l.trim_start().chars().take_while(|c| *c == '`').count())
+        .max()
+        .unwrap_or(0);
+    "`".repeat(plus_longue.max(2) + 1)
 }
 
 /// `blocksToMarkdown` : blocs d'une note en Markdown (sortie Android).
@@ -53,7 +69,18 @@ pub fn blocs_vers_markdown_en(blocs: &[Block], mise_en_forme: MiseEnForme) -> St
     for bloc in blocs {
         let texte = || texte_en(&bloc.text, &bloc.spans, mise_en_forme);
         match &bloc.genre {
-            // Un type inconnu (version future) garde au moins son texte.
+            // Bloc de code (D-061) : préformaté, à la lettre, entre deux clôtures.
+            BlockType::Text if bloc.est_code() => {
+                let cloture = cloture_de_code(&bloc.text);
+                md.push_str(&cloture);
+                md.push('\n');
+                md.push_str(&bloc.text);
+                md.push('\n');
+                md.push_str(&cloture);
+                md.push_str("\n\n");
+            }
+            // Un type inconnu (version future) garde au moins son texte. Un chapeau (D-061) est
+            // un paragraphe.
             BlockType::Text | BlockType::Inconnu(_) => {
                 md.push_str(&texte());
                 md.push_str("\n\n");

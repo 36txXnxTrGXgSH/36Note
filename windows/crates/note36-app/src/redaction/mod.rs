@@ -22,6 +22,8 @@ mod html;
 mod image_page;
 mod image_vue;
 mod liens;
+pub(crate) mod menu_contextuel;
+pub(crate) mod menu_styles;
 mod mesures;
 mod mise_en_forme;
 mod page;
@@ -29,6 +31,7 @@ pub(crate) mod polices;
 mod recherche;
 mod rendu;
 pub mod ruban;
+mod styles_texte;
 mod tableau;
 mod tableau_page;
 pub mod vue_page;
@@ -56,7 +59,11 @@ pub use polices::{Polices, installer as installer_polices};
 // Branché dans la vue complète par la colonne des pages (FR-055).
 #[allow(unused_imports)]
 pub use image_page::RefusImage;
-pub use page::{ChoixSuppression, DemandeEcriture, DemandeImage, EditeurPage, EtatPage, Recreation};
+pub use page::{
+    ChoixSuppression, DemandeEcriture, DemandeImage, EditeurPage, EtatPage, InsertionImages, Recreation,
+};
+#[cfg(test)]
+pub use page::{PressePapiers, simuler_presse_papiers};
 
 use crate::images::{Etat, Images, Proprietaire, Zone, lire_et_decoder, taille_affichee};
 use crate::mode::Mode;
@@ -172,6 +179,8 @@ struct Affichee {
     /// Largeur réservée à la marque : le texte commence après.
     retrait: f32,
     liens: Vec<liens::Lien>,
+    /// Menu « Styles » (FR-139) : fonds du code, bande d'un bloc de code, chapeau.
+    decor: styles_texte::Decor,
 }
 
 /// La zone de rédaction : état d'édition et mesures en cache.
@@ -211,6 +220,9 @@ pub struct Redaction {
     pub(crate) lignes_affichees: (usize, usize),
     /// Lignes des images (recalculées avec le cache des rangées).
     lignes_images: Vec<usize>,
+    /// Largeur de la plus large image montrée (points) : plus large que le texte, la zone défile
+    /// de côté (FR-138).
+    largeur_images: f32,
     /// Lignes des tableaux, leurs grilles et la clé de ces grilles (FR-036).
     lignes_tableaux: Vec<usize>,
     grilles: HashMap<usize, tableau::Grille>,
@@ -378,6 +390,7 @@ impl Redaction {
             focus_demande: true,
             lignes_affichees: (0, 0),
             lignes_images: Vec::new(),
+            largeur_images: 0.0,
             lignes_tableaux: Vec::new(),
             grilles: HashMap::new(),
             cle_grilles: None,
@@ -531,8 +544,10 @@ impl Redaction {
                 galley,
                 gras,
                 marque: mise.marque,
-                retrait: mise.retrait,
+                // Un bloc de code défile de côté (FR-139) : son texte part de plus à gauche.
+                retrait: mise.retrait - self.decalage_code(ui, ligne),
                 liens: mise.liens,
+                decor: mise.decor,
             });
         }
         if ligne == 0
@@ -559,6 +574,7 @@ impl Redaction {
             marque: mise.marque,
             retrait: mise.retrait,
             liens: mise.liens,
+            decor: mise.decor,
         })
     }
 
@@ -642,6 +658,7 @@ impl Redaction {
         for i in 0..self.lignes_images.len() {
             let n = self.lignes_images[i];
             if let Some(taille) = self.taille_image(n, images, zone) {
+                self.largeur_images = self.largeur_images.max(taille.x);
                 let reservee = self.hauteur_atomique(taille.y + self.hauteur_legende(n));
                 if let Some(h) = self.hauteurs.get_mut(n) {
                     *h = reservee;
@@ -750,7 +767,7 @@ impl Redaction {
             };
             affichee.galley.rect.height().max(1.0).ceil() + espace
         } else {
-            affichee.galley.rows.len().max(1) as f32 * self.hauteur()
+            affichee.galley.rows.len().max(1) as f32 * self.hauteur_rangee(affichee)
         }
     }
 
@@ -771,7 +788,7 @@ impl Redaction {
                 .doc
                 .ligne(n)
                 .map_or_else(|| empreinte(texte, genre), |v| vue_page::empreinte(&v)),
-            None => empreinte(texte, genre),
+            None => self.cle_rapide(n, empreinte(texte, genre)),
         }
     }
 
@@ -971,7 +988,9 @@ impl Redaction {
         }
         let a_le_focus = ui.memory(|m| m.has_focus(id));
         self.focus_zone = a_le_focus;
-        if a_le_focus && !lien_ferme && self.confirmation.is_none() {
+        // Menu clic droit ouvert (FR-137) : la frappe ne va pas au texte.
+        let menu_ouvert = menu_contextuel::ouvert(ui.ctx(), id);
+        if a_le_focus && !lien_ferme && self.confirmation.is_none() && !menu_ouvert {
             ui.memory_mut(|m| {
                 m.set_focus_lock_filter(
                     id,
@@ -1004,10 +1023,15 @@ impl Redaction {
             },
             largeur: largeur_texte.unwrap_or(f32::INFINITY),
             hauteur: ui.available_height(),
+            pixels_par_point: ui.ctx().pixels_per_point(),
         };
+        self.gestes_image.pixels_par_point = zone.pixels_par_point;
+        self.largeur_images = 0.0;
         if let Some(n) = &note {
             self.placer_images(n.images, &zone);
         }
+        // Une image plus large que le texte (taille d'origine, FR-138) : défilement de côté.
+        let deborde = largeur_texte.is_some_and(|l| self.largeur_images > l + 0.5);
         self.placer_tableaux(largeur_texte);
 
         let cadre = Cadre {
@@ -1018,7 +1042,7 @@ impl Redaction {
             a_le_focus,
             numeros: self.page.is_none(),
         };
-        egui::ScrollArea::new([largeur_texte.is_none(), true])
+        egui::ScrollArea::new([largeur_texte.is_none() || deborde, true])
             .id_salt("redaction")
             .auto_shrink([false, false])
             // Suivre le curseur sans animation, comme un éditeur de texte.
@@ -1061,6 +1085,7 @@ impl Redaction {
             retour_ligne: self.retour_ligne,
             annuler: e.peut_annuler(),
             retablir: e.peut_retablir(),
+            styles: e.etat_styles(self.page.is_none()),
             ..barre::EtatBarre::nouveau(possible)
         }
     }
@@ -1070,7 +1095,7 @@ impl Redaction {
         use barre::Action as A;
         let mise_en_forme = matches!(
             action,
-            A::Titre(_) | A::Puces | A::Basculer(_) | A::Lien | A::Tableau
+            A::Titre(_) | A::Puces | A::Basculer(_) | A::Lien | A::Tableau | A::Style(_)
         );
         self.edition.titre_simple = self.titre_en_gras;
         // Cellules choisies ou en saisie (vue complète) : la mise en forme va aux cellules.
@@ -1095,7 +1120,11 @@ impl Redaction {
         match action {
             A::Couper => ctx.send_viewport_cmd(egui::ViewportCommand::RequestCut),
             A::Copier => ctx.send_viewport_cmd(egui::ViewportCommand::RequestCopy),
-            A::Coller => ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste),
+            A::Coller => {
+                ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+                // Comme Ctrl+V : une image du presse-papiers, s'il n'y a pas de texte (FR-136).
+                self.demander_collage_image();
+            }
             A::ToutSelectionner => self.edition.tout_selectionner(),
             A::DupliquerLigne => self.edition.dupliquer_ligne(),
             A::SupprimerLigne => self.edition.supprimer_ligne(),
@@ -1122,6 +1151,9 @@ impl Redaction {
                 self.edition.retablir();
             }
             barre::Action::Titre(niveau) => self.edition.definir_titre(niveau),
+            barre::Action::Style(style) => {
+                self.edition.appliquer_style(style);
+            }
             barre::Action::Puces => self.edition.basculer_puces(),
             barre::Action::Basculer(attribut) => {
                 self.edition.basculer(attribut);
@@ -1569,9 +1601,11 @@ impl Redaction {
             self.lignes_visibles(ui, vue, theme, cadre.largeur_texte, note.is_some());
         self.lignes_affichees = (premiere, derniere);
 
+        let largeur_images = cadre.marge + INTERIEUR_GAUCHE + self.largeur_images + INTERIEUR_DROITE;
         let largeur_contenu = match cadre.largeur_texte {
-            Some(_) => ui.available_width(),
+            Some(_) => ui.available_width().max(largeur_images),
             None => (cadre.marge + INTERIEUR_GAUCHE + self.largeur_max + INTERIEUR_DROITE + LARGEUR_CURSEUR)
+                .max(largeur_images)
                 .max(ui.available_width()),
         };
         let hauteur_contenu = plan.hauts.last().copied().unwrap_or(0.0) + INTERIEUR_HAUT;
@@ -1677,6 +1711,20 @@ impl Redaction {
             }
             let coin = debut_ligne + vec2(ligne.retrait, 0.0);
             let galley = &ligne.galley;
+            // Menu « Styles » (FR-139) : bande du bloc de code et fonds du code sous le texte ;
+            // le texte d'un bloc de code en page est coupé à sa bande.
+            let peintre = self.peindre_styles(
+                ui,
+                &peintre,
+                n,
+                ligne,
+                debut_ligne,
+                coin,
+                origine.y + plan.bas(n),
+                cadre.largeur_texte,
+                visible,
+                theme,
+            );
             if let Some(marque) = &ligne.marque {
                 let (milieu, police) = match self.page {
                     // En page : au milieu de la première rangée, quelle que soit sa taille.
@@ -1758,6 +1806,11 @@ impl Redaction {
                 vec2(LARGEUR_CURSEUR, self.hauteur() - 2.0 * RETRAIT_CURSEUR),
             )
         });
+        // Menu clic droit (FR-137).
+        let dossier = note.as_deref().map(|n| n.dossier);
+        self.menu_contextuel(
+            ui, &reponse, &plan, &galleys, theme, origine, cadre, barre, dossier,
+        );
 
         if cadre.a_le_focus {
             if self.curseur_visible(ui) {
@@ -2240,6 +2293,9 @@ impl Redaction {
         } else {
             debut_ligne + vec2(decalage.max(0.0), ((hauteur - taille.y) / 2.0).max(0.0))
         };
+        // Posée sur un pixel d'écran entier : à sa taille d'origine, l'image est nette, pixel pour
+        // pixel (FR-138).
+        let coin = egui::emath::GuiRounding::round_to_pixels(coin, ui.ctx().pixels_per_point());
         let rect = Rect::from_min_size(coin, taille);
         // Les clics et glissers sont pris par les gestes de l'image, posés par-dessus (FR-126).
         ui.scope_builder(UiBuilder::new().max_rect(rect), |ui| {
@@ -2303,7 +2359,7 @@ impl Redaction {
             peintre.text(
                 pos2(
                     marge.max.x - MARGE_NUMEROS_BORD,
-                    origine.y + plan.haut(n) + self.hauteur() / 2.0,
+                    origine.y + plan.haut(n) + self.milieu_numero(n),
                 ),
                 Align2::RIGHT_CENTER,
                 (n + 1).to_string(),
@@ -2372,6 +2428,25 @@ impl Redaction {
         let (appui, shift) = ui.input(|i| (i.pointer.any_pressed(), i.modifiers.shift));
         // Appui sur la zone pendant cette image, clic bref compris (FR-121).
         let appui = appui && appui_sur(reponse);
+        // Clic droit (FR-137) : une sélection reste telle quelle pour le menu ; sans sélection, le
+        // curseur va au point cliqué. Jamais de sélection au glisser du bouton droit.
+        let droit = reponse.clicked_by(egui::PointerButton::Secondary)
+            || ui.input(|i| {
+                !i.pointer.primary_down()
+                    && (i.pointer.button_pressed(egui::PointerButton::Secondary)
+                        || i.pointer.button_down(egui::PointerButton::Secondary))
+            });
+        if droit {
+            if appui {
+                if self.edition.selection().is_none() && !dans_marge(pointeur) {
+                    let position = self.position_au_point(ui, plan, galleys, theme, point, x_texte);
+                    self.edition.aller(position, false);
+                }
+                ui.memory_mut(|m| m.request_focus(cadre.id));
+                self.x_voulu = None;
+            }
+            return;
+        }
         // Ctrl+clic sur un lien : ouvert par le navigateur (ou la messagerie) du système ;
         // l'application elle-même ne se connecte à rien. Le relâchement (et un éventuel
         // double-clic) ne touche pas non plus au curseur.
@@ -2523,9 +2598,10 @@ impl Redaction {
         let copie = self.edition.copie();
         // Image seule sélectionnée, en vue complète : même chemin que « Copier l'image » (lecture,
         // déchiffrement et décodage sur un fil à part, FR-117 ; FR-093), jamais sur le fil
-        // d'interface. Le mode rapide n'a pas ce fil : décodage borné à `COTE_COPIE`.
+        // d'interface. Note rapide dont l'onglet traite les gestes d'images (FR-136) : de même ;
+        // sinon décodage sur place, borné à `COTE_COPIE`.
         if let (Some(image), Some(dossier)) = (copie.image_seule(), dossier) {
-            if self.page.is_some() {
+            if self.page.is_some() || self.gestes_d_images_branches() {
                 self.action_image = Some(image_vue::ActionImage::Copier(image.clone()));
                 return;
             }
@@ -2582,6 +2658,27 @@ impl Redaction {
             self.confirmation = Some(evenement.clone());
             return false;
         }
+        // Notes rapides (FR-136) : une sélection qui ne prend, en fait de lignes atomiques, que
+        // des images s'efface comme du texte, en une étape (Ctrl+Z la rend) ; tableaux et blocs
+        // inconnus ne s'y effacent toujours pas (FR-038). Couper n'emporte l'image que si elle
+        // est seule (elle part alors comme image ; mêlée à du texte, seul le texte se copierait).
+        // Ctrl+Maj+X (Barré) arrive aussi en `Cut` : il n'efface rien, comme en vue complète.
+        if self.page.is_none()
+            && efface_la_selection(evenement, self.preedition.is_empty())
+            && !(matches!(evenement, Event::Cut) && ui.input(|i| i.modifiers.command && i.modifiers.shift))
+            && self.edition.selection_atomique()
+            && (!matches!(evenement, Event::Cut) || self.edition.copie().image_seule().is_some())
+            && self
+                .edition
+                .atomiques_pris()
+                .iter()
+                .all(|&n| self.image_de(n).is_some())
+        {
+            self.edition.enregistrer(Self::millisecondes(ui), false);
+            self.supprimer_confirme(ui.ctx(), evenement, note.map(|n| n.dossier), theme);
+            self.edition.enregistrer(Self::millisecondes(ui), false);
+            return true;
+        }
         match evenement {
             // Lettres, accents, AltGr et touches mortes arrivent ici déjà composés.
             Event::Text(texte) if !texte.chars().any(char::is_control) => {
@@ -2590,7 +2687,10 @@ impl Redaction {
             Event::Paste(texte) => {
                 // Vue complète : le HTML de Word ou d'une page web garde sa mise en forme
                 // (FR-059), sauf Ctrl+Maj+V / « Coller sans mise en forme ».
-                let brut = std::mem::take(&mut self.coller_brut) || ui.input(|i| i.modifiers.shift);
+                // Dans un bloc de code, tout collage est du texte brut (FR-139).
+                let brut = std::mem::take(&mut self.coller_brut)
+                    || ui.input(|i| i.modifiers.shift)
+                    || self.edition.dans_le_code();
                 // Une grille (texte tabulé) collée hors d'un tableau devient un tableau (FR-062).
                 if !brut && self.coller_un_tableau(texte) {
                     self.x_voulu = None;
@@ -2603,6 +2703,15 @@ impl Redaction {
                     Some(collage) => self.edition.inserer_mis_en_forme(&collage),
                     None => self.edition.inserer(texte),
                 }
+            }
+            // Ctrl+Maj+C (Bloc de code, FR-139) arrive en `Copy` : egui-winit prend tout Ctrl+C
+            // pour copier.
+            Event::Copy if ui.input(|i| i.modifiers.command && i.modifiers.shift) => {
+                self.agir(
+                    ui.ctx(),
+                    barre::Action::Style(menu_styles::Style::BlocDeCode),
+                    ui.input(|i| i.time),
+                );
             }
             Event::Copy => {
                 self.copier(ui.ctx(), note.map(|n| n.dossier), theme);
@@ -2684,6 +2793,8 @@ impl Redaction {
             Key::Enter => e.entree(),
             Key::Backspace => e.retour_arriere(),
             Key::Delete => e.supprimer_apres(),
+            // Dans un bloc de code, Tab met quatre espaces (FR-139).
+            Key::Tab if !m.ctrl && e.dans_le_code() => e.inserer("    "),
             Key::Tab if !m.ctrl => e.inserer("\t"),
             Key::ArrowLeft => e.gauche(m.shift, ctrl),
             Key::ArrowRight => e.droite(m.shift, ctrl),
@@ -2746,6 +2857,12 @@ impl Redaction {
             }
             Key::F if ctrl && !m.shift => {
                 self.agir(ui.ctx(), barre::Action::Rechercher, ui.input(|i| i.time))
+            }
+            // Menu « Styles » (FR-139).
+            _ if menu_styles::raccourci(touche, m).is_some() => {
+                if let Some(style) = menu_styles::raccourci(touche, m) {
+                    self.agir(ui.ctx(), barre::Action::Style(style), ui.input(|i| i.time));
+                }
             }
             Key::H if ctrl && !m.shift => self.agir(ui.ctx(), barre::Action::Remplacer, ui.input(|i| i.time)),
             Key::G if ctrl && !m.shift => {
@@ -2862,3 +2979,5 @@ mod tests;
 mod tests_caracteres;
 #[cfg(test)]
 mod tests_saisie;
+#[cfg(test)]
+mod tests_styles;

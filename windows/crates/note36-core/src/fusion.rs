@@ -43,7 +43,8 @@ pub enum RaisonBloc {
     SupprimeContreModifie(Cote),
     /// Image, bloc de type inconnu ou type de bloc changé différemment des deux côtés.
     ModifieDesDeuxCotes,
-    /// Alignement, champs inconnus ou en-tête de tableau changés différemment des deux côtés.
+    /// Alignement, style de paragraphe, champs inconnus ou en-tête de tableau changés
+    /// différemment des deux côtés.
     Proprietes,
     /// Tableau dont les colonnes ou des groupes de lignes de tailles différentes ont changé des
     /// deux côtés.
@@ -260,14 +261,18 @@ fn fusionner_bloc(
         return tout_le_bloc(points, RaisonBloc::ModifieDesDeuxCotes);
     };
     let alignement = trois_voies(base.map(|b| &b.alignement), &telephone.alignement, &pc.alignement);
+    // Style de paragraphe (chapeau, bloc de code, D-061) : comme l'alignement. Android 1.26 le
+    // garde en champ inconnu, relu ici dans `style` des deux côtés.
+    let style = trois_voies(base.map(|b| &b.style), &telephone.style, &pc.style);
     let extra = trois_voies(base.map(|b| &b.extra), &telephone.extra, &pc.extra);
-    let (Some(alignement), Some(extra)) = (alignement, extra) else {
+    let (Some(alignement), Some(style), Some(extra)) = (alignement, style, extra) else {
         return tout_le_bloc(points, RaisonBloc::Proprietes);
     };
     let modele = Block {
         id: pc.id.clone(),
         genre: genre.clone(),
         alignement,
+        style,
         extra,
         ..Block::default()
     };

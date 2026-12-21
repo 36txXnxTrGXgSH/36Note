@@ -7,6 +7,15 @@ use note36_core::lignes::{Document, GenreLigne, Position};
 use note36_core::modele::{Alignement, Block, BlockType, ImageRef, StyleSpan, TableData, nouvel_id};
 use note36_core::styles::{Attribut, Changement};
 
+// Menu clic droit (FR-137) : casse, lignes, case à cocher, Markdown.
+mod operations;
+pub mod textes;
+
+pub use operations::EtatCase;
+
+// Menu « Styles » (FR-139) : état des entrées et application d'un style.
+mod styles;
+
 /// Ce que donne « Copier » (FR-038 : rien d'une ligne atomique ne se perd).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Copie {
@@ -362,6 +371,13 @@ impl Edition {
         let texte = normaliser_fins_de_ligne(texte);
         self.supprimer_selection();
         if texte.is_empty() {
+            return;
+        }
+        // Dans un bloc de code (FR-139), le texte entre tel quel : ses lignes, même vides,
+        // restent dans le bloc.
+        if self.dans_le_code() {
+            self.curseur = self.doc.inserer(self.curseur, &texte);
+            self.modifie();
             return;
         }
         // Une suite de lignes passe par Entrée pour suivre les règles des listes et des titres.
@@ -857,6 +873,11 @@ impl Edition {
         if texte.is_empty() {
             return;
         }
+        // Un collage dans un bloc de code y est du texte brut (FR-139).
+        if self.dans_le_code() {
+            self.inserer(&texte);
+            return;
+        }
         // Début de chaque ligne collée, et ses bornes en caractères dans le texte collé.
         let mut lignes: Vec<(Position, usize, usize)> = Vec::new();
         let mut depart = 0;
@@ -911,6 +932,12 @@ impl Edition {
                 self.doc.basculer_liste(premiere, derniere, bloc);
             }
             i = j;
+        }
+        // Styles de paragraphe collés (chapeau, bloc de code, FR-139), ligne par ligne.
+        for (k, style) in collage.styles.iter().enumerate() {
+            if let (Some(style), Some(&(debut, _, _))) = (style, lignes.get(k)) {
+                self.doc.definir_style(debut.ligne, debut.ligne, Some(style));
+            }
         }
         self.modifie();
     }

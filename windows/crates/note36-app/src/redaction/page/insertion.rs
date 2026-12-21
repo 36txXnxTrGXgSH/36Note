@@ -1,4 +1,7 @@
-//! Images de la page (FR-063, FR-064) : d'où elles viennent et comment elles sont écrites.
+//! Images de la page (FR-063, FR-064) et des notes rapides (FR-136) : d'où elles viennent et
+//! comment elles sont écrites. [`InsertionImages`] fait tout le travail pour une zone de
+//! rédaction ; son propriétaire (l'éditeur de page, ou un onglet de note rapide :
+//! `onglets::images_rapides`) l'appelle à chaque image et fait exécuter ses écritures.
 //!
 //! - **Sources** (bouton Image du ruban → sélecteur de fichiers ; Ctrl+V ou « Coller » quand le
 //!   presse-papiers porte une image ou des fichiers et pas de texte ; fichiers déposés sur la
@@ -18,6 +21,8 @@
 //!   dans l'historique, suit le fichier (`Edition::suivre_fichier_image`), sans étape
 //!   d'annulation.
 //! - Un échec s'affiche quelques secondes dans un bandeau.
+//! - « Coller » d'un menu de la zone (FR-137) : `Redaction::demander_collage_image`, pris ici à
+//!   l'image suivante.
 
 use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -25,10 +30,11 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
-use egui::{Event, Key, Ui};
+use egui::{Event, Key, Rect, Ui};
 use note36_core::modele::ImageRef;
 
 use super::EditeurPage;
+use crate::redaction::Redaction;
 use crate::redaction::image_page::{self, ImagePreparee, RefusImage};
 use crate::redaction::image_vue::ActionImage;
 
@@ -85,8 +91,8 @@ impl Drop for Fin {
     }
 }
 
-/// Images de la page en préparation, prêtes ou en cours d'écriture.
-pub struct ImagesPage {
+/// Images d'une zone de rédaction en préparation, prêtes ou en cours d'écriture.
+pub struct InsertionImages {
     envoi: Sender<Message>,
     reception: Receiver<Message>,
     /// Fils de préparation en cours.
@@ -102,10 +108,10 @@ pub struct ImagesPage {
     pub lances: usize,
 }
 
-impl Default for ImagesPage {
+impl Default for InsertionImages {
     fn default() -> Self {
         let (envoi, reception) = mpsc::channel();
-        ImagesPage {
+        InsertionImages {
             envoi,
             reception,
             en_preparation: 0,
@@ -160,11 +166,21 @@ fn contenu_du_presse_papiers() -> Option<PressePapiers> {
         .map(PressePapiers::Fichiers)
 }
 
+/// Titre de la boîte « Enregistrer l'image sous… » ; pour une note protégée, il dit que le
+/// fichier sera en clair (revue de FR-137).
+fn titre_enregistrement(protegee: bool) -> &'static str {
+    if protegee {
+        "Enregistrer l’image sous (note protégée\u{a0}: fichier en clair, lisible sans mot de passe)"
+    } else {
+        "Enregistrer l’image sous"
+    }
+}
+
 /// Chemin choisi pour « Enregistrer l'image sous… ».
 #[cfg(not(test))]
-fn choisir_destination(extension: &'static str) -> Option<PathBuf> {
+fn choisir_destination(extension: &'static str, protegee: bool) -> Option<PathBuf> {
     crate::dialogues::boite()
-        .set_title("Enregistrer l’image sous")
+        .set_title(titre_enregistrement(protegee))
         .set_file_name(format!("image.{extension}"))
         .add_filter("Image", &[extension])
         .save_file()
@@ -177,6 +193,14 @@ thread_local! {
     pub static FAUX_PRESSE_IMAGE: std::cell::RefCell<Option<PressePapiers>> =
         const { std::cell::RefCell::new(None) };
     pub static FAUSSE_DESTINATION: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+    /// Titre qu'aurait eu la boîte « Enregistrer l'image sous » (revue de FR-137).
+    pub static DERNIER_TITRE: std::cell::RefCell<Option<&'static str>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Simule le presse-papiers du prochain collage d'image (essais, jamais le vrai).
+#[cfg(test)]
+pub fn simuler_presse_papiers(contenu: Option<PressePapiers>) {
+    FAUX_PRESSE_IMAGE.with(|f| *f.borrow_mut() = contenu);
 }
 
 #[cfg(test)]
@@ -190,7 +214,8 @@ fn contenu_du_presse_papiers() -> Option<PressePapiers> {
 }
 
 #[cfg(test)]
-fn choisir_destination(_extension: &'static str) -> Option<PathBuf> {
+fn choisir_destination(_extension: &'static str, protegee: bool) -> Option<PathBuf> {
+    DERNIER_TITRE.with(|t| *t.borrow_mut() = Some(titre_enregistrement(protegee)));
     FAUSSE_DESTINATION.with(|f| f.borrow_mut().take())
 }
 
@@ -215,18 +240,16 @@ fn preparer_fichiers(chemins: &[PathBuf], envoi: &Sender<Message>) {
     }
 }
 
-// Branché avec l'éditeur de page par la vue complète (FR-055).
-#[allow(dead_code)]
-impl EditeurPage {
+impl InsertionImages {
     /// Lance `travail` hors du fil d'interface (sur place dans les tests) ; il envoie ses
     /// images puis `Fin`.
     fn lancer(&mut self, ctx: &egui::Context, travail: impl FnOnce(&Sender<Message>) + Send + 'static) {
-        self.images.en_preparation += 1;
+        self.en_preparation += 1;
         #[cfg(test)]
         {
-            self.images.lances += 1;
+            self.lances += 1;
         }
-        let envoi = self.images.envoi.clone();
+        let envoi = self.envoi.clone();
         let fin = Fin(envoi.clone(), ctx.clone());
         let corps = move || {
             let _fin = fin;
@@ -238,7 +261,7 @@ impl EditeurPage {
                 .name("36note-image".into())
                 .spawn(corps);
             if lance.is_err() {
-                self.images.en_preparation -= 1;
+                self.en_preparation -= 1;
                 self.signaler(&RefusImage::Fichier("fil de préparation impossible".into()));
             }
         }
@@ -247,13 +270,13 @@ impl EditeurPage {
     }
 
     /// Bouton Image du ruban : sélecteur de fichiers (plusieurs à la fois).
-    pub(super) fn choisir_images(&mut self, ctx: &egui::Context) {
+    pub fn choisir(&mut self, ctx: &egui::Context) {
         self.lancer(ctx, |envoi| preparer_fichiers(&choisir_fichiers(), envoi));
     }
 
     /// Ctrl+V ou « Coller » : une image ou des fichiers du presse-papiers, s'il n'y a pas de
     /// texte (le texte, lui, est collé par la zone d'écriture).
-    pub(super) fn coller_image(&mut self, ctx: &egui::Context) {
+    pub fn coller(&mut self, ctx: &egui::Context) {
         self.lancer(ctx, |envoi| match contenu_du_presse_papiers() {
             Some(PressePapiers::Image(png)) => {
                 let message = match png.and_then(|png| image_page::preparer(&png)) {
@@ -267,25 +290,22 @@ impl EditeurPage {
         });
     }
 
-    /// Fichiers déposés sur la page.
-    pub(super) fn deposer(&mut self, ctx: &egui::Context, chemins: Vec<PathBuf>) {
+    /// Fichiers déposés sur la zone.
+    pub fn deposer(&mut self, ctx: &egui::Context, chemins: Vec<PathBuf>) {
         if !chemins.is_empty() {
             self.lancer(ctx, move |envoi| preparer_fichiers(&chemins, envoi));
         }
     }
 
-    /// Sources d'images de l'image egui en cours (avant la zone d'écriture) : Ctrl+V relâché
-    /// quand la zone a le focus, fichiers déposés sur `page`. Rend vrai si des fichiers sont
-    /// survolés (la page l'indique).
-    pub(super) fn sources_d_images(&mut self, ui: &Ui, page: egui::Rect) -> bool {
-        if !self.images_possibles {
-            return false;
-        }
+    /// Sources d'images de l'image egui en cours : Ctrl+V relâché quand `redaction` a le focus,
+    /// « Coller » demandé par un menu de la zone, fichiers déposés sur `cadre`. Rend vrai si des
+    /// fichiers sont survolés (la zone l'indique).
+    pub fn sources(&mut self, ui: &Ui, cadre: Rect, redaction: &mut Redaction) -> bool {
         let (coller, deposes, survoles) = ui.input(|i| {
             let coller = i.events.iter().any(|e| {
                 matches!(e, Event::Key { key: Key::V, pressed: false, modifiers, .. } if modifiers.command && !modifiers.shift)
             });
-            let dedans = i.pointer.hover_pos().is_none_or(|p| page.contains(p));
+            let dedans = i.pointer.hover_pos().is_none_or(|p| cadre.contains(p));
             let deposes: Vec<PathBuf> = if dedans {
                 i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect()
             } else {
@@ -293,16 +313,28 @@ impl EditeurPage {
             };
             (coller, deposes, !i.raw.hovered_files.is_empty())
         });
-        if coller && self.redaction.a_le_focus() {
-            self.coller_image(ui.ctx());
+        let demande = redaction.prendre_collage_image();
+        if (coller && redaction.a_le_focus()) || demande {
+            self.coller(ui.ctx());
         }
         self.deposer(ui.ctx(), deposes);
         survoles
     }
 
-    /// Gestes de la zone sur une image (menu contextuel) qui demandent le disque.
-    pub(super) fn gestes_d_images(&mut self, ctx: &egui::Context, dossier: &Path) {
-        match self.redaction.prendre_action_image() {
+    /// Gestes de la zone sur une image (menus, Ctrl+C) qui demandent le disque. Sans fil
+    /// d'écriture pour les images (`ecritures` faux), la rotation est refusée.
+    pub fn gestes(
+        &mut self,
+        ctx: &egui::Context,
+        dossier: &Path,
+        redaction: &mut Redaction,
+        ecritures: bool,
+    ) {
+        // La zone sait désormais qu'un propriétaire traite ses gestes (copie hors du fil
+        // d'interface, FR-117).
+        redaction.brancher_gestes_d_images();
+        let protegee = redaction.note_protegee();
+        match redaction.prendre_action_image() {
             Some(ActionImage::Copier(reference)) => {
                 // Lecture, déchiffrement et décodage sur un fil à part : une grande image ne
                 // fige pas l'interface (FR-117).
@@ -321,7 +353,7 @@ impl EditeurPage {
             Some(ActionImage::Enregistrer(reference)) => {
                 let dossier = dossier.to_path_buf();
                 self.lancer(ctx, move |envoi| {
-                    let Some(chemin) = choisir_destination(extension(&reference.mime)) else {
+                    let Some(chemin) = choisir_destination(extension(&reference.mime), protegee) else {
                         return;
                     };
                     let issue = note36_core::images::lire(&dossier, &reference)
@@ -337,70 +369,66 @@ impl EditeurPage {
             }
             // Sans fil d'écriture pour les images (insertion non branchée), la rotation
             // resterait en file pour toujours et la page « non écrite » (revue de FR-064).
-            Some(ActionImage::Pivoter(..)) if !self.images_possibles => {
+            Some(ActionImage::Pivoter(..)) if !ecritures => {
                 self.signaler(&RefusImage::Indisponible);
             }
             Some(ActionImage::Pivoter(reference, quarts)) => {
-                self.images
-                    .file
-                    .push_back(TravailImage::Pivoter { reference, quarts });
+                self.file.push_back(TravailImage::Pivoter { reference, quarts });
             }
             None => {}
         }
-        self.relever_images();
-        if let Some(pixels) = self.images.a_copier.take() {
+        self.relever();
+        if let Some(pixels) = self.a_copier.take() {
             ctx.copy_image(pixels);
         }
     }
 
     /// Relève ce que les fils de préparation ont rendu.
-    fn relever_images(&mut self) {
-        while let Ok(message) = self.images.reception.try_recv() {
+    fn relever(&mut self) {
+        while let Ok(message) = self.reception.try_recv() {
             match message {
-                Message::Prete(image) => self.images.file.push_back(TravailImage::Poser(image)),
+                Message::Prete(image) => self.file.push_back(TravailImage::Poser(image)),
                 Message::Refus(refus) => self.signaler(&refus),
-                Message::Copie(pixels) => self.images.a_copier = Some(pixels),
-                Message::Fin => self.images.en_preparation = self.images.en_preparation.saturating_sub(1),
+                Message::Copie(pixels) => self.a_copier = Some(pixels),
+                Message::Fin => self.en_preparation = self.en_preparation.saturating_sub(1),
             }
         }
     }
 
     fn signaler(&mut self, refus: &RefusImage) {
-        self.images.avis = Some((refus.message(), Instant::now()));
+        self.avis = Some((refus.message(), Instant::now()));
     }
 
     /// Message d'image à montrer (bandeau), s'il est récent.
-    pub(super) fn avis_image(&self) -> Option<&str> {
-        self.images
-            .avis
+    pub fn avis(&self) -> Option<&str> {
+        self.avis
             .as_ref()
             .filter(|(_, t)| t.elapsed() < DUREE_AVIS_IMAGE)
             .map(|(m, _)| m.as_str())
     }
 
     /// Des images sont-elles en préparation ou à écrire ?
-    pub fn images_en_attente(&self) -> bool {
-        self.images.en_preparation > 0 || !self.images.file.is_empty() || self.images.en_vol.is_some()
+    pub fn en_attente(&self) -> bool {
+        self.en_preparation > 0 || !self.file.is_empty() || self.en_vol.is_some()
     }
 
-    /// Écriture d'image à faire, une à la fois ; elle est « en vol » jusqu'à
-    /// [`EditeurPage::image_faite`].
-    pub fn a_poser_image(&mut self) -> Option<DemandeImage> {
-        self.relever_images();
-        if self.images.en_vol.is_some() {
+    /// Écriture d'image à faire pour la note ou la page `id`, une à la fois ; elle est « en
+    /// vol » jusqu'à [`InsertionImages::faite`].
+    pub fn a_poser(&mut self, id: &str, redaction: &Redaction) -> Option<DemandeImage> {
+        self.relever();
+        if self.en_vol.is_some() {
             return None;
         }
         let travail = loop {
-            match self.images.file.pop_front()? {
+            match self.file.pop_front()? {
                 // FR-117 : la rotation part de la référence **actuelle** (une rotation
                 // précédente l'a déjà mise à jour) ; bloc supprimé entre-temps → rien n'est
                 // tourné, aucun fichier tourné sans sa référence.
                 TravailImage::Pivoter { reference, quarts } => {
-                    let actuelle = self
-                        .redaction
+                    let actuelle = redaction
                         .edition
                         .ligne_de_l_image(&reference.id)
-                        .and_then(|n| self.redaction.image_de(n).cloned());
+                        .and_then(|n| redaction.image_de(n).cloned());
                     if let Some(reference) = actuelle {
                         break TravailImage::Pivoter { reference, quarts };
                     }
@@ -408,46 +436,139 @@ impl EditeurPage {
                 travail => break travail,
             }
         };
-        self.images.en_vol = Some(travail.clone());
+        self.en_vol = Some(travail.clone());
         Some(DemandeImage {
-            page: self.id.clone(),
+            page: id.to_owned(),
             travail,
         })
     }
 
-    /// Issue d'une écriture demandée par [`EditeurPage::a_poser_image`] : la nouvelle image est
-    /// posée après le bloc du curseur (une étape d'annulation), la rotation met la référence à
-    /// jour ; un échec s'affiche.
-    pub fn image_faite(&mut self, issue: Result<ImageRef, RefusImage>) {
-        let Some(travail) = self.images.en_vol.take() else {
+    /// Issue d'une écriture demandée par [`InsertionImages::a_poser`] : la nouvelle image est
+    /// posée après le bloc du curseur, à sa taille d'origine (une étape d'annulation, FR-138), la
+    /// rotation met la référence à jour ; un échec s'affiche.
+    pub fn faite(&mut self, redaction: &mut Redaction, issue: Result<ImageRef, RefusImage>) {
+        let Some(travail) = self.en_vol.take() else {
             return;
         };
         let ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_millis() as u64);
-        let edition = &mut self.redaction.edition;
         match (travail, issue) {
+            // FR-138 : une image insérée sur le PC arrive à sa taille d'origine.
             (TravailImage::Poser(_), Ok(reference)) => {
-                edition.inserer_image(reference);
-                edition.enregistrer(ms, false);
+                redaction.poser_image_neuve(reference);
+                redaction.edition.enregistrer(ms, false);
             }
             // Le fichier est tourné : chaque référence à l'image le suit, dans la page et dans
             // l'historique, sans étape d'annulation (FR-117) ; un bloc supprimé pendant la
             // rotation revient à jour si on annule sa suppression.
             (TravailImage::Pivoter { .. }, Ok(reference)) => {
-                edition.suivre_fichier_image(&reference);
+                redaction.edition.suivre_fichier_image(&reference);
             }
             (_, Err(refus)) => self.signaler(&refus),
         }
     }
 
+    /// Fait sur place les écritures en attente (propriétaire sans fil d'écriture, essais) ;
+    /// vrai s'il n'en reste aucune.
+    pub fn poser_sur_place(&mut self, id: &str, redaction: &mut Redaction, dossier: &Path) -> bool {
+        while let Some(demande) = self.a_poser(id, redaction) {
+            let issue = demande.executer(dossier);
+            self.faite(redaction, issue);
+        }
+        !self.en_attente()
+    }
+}
+
+// Branché avec l'éditeur de page par la vue complète (FR-055).
+#[allow(dead_code)]
+impl EditeurPage {
+    /// Bouton Image du ruban : sélecteur de fichiers (plusieurs à la fois).
+    pub(super) fn choisir_images(&mut self, ctx: &egui::Context) {
+        self.images.choisir(ctx);
+    }
+
+    /// Ctrl+V ou « Coller » : une image ou des fichiers du presse-papiers, s'il n'y a pas de
+    /// texte (le texte, lui, est collé par la zone d'écriture).
+    pub(super) fn coller_image(&mut self, ctx: &egui::Context) {
+        self.images.coller(ctx);
+    }
+
+    /// Fichiers déposés sur la page.
+    pub(super) fn deposer(&mut self, ctx: &egui::Context, chemins: Vec<PathBuf>) {
+        self.images.deposer(ctx, chemins);
+    }
+
+    /// Sources d'images de l'image egui en cours (avant la zone d'écriture) : Ctrl+V relâché
+    /// quand la zone a le focus, fichiers déposés sur `page`. Rend vrai si des fichiers sont
+    /// survolés (la page l'indique).
+    pub(super) fn sources_d_images(&mut self, ui: &Ui, page: egui::Rect) -> bool {
+        if !self.images_possibles {
+            // « Coller » d'un menu : rien à coller ici, la demande ne traîne pas.
+            self.redaction.prendre_collage_image();
+            return false;
+        }
+        self.images.sources(ui, page, &mut self.redaction)
+    }
+
+    /// Gestes de la zone sur une image (menu contextuel) qui demandent le disque.
+    pub(super) fn gestes_d_images(&mut self, ctx: &egui::Context, dossier: &Path) {
+        self.images
+            .gestes(ctx, dossier, &mut self.redaction, self.images_possibles);
+    }
+
+    /// Message d'image à montrer (bandeau), s'il est récent.
+    pub(super) fn avis_image(&self) -> Option<&str> {
+        self.images.avis()
+    }
+
+    /// Des images sont-elles en préparation ou à écrire ?
+    pub fn images_en_attente(&self) -> bool {
+        self.images.en_attente()
+    }
+
+    /// Écriture d'image à faire, une à la fois ; elle est « en vol » jusqu'à
+    /// [`EditeurPage::image_faite`].
+    pub fn a_poser_image(&mut self) -> Option<DemandeImage> {
+        self.images.a_poser(&self.id, &self.redaction)
+    }
+
+    /// Issue d'une écriture demandée par [`EditeurPage::a_poser_image`] (voir
+    /// [`InsertionImages::faite`]).
+    pub fn image_faite(&mut self, issue: Result<ImageRef, RefusImage>) {
+        self.images.faite(&mut self.redaction, issue);
+    }
+
     /// Fait sur place les écritures d'images en attente (propriétaire sans fil d'écriture,
     /// essais) ; vrai s'il n'en reste aucune.
     pub fn poser_images_sur_place(&mut self, dossier: &Path) -> bool {
-        while let Some(demande) = self.a_poser_image() {
-            let issue = demande.executer(dossier);
-            self.image_faite(issue);
+        self.images
+            .poser_sur_place(&self.id, &mut self.redaction, dossier)
+    }
+}
+
+#[cfg(test)]
+mod tests_revue {
+    use super::*;
+
+    /// Revue de FR-137 : la boîte « Enregistrer l'image sous » d'une note protégée dit que le
+    /// fichier sera en clair (rien n'est écrit ici : aucune destination choisie).
+    #[test]
+    fn la_boite_d_une_note_protegee_previent() {
+        let ctx = egui::Context::default();
+        for protegee in [false, true] {
+            let mut r = Redaction::new(note36_core::lignes::Document::depuis_blocs(Vec::new()));
+            r.signaler_note_protegee(protegee);
+            r.action_image = Some(ActionImage::Enregistrer(note36_core::modele::ImageRef::nouvelle(
+                "img-inventee",
+                "",
+            )));
+            DERNIER_TITRE.with(|t| *t.borrow_mut() = None);
+            InsertionImages::default().gestes(&ctx, Path::new("."), &mut r, true);
+            let titre = DERNIER_TITRE
+                .with(|t| t.borrow_mut().take())
+                .unwrap_or_else(|| panic!("boîte ouverte"));
+            assert_eq!(titre.contains("en clair"), protegee, "{titre}");
         }
-        !self.images_en_attente()
     }
 }

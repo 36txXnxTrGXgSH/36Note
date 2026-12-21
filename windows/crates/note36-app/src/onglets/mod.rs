@@ -32,6 +32,7 @@ pub mod echanges;
 pub mod ecrivain;
 pub mod enregistrement;
 pub mod glisser;
+pub mod images_rapides;
 pub mod modifications_ia;
 pub mod parametres;
 pub mod protection;

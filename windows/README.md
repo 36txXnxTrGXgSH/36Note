@@ -10,7 +10,7 @@ plus récent.
 
 > 🇫🇷 Application en français uniquement. 🤖 Entièrement réalisée avec Claude.
 
-**Version 0.1.3 du 21 décembre 2026.** L'avancement est suivi dans [`backlog/`](backlog/)
+**Version 0.1.4 du 21 décembre 2026.** L'avancement est suivi dans [`backlog/`](backlog/)
 (une fiche par fonction) ; les choix sont consignés dans [`docs/DECISIONS.md`](docs/DECISIONS.md),
 les versions dans [`CHANGELOG.md`](CHANGELOG.md).
 
@@ -30,6 +30,8 @@ retrouve sa taille, sa place et son thème de couleurs.
   date ; épinglées en tête ; 29 couleurs. Ordre et couleurs sont partagés avec le téléphone.
 - **Éditeur façon Word**, avec un ruban : gras, italique, souligné, barré, indice et exposant,
   couleur du texte et surligneur, tailles, titres, listes à puces et numérotées, alignements,
+  menu « Styles » (code en ligne, machine à écrire, majuscules, chapeau, bloc de code ; aussi
+  dans les notes rapides),
   liens cliquables, tableaux (cellules mises en forme d'un coup, ligne d'en-tête, tri par colonne,
   copier-coller de grilles), images (bouton Image, Ctrl+V ou glisser-déposer ; agrandies ou
   rétrécies aux poignées, déplacées à la souris dans le texte, rotation, alignement).
@@ -74,12 +76,12 @@ retrouve sa taille, sa place et son thème de couleurs.
 
 ## Télécharger
 
-Dans la page de version **`windows-v0.1.3`** de ce dépôt (rubrique *Releases*), deux fichiers,
+Dans la page de version **`windows-v0.1.4`** de ce dépôt (rubrique *Releases*), deux fichiers,
 au choix :
 
-- **`36Note-Setup-0.1.3.exe`** : l'installeur, conseillé. Un seul fichier qui pose 36Note
+- **`36Note-Setup-0.1.4.exe`** : l'installeur, conseillé. Un seul fichier qui pose 36Note
   pour votre compte Windows.
-- **`36Note-Portable-0.1.3.exe`** : la version portable, sans installation, à poser où vous
+- **`36Note-Portable-0.1.4.exe`** : la version portable, sans installation, à poser où vous
   voulez (clé USB).
 
 `SHA256SUMS.txt`, à côté, donne leurs empreintes SHA-256. Il n'y a plus d'archive zip (la
@@ -87,19 +89,19 @@ version 0.1.0 était livrée en archive avec `installer.bat`).
 
 ## Installer
 
-Lancez `36Note-Setup-0.1.3.exe` : une petite fenêtre montre le dossier d'installation, une case
+Lancez `36Note-Setup-0.1.4.exe` : une petite fenêtre montre le dossier d'installation, une case
 « Raccourci sur le bureau » (cochée), « Installer », puis « Lancer 36Note ». Aucun droit
 d'administrateur, rien de téléchargé.
 
 - Les programmes vont dans `%LOCALAPPDATA%\Programs\36Note` ; les raccourcis « 36Note » (vue
   complète) et « 36Note Rapide » (notes rapides) apparaissent dans le menu Démarrer, et sur le
-  bureau si la case est cochée. Sans fenêtre : `36Note-Setup-0.1.3.exe --silencieux
+  bureau si la case est cochée. Sans fenêtre : `36Note-Setup-0.1.4.exe --silencieux
   [--sans-bureau]`.
 - **Mettre à jour** : fermez 36Note (et le client IA qui utilise le connecteur), puis lancez le
   `36Note-Setup-<version>.exe` de la nouvelle version, par-dessus l'ancienne. Tant que l'un
   d'eux tourne, la mise à jour est refusée et rien n'est changé ; sinon les programmes sont
   remplacés d'un coup.
-- **Installé avec l'archive de la version 0.1.0 ?** Lancez simplement `36Note-Setup-0.1.3.exe` :
+- **Installé avec l'archive de la version 0.1.0 ?** Lancez simplement `36Note-Setup-0.1.4.exe` :
   il reprend l'installation faite par `installer.bat` (même dossier), remplace les programmes,
   les raccourcis et l'entrée « Applications installées », et retire les anciens scripts
   (`desinstaller.ps1`, `commun.ps1`). Si vous gardiez l'archive décompressée dans un dossier à
@@ -121,7 +123,7 @@ Le détail est dans le `LISEZ-MOI.txt` posé avec les programmes
 
 ## Version portable
 
-`36Note-Portable-0.1.3.exe` est un seul fichier, sans installation : posez-le où vous voulez
+`36Note-Portable-0.1.4.exe` est un seul fichier, sans installation : posez-le où vous voulez
 (clé USB, dossier à vous) et lancez-le.
 
 - Notes, réglages et taille des fenêtres vont dans `36Note-donnees\` à côté de lui (créé au
@@ -141,9 +143,9 @@ Le détail est dans le `LISEZ-MOI.txt` posé avec les programmes
 
 36Note n'est **pas signé** : au premier lancement de l'un des deux `.exe`, Windows peut afficher
 « Windows a protégé votre ordinateur ». Cliquez sur « Informations complémentaires », puis
-« Exécuter quand même », si le fichier vient bien de la page de version `windows-v0.1.3` de ce
+« Exécuter quand même », si le fichier vient bien de la page de version `windows-v0.1.4` de ce
 dépôt ; vérifiez au besoin son empreinte avec `SHA256SUMS.txt`
-(`Get-FileHash .\36Note-Setup-0.1.3.exe` dans PowerShell).
+(`Get-FileHash .\36Note-Setup-0.1.4.exe` dans PowerShell).
 
 ## 36Note et NVIDIA App
 
@@ -205,6 +207,9 @@ Limites connues :
 | Ctrl+U / Ctrl+= / Ctrl+Maj+= | Souligné / indice / exposant (vue complète) |
 | Ctrl+L / Ctrl+E / Ctrl+R / Ctrl+J | Aligner à gauche / centrer / à droite / justifier (vue complète) |
 | Ctrl+K | Lien |
+| Ctrl+Maj+E / Ctrl+Maj+M / Ctrl+Maj+H | Code en ligne / machine à écrire / surligneur (menu « Styles ») |
+| Ctrl+Maj+, / Ctrl+Maj+U | Petit / majuscules (menu « Styles ») |
+| Ctrl+Maj+P / Ctrl+Maj+C / Ctrl+Espace | Chapeau / bloc de code / effacer les styles (menu « Styles ») |
 | Ctrl++ / Ctrl+− / Ctrl+0 | Zoom avant / arrière / 100 % (aussi Ctrl+molette, un cran à la fois, et le curseur de la barre d'état) |
 | Ctrl+Maj+K | Thème et couleurs |
 | Alt+F, Alt+M, Alt+A | Menus Fichier, Modifier, Affichage (notes rapides) |
@@ -292,6 +297,9 @@ d'agents dans [`docs/AGENTS.md`](docs/AGENTS.md). Les fichiers de 36Note Android
   Alt+F4, Ctrl+Q) attend toujours que tout soit écrit, ou demande quoi faire (D-033).
 - **Synchronisation avec le téléphone** : demande 36Note Android 1.26 ou plus récent. Le
   téléphone n'a pas de corbeille : le connecteur IA n'y propose pas la suppression.
+- **Touche Menu du clavier** : elle n'arrive pas à l'application (la bibliothèque de fenêtres
+  ne la transmet pas) ; **Maj+F10** ouvre le menu clic droit au curseur, comme partout sous
+  Windows (D-063).
 - **Pas de signature de code** : avertissement SmartScreen au premier lancement (voir
   « Avertissement SmartScreen »).
 - **Écritures de droite à gauche et mise en forme complexe** (arabe, hébreu, écritures

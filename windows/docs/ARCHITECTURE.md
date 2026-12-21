@@ -493,7 +493,8 @@ note36-installeur (binaire 36note-installeur, publié 36Note-Setup-<version>.exe
   vecteurs : autres blocs identiques en JSON, seules les bornes des portions recalées).
   `hors_rapide.rs` dit si une note porte une mise en forme non proposée ici (couleur,
   surligneur, souligné, `sizeStep`, `taillePt` hors titre, exposant / indice, alignement, cellules
-  mises en forme, image, bloc inconnu) → bandeau de 22 px « Cette note contient des mises en forme
+  mises en forme, légende d'une image, bloc inconnu ; une image seule n'en est plus depuis
+  FR-136) → bandeau de 22 px « Cette note contient des mises en forme
   de la vue complète. » + « Ouvrir dans la vue complète » (id de la note posé dans le contexte
   egui : `prendre_demande_vue_complete` fait basculer `app.rs` (FR-018), `note_pour_vue_complete`
   le garde pour la vue complète de M3) + croix peinte (masqué pour cette note jusqu'à la fermeture de
@@ -731,7 +732,8 @@ note36-installeur (binaire 36note-installeur, publié 36Note-Setup-<version>.exe
   décodé, redressé (`apply_orientation`), côté > 8 192 réduit, JPEG 92. Mémoire bornée
   d'après l'en-tête (`MEMOIRE_MAX`), panique du décodeur rattrapée. `pivoter` : PNG reste PNG,
   le reste JPEG 92 ; `reecrire_pivotee` réécrit le fichier sous le même id et la même clé
-  (`remplacer_chiffre`), dimensions échangées, `version` + 1. `page/insertion.rs` : sources
+  (`remplacer_chiffre`), dimensions échangées, `version` + 1. `page/insertion.rs`
+  (`InsertionImages`, la même pour les notes rapides depuis FR-136) : sources
   (bouton Image → `rfd` multi-sélection ; Ctrl+V relâché ou « Coller » quand le presse-papiers
   porte une image — PNG — ou des fichiers de l'Explorateur et pas de texte, egui n'émettant
   rien dans ce cas ; fichiers déposés sur la page, cadre d'accent au survol) préparées sur un
@@ -762,7 +764,7 @@ note36-installeur (binaire 36note-installeur, publié 36Note-Setup-<version>.exe
   (`ImageRef`), `ImageBlock.kt`, `assets/web/app.js` (`largeurCss`, `poigneesDAngle`),
   `WebApi.taillerImage`. Sens des champs, repris tel quel : `largeurPc` = largeur **propre au
   PC / navigateur** en pixels CSS (= points egui), 0 = automatique (l'image entière, jamais
-  au-delà de sa taille d'origine), bornée 48..4000 ; `largeurTelephone` = fraction de la largeur
+  au-delà de sa taille d'origine), bornée 48..8000 (D-062) ; `largeurTelephone` = fraction de la largeur
   de l'écran du téléphone, 0 = automatique ; `scale` = ancienne taille commune, plus lue depuis
   Android 1.22. Le PC n'écrit **que** `largeurPc` (Android : « chaque écran garde la sienne ») ;
   `scale` et `largeurTelephone` restent octet pour octet (test au vecteur `0.35` / `0.15`,
@@ -772,11 +774,12 @@ note36-installeur (binaire 36note-installeur, publié 36Note-Setup-<version>.exe
   bougé) ; cadre d'accent et six poignées (coins, côtés gauche et droit, zone sensible 14 pt).
   **Taille** : `largeur_tiree` (coin : projection du déplacement sur la diagonale, proportions
   gardées ; côté : l'horizontale ; image centrée : déplacement compté double), bornée à
-  [min(48, largeur du texte), largeur du texte] ; aperçu en mémoire (`GestesImage::largeur_apercu`
+  [min(48, max), max] avec max = `largeur_max_agrandie` (FR-138 : 4 × l'origine, au moins le
+  texte de la page) ; aperçu en mémoire (`GestesImage::largeur_apercu`
   lu par `taille_image`, référence montrée par `GestesImage::montree`) qui fait couler le texte
   en direct, pourcentage de la taille d'origine affiché ; `largeurPc` écrite au relâchement en
-  une étape ; Échap abandonne ; double-clic sur une poignée = automatique ↔ taille d'origine
-  (`bascule_double_clic`, comme `app.js`) ; Ctrl+Maj+→ / ← = ±10 % ; sous-menu « Taille de
+  une étape ; Échap abandonne ; double-clic sur l'image ou une poignée = taille d'origine, puis
+  automatique (`images::bascule_double_clic`, FR-138) ; Ctrl+Maj+→ / ← = ±10 % ; sous-menu « Taille de
   l'image » (Agrandir, Réduire, Taille d'origine, Taille automatique). **Déplacement** : glisser
   le corps de l'image ; le pointeur est suivi après la peinture des lignes
   (`suivre_gestes_image`, même image sortie de la vue), frontière désignée = moitié de la ligne
@@ -801,13 +804,42 @@ note36-installeur (binaire 36note-installeur, publié 36Note-Setup-<version>.exe
   mesure : texte + portions de taille, alignement, marque, fin de bloc). Seules les lignes
   visibles sont mises en page dans les deux modes (test `seules_les_lignes_visibles_sont_mises_en_page`,
   20 000 lignes).
+- **Menu clic droit** (FR-137, `redaction::menu_contextuel`) : un seul menu pour les notes
+  rapides et les pages de la vue complète (même widget). Ouvert au clic droit (au pointeur ;
+  une sélection reste, sinon le curseur va au point cliqué ; jamais de sélection au glisser du
+  bouton droit) ou par Maj+F10 (au curseur) ; `Popup` d'egui de genre menu, id `zone.with("menu-texte")`,
+  ancré par `PopupAnchor::Position` (la cible — lien, image — est gardée dans le contexte egui
+  à l'ouverture) ; Échap et un clic ailleurs le ferment ; tant qu'il est ouvert, la frappe ne
+  va pas au texte. Une cellule de tableau (FR-036) et une image de page (FR-064) gardent leur
+  menu. La touche Menu du clavier n'arrive pas à egui (egui-winit 0.32 ne traduit pas
+  `NamedKey::ContextMenu`) : Maj+F10 la remplace (D-063). Les actions déjà connues passent par `Redaction::agir` ; les
+  nouvelles (`redaction/edition/operations.rs`, textes purs dans `edition/textes.rs`) : casse
+  caractère par caractère, seulement à longueur UTF-16 égale (les portions restent exactes) ;
+  tri en ordre français (`tableaux::comparer_francais`, nombres selon leur valeur), doublons, lignes vides, inversion :
+  le contenu change de place, chaque ligne garde le type de son bloc, les lignes atomiques et
+  le titre d'une note rapide ne bougent pas ; case « ☐/☑ » ; ligne de séparation en tirets
+  cadratins « — » (le filet « ─ » manque à la police des pages, D-052) ; Markdown enrichi de la
+  plage visée. Note protégée : « Enregistrer l'image sous… » prévient que le fichier sera en
+  clair (infobulle et titre de la boîte, `Redaction::signaler_note_protegee`, posé par l'onglet
+  ou la page). Cœur : `Document::morceau` / `remplacer_morceaux`
+  (`lignes/contenus.rs`), qui réécrivent des lignes sans changer leur nombre. Chaque choix = une
+  étape d'annulation. « Rechercher dans toutes les notes » dépose sa requête dans le contexte
+  egui (`menu_contextuel::prendre_recherche_partout`), prise par la liste ▾ (`onglets::session`)
+  ou la recherche globale (`vue_complete::organisation`).
 
 ### `note36-app::images` — décodage et affichage des images (FR-037) — référence Android : `data/Models.kt` (`ImageRef`), `data/ImageStore.kt`
 - `taille.rs` : `taille_affichee(largeurPc, origine, Zone)` d'après `ImageRef.width`/`height`,
-  **avant** décodage (aucun sursaut). `largeurPc > 0` → cette largeur, bornée à la place ;
-  `0` → min(place, origine, 75 % de la hauteur de la zone × rapport), jamais agrandie ; mode
-  rapide : hauteur ≤ 50 % de la zone dans tous les cas. Un pixel d'image = un point logique
-  (comme un pixel CSS). Dimensions inconnues : 240 × 135 réservés.
+  **avant** décodage (aucun sursaut). **Taille d'origine** (FR-138, D-062) = un pixel de l'image
+  pour un pixel de l'écran (`Zone::pixels_par_point`). `largeurPc > 0` → cette largeur, **même
+  plus large que la page** (la zone défile de côté : `Redaction::largeur_images`), exactement
+  l'origine à moins d'un point près ; `0` → min(place, origine, 75 % de la hauteur de la zone ×
+  rapport — 50 % en mode rapide), jamais agrandie. Taille en pixels d'écran entiers, coin posé
+  sur un pixel entier. Dimensions inconnues : 240 × 135 réservés. Fonctions pour les menus
+  (FR-137) : `taille_origine(image, ppp)` (la `largeurPc` de l'origine, 0 si inconnue ou
+  < 48 points), `a_la_taille_d_origine`, `bascule_double_clic` (origine ↔ automatique),
+  `largeur_max_agrandie` (4 × l'origine, au moins la page, au plus 8 000) ; côté zone,
+  `Redaction::poser_image_neuve` (image insérée à sa taille d'origine) et
+  `Redaction::image_a_la_taille_d_origine(n, ms)` (une étape d'annulation).
 - `decodage.rs` : lecture + déchiffrement (`note36_core::images::lire`, FR-006) + décodage par
   une équipe de 2 fils (`Equipe`), jamais sur le fil d'interface. Format reconnu par sa
   signature (`type_conserve`) et **imposé** au décodeur : JPEG, PNG, GIF (première image),
@@ -894,6 +926,28 @@ note36-installeur (binaire 36note-installeur, publié 36Note-Setup-<version>.exe
   sauf « Fermer sans enregistrer » (`abandonner`).
 - Fermer un onglet modifié : `fermeture` + écriture immédiate ; l'onglet se ferme à la réponse,
   reste ouvert et au premier plan sur un échec ou un conflit.
+
+### `note36-app::onglets::images_rapides` — images des notes rapides (FR-136)
+- **Même chemin que la vue complète** : chaque onglet garde un `redaction::InsertionImages`
+  (`Contenu::images`, celle de `page/insertion.rs`) ; `images_rapides::afficher` l'appelle
+  autour de `Redaction::afficher_note` : `sources` (Ctrl+V relâché quand la zone a le focus,
+  « Coller » d'un menu ou du ruban via `Redaction::demander_collage_image`, fichiers déposés
+  sur la zone, cadre d'accent au survol), puis `gestes` (copie, enregistrement, rotation
+  demandés par la zone : `Redaction::brancher_gestes_d_images` fait passer Ctrl+C d'une image
+  seule par le fil de préparation, comme en page). Bandeau « Image : … » d'un refus.
+- **Écriture** : `SessionRapide::envoyer_images` (à chaque `enregistrer_notes_si_du`) envoie
+  `Demande::Image` au fil d'écriture de la session ; `Reponse::Image { page, issue }` →
+  `noter_image` → `InsertionImages::faite` : bloc IMAGE posé après la ligne du curseur, à sa
+  taille d'origine (`Redaction::poser_image_neuve`, FR-138), une étape d'annulation, puis la
+  note s'enregistre comme après une frappe. Onglet fermé ou reverrouillé entre-temps : rien
+  n'est posé. `en_attente` de la session attend aussi les images. Note protégée : la clé de
+  l'image n'est que dans le bloc, donc dans le contenu chiffré.
+- **Dans la zone** (`image_vue.rs`) : un clic sur l'image (lu sans widget, le clic droit reste
+  au menu de FR-137) sélectionne sa ligne, cadre d'accent ; Retour arrière, Suppr, Couper
+  (image seule) l'effacent en une étape (`Redaction::traiter` : les tableaux et blocs inconnus
+  restent protégés, FR-038) ; Ctrl+Z la rend. Ni poignées ni glisser en note rapide.
+- Tests : `onglets/images_rapides/tests.rs` (presse-papiers simulé par
+  `redaction::simuler_presse_papiers`, jamais le vrai).
 
 ### `note36-app::onglets::session` — onglets restaurés (FR-031)
 - `SessionRapide::ouvrir` rouvre `config.ongletsOuverts` dans l'ordre (ids disparus ignorés),
@@ -2320,3 +2374,35 @@ Protection par mot de passe : `setLock`, `removeLock`, `moveItem`, `unlock`, `re
   le sous-menu (`MENUS`, `MenuState::open_item`) ; AltGr (Ctrl+Alt) n'ouvre rien. Chaque bouton à
   icône a une infobulle (test `infobulle_sur_chaque_bouton_a_icone`) ; les pastilles de couleur
   portent le nom de leur teinte (`ruban::NOMS_TEINTES`).
+
+### Menu « Styles » (FR-139, D-061) — `note36-core::lignes`, `note36-app::redaction::menu_styles`
+- Format : `StyleSpan.code / mono / majuscules` (écrits seulement s'ils sont vrais) et
+  `Block.style` (`chapeau`, `code`, valeur future gardée) ; `Block::est_code`, `est_chapeau`.
+  `styles::Attribut::{Code, Mono, Majuscules}` (`Attribut::STYLES`, hors `TOUS` qui reste
+  l'ordre de Kotlin) : basculer, effacer et l'héritage à la frappe (`recaler`) valent pour eux.
+- `Document::definir_style` (lignes visées → bloc à part, comme `aligner` ; un bloc de code est
+  un paragraphe et rejoint ses voisins de code), `style_de_ligne`, `dans_le_code`. `couper`
+  garde le style. Entrée : dans un bloc de code, nouvelle ligne du bloc, et sur sa dernière ligne
+  vide on en sort (`entree_dans_le_code`) ; un chapeau se coupe comme un titre.
+- Édition (`redaction/edition/styles.rs`) : `etat_styles` (cases cochées), `appliquer_style`
+  (une étape d'annulation, posée par `Redaction::agir`) ; dans un bloc de code, `inserer`
+  entre le texte tel quel, Tab met quatre espaces, un collage est brut.
+- Menu (`menu_styles.rs`) : `Style`, `ENTREES` (libellé, raccourci), `EtatStyles`,
+  **`liste(ui, theme, &etat) -> Option<Style>`** à appeler dans un menu déjà ouvert — réutilisable
+  par le menu clic droit (FR-137) : le style choisi se demande par
+  `barre::demander_action(ctx, Action::Style(style))` (ou `Redaction::agir`) ; `bouton` dessine
+  « Styles » et son menu (barre du mode rapide, ruban). `raccourci(touche, modificateurs)` ;
+  Ctrl+Maj+C arrive en `Event::Copy` avec Maj (comme Ctrl+Maj+X Barré).
+- Rendu (`styles_texte.rs`, `mise_en_forme.rs`, `vue_page.rs`) : `Decor` (plages du code en
+  ligne, bande du bloc de code, chapeau) porté par `LigneMise` / `Affichee` et peint sous le
+  texte par `Redaction::peindre_styles` ; `fond_code` = fond d'édition teinté vers le texte, texte
+  ≥ 4,5:1 (27 thèmes × 2 modes, test). Mode rapide : rangées de 28 px pour un chapeau (cache des
+  rangées par `cle_rapide`, numéro au milieu de la première rangée), « Petit » plus petit sur la
+  même rangée. Page : chapeau 14 pt couleur secondaire, chasse fixe (`FontFamily::Monospace`)
+  pour code et machine à écrire, bloc de code sans retour à la ligne, coupé à sa bande, décalage
+  horizontal par bloc dans la mémoire egui (`defiler` : Maj+molette, suivi du curseur, via
+  `Affichee.retrait`). Majuscules : `majuscules_affichees`, caractère pour caractère.
+- Échanges : Markdown (core, `` `code` `` aussi dans l'export Android, clôtures ```` ``` ````,
+  import des deux) ; presse-papiers HTML (`<code>`, `<tt>`, `<small>`, `text-transform`,
+  `<pre><code>`, `<p class="lead">`, et leur import, `Collage.styles`) ; IA `mettre_en_forme`
+  (`code`, `mono`, `majuscules`, `style`). `hors_rapide` ignore le surligneur jaune et « Petit ».

@@ -712,6 +712,9 @@ fn gras(start: i32, end: i32) -> StyleSpan {
         highlight: None,
         position: 0,
         taille_pt: None,
+        code: false,
+        mono: false,
+        majuscules: false,
         extra: Default::default(),
     }
 }

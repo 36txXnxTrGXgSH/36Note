@@ -21,10 +21,19 @@ pub enum Attribut {
     Barre,
     Exposant,
     Indice,
+    /// Code en ligne (menu « Styles », D-061) : inconnu d'Android 1.26, qui le garde.
+    Code,
+    /// Machine à écrire (D-061).
+    Mono,
+    /// Majuscules, à l'affichage seulement (D-061).
+    Majuscules,
 }
 
 impl Attribut {
-    /// Tous les attributs, dans l'ordre de Kotlin.
+    /// Attributs du menu « Styles » (D-061), propres au PC pour l'instant.
+    pub const STYLES: [Attribut; 3] = [Attribut::Code, Attribut::Mono, Attribut::Majuscules];
+
+    /// Tous les attributs de Kotlin, dans son ordre (sans ceux de [`Attribut::STYLES`]).
     pub const TOUS: [Attribut; 6] = [
         Attribut::Gras,
         Attribut::Italique,
@@ -43,12 +52,19 @@ impl Attribut {
             Attribut::Barre => "barre",
             Attribut::Exposant => "exposant",
             Attribut::Indice => "indice",
+            Attribut::Code => "code",
+            Attribut::Mono => "mono",
+            Attribut::Majuscules => "majuscules",
         }
     }
 
-    /// Attribut d'après sa clé (`Attribut.depuis`) ; `None` si elle est inconnue.
+    /// Attribut d'après sa clé (`Attribut.depuis`, plus ceux du menu « Styles ») ; `None` si
+    /// elle est inconnue.
     pub fn depuis(cle: &str) -> Option<Attribut> {
-        Attribut::TOUS.into_iter().find(|a| a.cle() == cle)
+        Attribut::TOUS
+            .into_iter()
+            .chain(Attribut::STYLES)
+            .find(|a| a.cle() == cle)
     }
 }
 
@@ -72,6 +88,9 @@ impl StyleSpan {
             highlight,
             position,
             taille_pt,
+            code,
+            mono,
+            majuscules,
             extra,
         } = self;
         end <= start
@@ -84,6 +103,9 @@ impl StyleSpan {
                 && highlight.is_none()
                 && *position == 0
                 && taille_pt.is_none()
+                && !code
+                && !mono
+                && !majuscules
                 && extra.is_empty())
     }
 
@@ -102,6 +124,9 @@ impl StyleSpan {
             highlight,
             position,
             taille_pt,
+            code,
+            mono,
+            majuscules,
             extra,
         } = self;
         *color_index == autre.color_index
@@ -113,6 +138,9 @@ impl StyleSpan {
             && *highlight == autre.highlight
             && *position == autre.position
             && *taille_pt == autre.taille_pt
+            && *code == autre.code
+            && *mono == autre.mono
+            && *majuscules == autre.majuscules
             && *extra == autre.extra
     }
 
@@ -125,6 +153,9 @@ impl StyleSpan {
             Attribut::Barre => self.strike,
             Attribut::Exposant => self.position == 1,
             Attribut::Indice => self.position == -1,
+            Attribut::Code => self.code,
+            Attribut::Mono => self.mono,
+            Attribut::Majuscules => self.majuscules,
         }
     }
 }
@@ -263,6 +294,9 @@ pub fn appliquer(spans: &[StyleSpan], start: i32, end: i32, changement: &Changem
         morceau.italic = attribut(Attribut::Italique, existante.map(|e| e.italic));
         morceau.underline = attribut(Attribut::Souligne, existante.map(|e| e.underline));
         morceau.strike = attribut(Attribut::Barre, existante.map(|e| e.strike));
+        morceau.code = attribut(Attribut::Code, existante.map(|e| e.code));
+        morceau.mono = attribut(Attribut::Mono, existante.map(|e| e.mono));
+        morceau.majuscules = attribut(Attribut::Majuscules, existante.map(|e| e.majuscules));
         morceau.position = match changement.attribut {
             Some((Attribut::Exposant, valeur)) => i32::from(valeur),
             Some((Attribut::Indice, valeur)) => -i32::from(valeur),
@@ -310,8 +344,9 @@ pub fn basculer(spans: &[StyleSpan], start: i32, end: i32, attribut: Attribut) -
     appliquer(spans, start, end, &Changement::attribut(attribut, valeur))
 }
 
-/// `clear` : retire toute mise en forme visible de `[start, end)` ; les champs inconnus des
-/// portions y restent (D-040).
+/// `clear` : retire toute mise en forme visible de `[start, end)`, styles du menu « Styles »
+/// compris (code, machine à écrire, majuscules, D-061) ; les champs inconnus des portions y
+/// restent (D-040).
 pub fn effacer(spans: &[StyleSpan], start: i32, end: i32) -> Vec<StyleSpan> {
     if end <= start {
         return spans.to_vec();

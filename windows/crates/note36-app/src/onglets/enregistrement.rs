@@ -141,6 +141,8 @@ impl SessionRapide {
         ctx: Option<&egui::Context>,
     ) {
         self.recevoir_reponses(magasin, maintenant);
+        // Images collées ou déposées (FR-136) : leur fichier s'écrit avant que le bloc soit posé.
+        self.envoyer_images();
         self.suivre_journal_ia();
         self.suivre_protection(magasin, maintenant);
         self.suivre_echanges();
@@ -191,6 +193,7 @@ impl SessionRapide {
     pub fn en_attente(&self) -> bool {
         self.ecrivain.en_vol() > 0
             || self.onglets.tous().iter().any(|o| o.contenu.non_ecrit())
+            || self.onglets.tous().iter().any(|o| o.contenu.images.en_attente())
             || self.onglets_a_ranger()
     }
 
@@ -361,8 +364,10 @@ impl SessionRapide {
             Reponse::Exportee(issue) => self.noter_export(issue),
             Reponse::Coffre { genre, issue } => self.noter_coffre(magasin, genre, issue),
             Reponse::Importee { chemin, issue } => self.noter_import(magasin, chemin, issue),
+            // Fichier d'une image collée dans une note rapide (FR-136).
+            Reponse::Image { page, issue } => self.noter_image(&page, issue),
             // Réservées au fil de la vue complète (D-042) : jamais demandées par la session.
-            Reponse::Vue { .. } | Reponse::Page { .. } | Reponse::Image { .. } => {}
+            Reponse::Vue { .. } | Reponse::Page { .. } => {}
         }
     }
 

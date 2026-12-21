@@ -19,7 +19,8 @@
 
 pub mod ecriture;
 mod edition;
-mod etat;
+// `compter_mots` sert aussi au pied du menu clic droit (FR-137).
+pub(crate) mod etat;
 mod organisation;
 mod pages;
 mod panneaux;

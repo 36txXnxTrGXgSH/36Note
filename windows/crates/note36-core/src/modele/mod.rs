@@ -158,8 +158,25 @@ pub struct StyleSpan {
     /// Taille en points choisie dans le ruban ; prime sur `size_step`.
     #[serde(default)]
     pub taille_pt: Option<i32>,
+    /// Code en ligne (menu « Styles », D-061) : chasse fixe sur un fond. Écrit seulement s'il
+    /// est vrai : une note sans ce style ne change pas d'un octet. Android 1.26 le garde comme
+    /// champ inconnu (D-040).
+    #[serde(default, skip_serializing_if = "est_faux")]
+    pub code: bool,
+    /// Machine à écrire (D-061) : chasse fixe, sans fond. Écrit seulement s'il est vrai.
+    #[serde(default, skip_serializing_if = "est_faux")]
+    pub mono: bool,
+    /// Majuscules (D-061) : affiché en capitales, le texte enregistré ne change pas. Écrit
+    /// seulement s'il est vrai.
+    #[serde(default, skip_serializing_if = "est_faux")]
+    pub majuscules: bool,
     #[serde(flatten)]
     pub extra: ChampsInconnus,
+}
+
+/// Pour `skip_serializing_if` : un attribut faux n'est pas écrit.
+fn est_faux(valeur: &bool) -> bool {
+    !*valeur
 }
 
 impl StyleSpan {
@@ -177,10 +194,18 @@ impl StyleSpan {
             highlight: None,
             position: 0,
             taille_pt: None,
+            code: false,
+            mono: false,
+            majuscules: false,
             extra: ChampsInconnus::new(),
         }
     }
 }
+
+/// Style de paragraphe « Chapeau » (paragraphe d'introduction, D-061), valeur de [`Block::style`].
+pub const STYLE_CHAPEAU: &str = "chapeau";
+/// Style de paragraphe « Bloc de code » (D-061), valeur de [`Block::style`].
+pub const STYLE_CODE: &str = "code";
 
 fn lignes_par_defaut() -> Vec<Vec<String>> {
     vec![
@@ -262,6 +287,11 @@ pub struct Block {
     /// `None` = à gauche ; sinon une valeur lue par [`Alignement::depuis`]. Une chaîne, pour
     /// garder une valeur inconnue venue d'une version future.
     pub alignement: Option<String>,
+    /// Style de paragraphe (D-061) : [`STYLE_CHAPEAU`], [`STYLE_CODE`], ou une valeur d'une
+    /// version future gardée et réécrite telle quelle. Écrit seulement s'il est présent : une
+    /// note sans style ne change pas d'un octet. Android 1.26 le garde comme champ inconnu.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub style: Option<String>,
     #[serde(flatten)]
     pub extra: ChampsInconnus,
 }
@@ -276,8 +306,21 @@ impl Default for Block {
             spans: Vec::new(),
             image: None,
             alignement: None,
+            style: None,
             extra: ChampsInconnus::new(),
         }
+    }
+}
+
+impl Block {
+    /// Le bloc est-il un bloc de code (style [`STYLE_CODE`] sur un paragraphe) ?
+    pub fn est_code(&self) -> bool {
+        self.genre == BlockType::Text && self.style.as_deref() == Some(STYLE_CODE)
+    }
+
+    /// Le bloc est-il un chapeau (style [`STYLE_CHAPEAU`], paragraphe ou liste) ?
+    pub fn est_chapeau(&self) -> bool {
+        self.style.as_deref() == Some(STYLE_CHAPEAU)
     }
 }
 

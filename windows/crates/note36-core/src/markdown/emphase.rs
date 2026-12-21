@@ -13,6 +13,11 @@
 //!
 //! Les puces `* élément` sont reconnues avant (`import.rs`) : une étoile suivie d'un blanc
 //! n'ouvre jamais une emphase.
+//!
+//! Code en ligne (D-061) : `` `code` `` (ou ``` `` a`b `` ```) devient une portion `code` ; son
+//! contenu est pris à la lettre (aucune emphase dedans) ; comme CommonMark, une espace de chaque
+//! côté est retirée quand il y en a des deux côtés ; une suite d'accents graves sans fermante de
+//! même longueur reste écrite.
 
 use crate::modele::StyleSpan;
 use crate::styles::{self, Attribut, Changement};
@@ -67,6 +72,10 @@ impl Lecteur {
         let mut i = debut;
         while i < fin {
             let c = caracteres[i];
+            if c == '`' {
+                i = self.code(caracteres, i, fin);
+                continue;
+            }
             if !matches!(c, '*' | '_' | '~') {
                 self.pousser(c);
                 i += 1;
@@ -90,6 +99,54 @@ impl Lecteur {
                 }
             }
         }
+    }
+}
+
+impl Lecteur {
+    /// Code en ligne commençant par la suite d'accents graves en `i` : rend l'indice qui suit.
+    fn code(&mut self, caracteres: &[char], i: usize, fin: usize) -> usize {
+        let n = suite(caracteres, i, fin, '`');
+        let mut j = i + n;
+        let fermante = loop {
+            if j >= fin {
+                break None;
+            }
+            if caracteres[j] != '`' {
+                j += 1;
+                continue;
+            }
+            let m = suite(caracteres, j, fin, '`');
+            if m == n {
+                break Some(j);
+            }
+            j += m;
+        };
+        let Some(j) = fermante else {
+            for _ in 0..n {
+                self.pousser('`');
+            }
+            return i + n;
+        };
+        let mut contenu = &caracteres[i + n..j];
+        if contenu.len() >= 2
+            && contenu[0] == ' '
+            && contenu[contenu.len() - 1] == ' '
+            && contenu.iter().any(|c| *c != ' ')
+        {
+            contenu = &contenu[1..contenu.len() - 1];
+        }
+        if contenu.is_empty() {
+            for _ in 0..2 * n {
+                self.pousser('`');
+            }
+            return j + n;
+        }
+        let depart = self.longueur;
+        for &c in contenu {
+            self.pousser(c);
+        }
+        self.plages.push((depart, self.longueur, Attribut::Code));
+        j + n
     }
 }
 

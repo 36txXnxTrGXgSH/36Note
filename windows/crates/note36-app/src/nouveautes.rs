@@ -71,6 +71,38 @@ pub struct Entree {
 /// Toutes les versions, **la plus récente en tête** (ordre d'affichage).
 pub const NOUVEAUTES: &[Entree] = &[
     Entree {
+        version: "0.1.4",
+        date: "21 décembre 2026",
+        lignes: &[
+            Ligne {
+                genre: Genre::Nouveau,
+                texte: "Menu « Styles », dans le ruban et dans la barre des notes rapides : code en \
+                        ligne, machine à écrire, surligneur, petit, majuscules, chapeau et bloc de \
+                        code. Un second appui retire le style ; « Effacer les styles » (Ctrl+Espace) \
+                        les retire tous.",
+            },
+            Ligne {
+                genre: Genre::Nouveau,
+                texte: "Clic droit dans une note (notes rapides et vue complète) : Annuler, Couper, \
+                        Copier, Coller, Coller sans mise en forme, et les sous-menus Casse, Lignes \
+                        (dupliquer, monter, descendre, trier, retirer les doublons) et Insérer \
+                        (date, case à cocher, séparation). Maj+F10 l’ouvre au clavier.",
+            },
+            Ligne {
+                genre: Genre::Corrige,
+                texte: "Notes rapides : une image se colle (Ctrl+V) ou se dépose dans la note ; \
+                        elle se sélectionne d’un clic, se copie et s’efface.",
+            },
+            Ligne {
+                genre: Genre::Corrige,
+                texte: "Une image collée garde sa taille d’origine : une capture d’écran se revoit \
+                        à la même taille qu’à l’écran, même plus large que la page. Les poignées \
+                        l’agrandissent jusqu’à quatre fois ; un double-clic ou « Taille \
+                        d’origine » la remet comme avant.",
+            },
+        ],
+    },
+    Entree {
         version: "0.1.3",
         date: "21 décembre 2026",
         lignes: &[Ligne {

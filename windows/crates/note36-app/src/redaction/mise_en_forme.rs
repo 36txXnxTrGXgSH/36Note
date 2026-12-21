@@ -5,6 +5,11 @@
 //! alignement sont conservés dans le document mais rendus à la taille normale (rangées de
 //! 22 px) ; un titre T1–T3 (tout le bloc en gras) s'affiche donc en gras.
 //!
+//! Menu « Styles » (FR-139, D-061) : « Petit » (cran négatif) est plus petit, sur une rangée
+//! de même hauteur ; le code en ligne a son fond (peint sous le texte d'après
+//! [`LigneMise::decor`]), les majuscules ne sont qu'affichées, le chapeau a un texte de 16 px
+//! sur des rangées plus hautes, le bloc de code une bande grise continue.
+//!
 //! Gras et italique (D-027) : avec Consolas, ses vrais styles (gras, italique, gras italique).
 //! Avec Hack, qui n'existe ici qu'en romain, ils sont synthétiques : l'italique est
 //! l'inclinaison d'egui (`TextFormat::italics`) ; le gras est un second passage
@@ -20,6 +25,7 @@ use note36_core::modele::StyleSpan;
 use super::liens::{self, Lien};
 use super::polices::Polices;
 use super::rendu::{Gabarit, format_de_base, libelle_atomique, police_style, retour};
+use super::styles_texte::{self, Decor};
 use crate::theme::{self, Theme};
 
 /// Décalage horizontal du second passage qui épaissit le texte gras.
@@ -38,6 +44,8 @@ pub struct LigneMise {
     /// Largeur réservée à la marque devant le texte.
     pub retrait: f32,
     pub liens: Vec<Lien>,
+    /// Fonds du code, bande d'un bloc de code, chapeau (FR-139).
+    pub decor: Decor,
 }
 
 /// Apparence d'un morceau de texte, après toutes les portions qui le couvrent.
@@ -54,6 +62,10 @@ pub struct Effet {
     pub taille_pt: Option<i32>,
     pub cran: i32,
     pub position: i32,
+    /// Menu « Styles » (FR-139) : code en ligne, machine à écrire, majuscules affichées.
+    pub code: bool,
+    pub mono: bool,
+    pub majuscules: bool,
 }
 
 impl Effet {
@@ -80,6 +92,9 @@ impl Effet {
         }
         self.gras |= s.bold;
         self.italique |= s.italic;
+        self.code |= s.code;
+        self.mono |= s.mono;
+        self.majuscules |= s.majuscules;
         if s.underline || s.strike {
             self.souligne = s.underline;
             self.barre = s.strike;
@@ -103,13 +118,18 @@ impl Effet {
                 Stroke::NONE
             }
         };
+        let mut police = police_style(p, self.gras, self.italique);
+        if self.cran < 0 && self.taille_pt.is_none() {
+            // « Petit » (FR-139) : plus petit, sur une rangée de même hauteur.
+            police.size *= super::vue_page::facteur_cran(self.cran);
+        }
         TextFormat {
             color: couleur,
             background: self.fond.unwrap_or(Color32::TRANSPARENT),
             italics: self.italique && p.polices == Polices::Hack,
             underline: trait_(self.souligne),
             strikethrough: trait_(self.barre),
-            font_id: police_style(p, self.gras, self.italique),
+            font_id: police,
             ..format_de_base(theme, p)
         }
     }
@@ -121,11 +141,52 @@ impl Effet {
         } else {
             Color32::TRANSPARENT
         };
+        let mut format = format_de_base(theme, p);
+        if self.cran < 0 && self.taille_pt.is_none() {
+            format.font_id.size *= super::vue_page::facteur_cran(self.cran);
+        }
         TextFormat {
             color: couleur,
             italics: self.italique,
-            ..format_de_base(theme, p)
+            ..format
         }
+    }
+}
+
+/// Texte d'un morceau tel qu'affiché : en majuscules s'il le demande (FR-139).
+pub fn texte_affiche<'a>(texte: &'a str, e: &Effet) -> std::borrow::Cow<'a, str> {
+    if e.majuscules {
+        std::borrow::Cow::Owned(styles_texte::majuscules_affichees(texte))
+    } else {
+        std::borrow::Cow::Borrowed(texte)
+    }
+}
+
+/// Plages (en caractères) des morceaux de code en ligne.
+pub fn plages_code(texte: &str, morceaux: &[(usize, usize, Effet)]) -> Vec<std::ops::Range<usize>> {
+    let mut plages: Vec<std::ops::Range<usize>> = Vec::new();
+    for (a, b, _) in morceaux.iter().filter(|(_, _, e)| e.code) {
+        let de = texte[..*a].chars().count();
+        let n = texte[*a..*b].chars().count();
+        match plages.last_mut() {
+            Some(p) if p.end == de => p.end += n,
+            _ => plages.push(de..de + n),
+        }
+    }
+    plages
+}
+
+/// Décor d'une ligne qui ne dépend pas de ses morceaux : bande du bloc de code, chapeau.
+pub fn decor_de_ligne(vue: &LigneVue<'_>) -> Decor {
+    let bloc = vue.bloc;
+    Decor {
+        bloc_code: (vue.genre == GenreLigne::Texte && bloc.est_code()).then(|| {
+            let derniere = bloc.text.matches('\n').count();
+            (vue.ligne_du_bloc == 0, vue.ligne_du_bloc >= derniere)
+        }),
+        id_bloc: (vue.genre == GenreLigne::Texte && bloc.est_code()).then(|| bloc.id.clone()),
+        chapeau: vue.genre != GenreLigne::Atomique && bloc.est_chapeau(),
+        codes: Vec::new(),
     }
 }
 
@@ -225,6 +286,19 @@ pub fn mettre_en_forme(
         marque,
         retrait,
         liens: Vec::new(),
+        decor: vue.map(decor_de_ligne).unwrap_or_default(),
+    };
+    // Chapeau (FR-139) : texte de 16 px sur des rangées plus hautes, couleur secondaire.
+    let chapeau = mise.decor.chapeau;
+    let ajuster = |mut f: TextFormat, e: &Effet| {
+        if chapeau {
+            f.font_id.size = styles_texte::TAILLE_CHAPEAU_RAPIDE * p.zoom;
+            f.line_height = Some(styles_texte::hauteur_rangee(p, true));
+            if e.couleur.is_none() {
+                f.color = theme.texte_secondaire;
+            }
+        }
+        f
     };
     match vue {
         Some(v) if v.genre == GenreLigne::Atomique => {
@@ -244,16 +318,30 @@ pub fn mettre_en_forme(
                     ..Default::default()
                 };
                 for (a, b, e) in &morceaux {
-                    gras.append(&v.texte[*a..*b], 0.0, e.format_gras(theme, p));
+                    let f = ajuster(e.format_gras(theme, p), e);
+                    let f = if e.gras {
+                        f
+                    } else {
+                        TextFormat {
+                            color: Color32::TRANSPARENT,
+                            ..f
+                        }
+                    };
+                    gras.append(&texte_affiche(&v.texte[*a..*b], e), 0.0, f);
                 }
                 mise.gras = Some(gras);
             }
             for (a, b, e) in &morceaux {
-                job.append(&v.texte[*a..*b], 0.0, e.format(theme, p));
+                job.append(
+                    &texte_affiche(&v.texte[*a..*b], e),
+                    0.0,
+                    ajuster(e.format(theme, p), e),
+                );
             }
+            mise.decor.codes = plages_code(v.texte, &morceaux);
             mise.liens = liens;
         }
-        _ => job.append("", 0.0, format_de_base(theme, p)),
+        _ => job.append("", 0.0, ajuster(format_de_base(theme, p), &Effet::default())),
     }
     mise.job = job;
     mise

@@ -326,6 +326,72 @@ fn proprietes_et_type() {
     ));
 }
 
+/// FR-139 (D-061) : le style de paragraphe et les styles en ligne du menu « Styles » se
+/// fusionnent comme l'alignement et la mise en forme. Côté téléphone, Android 1.26 les garde en
+/// champs inconnus : le PC les relit dans `style`, `code`, `mono`, `majuscules`.
+#[test]
+fn styles_du_menu_styles() {
+    let code = |b: Block| Block {
+        style: Some(crate::modele::STYLE_CODE.to_owned()),
+        ..b
+    };
+    let base = note("N", vec![texte("a", "fn main() {\n}")]);
+    // Le téléphone change le texte, le PC pose le bloc de code : les deux restent.
+    let telephone = note("N", vec![texte("a", "fn main() {\n    run();\n}")]);
+    let pc = note("N", vec![code(texte("a", "fn main() {\n}"))]);
+    let fusion = fusionner(Some(&base), &telephone, &pc);
+    assert!(fusion.est_complete());
+    assert!(fusion.blocs[0].est_code(), "{:?}", fusion.blocs[0]);
+    assert_eq!(fusion.blocs[0].text, "fn main() {\n    run();\n}");
+    // Écrit par Android 1.26 (champ inconnu) puis relu par le PC : même résultat.
+    let mut json = serde_json::to_value(&telephone).unwrap();
+    json["blocks"][0]["style"] = serde_json::json!("code");
+    let telephone_code: Item = serde_json::from_value(json).unwrap();
+    assert!(telephone_code.blocks[0].est_code());
+    let fusion = fusionner(Some(&base), &telephone_code, &pc);
+    assert!(fusion.est_complete() && fusion.blocs[0].est_code());
+    // Deux styles différents : point bloquant sur le bloc.
+    let chapeau = note(
+        "N",
+        vec![Block {
+            style: Some(crate::modele::STYLE_CHAPEAU.to_owned()),
+            ..texte("a", "fn main() {\n}")
+        }],
+    );
+    let fusion = fusionner(Some(&base), &chapeau, &pc);
+    assert!(matches!(
+        fusion.points_bloquants.as_slice(),
+        [PointBloquant::Bloc {
+            raison: RaisonBloc::Proprietes,
+            ..
+        }]
+    ));
+    // Versions qui ne diffèrent que par des styles en ligne, sur des lignes différentes.
+    let base = note("N", vec![texte("b", "lancer cargo\nPUIS tester")]);
+    let mut tel = texte("b", "lancer cargo\nPUIS tester");
+    tel.spans = vec![StyleSpan {
+        code: true,
+        ..StyleSpan::nouvelle(7, 12)
+    }];
+    let mut pc = texte("b", "lancer cargo\nPUIS tester");
+    pc.spans = vec![StyleSpan {
+        majuscules: true,
+        mono: true,
+        ..StyleSpan::nouvelle(13, 17)
+    }];
+    let fusion = fusionner(Some(&base), &note("N", vec![tel]), &note("N", vec![pc]));
+    assert!(fusion.est_complete());
+    let portions: Vec<(i32, i32, bool, bool, bool)> = fusion.blocs[0]
+        .spans
+        .iter()
+        .map(|s| (s.start, s.end, s.code, s.mono, s.majuscules))
+        .collect();
+    assert_eq!(
+        portions,
+        [(7, 12, true, false, false), (13, 17, false, true, true)]
+    );
+}
+
 // ------------------------------------------------------------------ tableaux
 
 #[test]

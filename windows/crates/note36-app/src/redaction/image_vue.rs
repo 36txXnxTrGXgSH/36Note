@@ -4,11 +4,12 @@
 //!   au clavier : Ctrl+C la copie comme image, Suppr demande confirmation) ; un cadre à la
 //!   couleur d'accent et six poignées (quatre coins, deux côtés) la montrent ;
 //! - **taille** (`ImageRef.largeurPc`, comme le navigateur d'Android : `app.js`,
-//!   `poigneesDAngle`) : tirer une poignée garde les proportions, bornée entre 48 points et la
-//!   largeur du texte de la page ; l'image change de taille **pendant** le glisser (aperçu en
-//!   mémoire seulement) et la largeur s'écrit **au relâchement**, en une étape d'annulation ;
-//!   double-clic sur une poignée : automatique ↔ taille d'origine (comme `app.js`) ; Échap
-//!   abandonne ; image choisie + Ctrl+Maj+→ / ← : ±10 % ; menu « Taille de l'image »
+//!   `poigneesDAngle`) : tirer une poignée garde les proportions, bornée entre 48 points et
+//!   4 × la taille d'origine (au moins la page, au plus 8 000 : FR-138, D-062), même plus large
+//!   que la page ; l'image change de taille **pendant** le glisser (aperçu en mémoire seulement)
+//!   et la largeur s'écrit **au relâchement**, en une étape d'annulation ; double-clic sur
+//!   l'image ou sur une poignée : taille d'origine (un pixel de l'image pour un pixel de
+//!   l'écran), et de là l'automatique (`images::bascule_double_clic`) ; Échap abandonne ; image choisie + Ctrl+Maj+→ / ← : ±10 % ; menu « Taille de l'image »
 //!   (raccourcis « Ctrl+Maj+Droite / Gauche » : les flèches manquent aux polices d'egui).
 //!   `largeurTelephone` (taille propre au téléphone) et `scale` (ancienne taille, plus lue
 //!   depuis Android 1.22) ne sont **jamais** touchés : chaque écran garde la sienne ;
@@ -36,9 +37,8 @@ use note36_core::modele::{Alignement, ImageRef};
 use super::{Plan, Redaction};
 use crate::theme::Theme;
 
-/// Bornes de `largeurPc` (comme `ImageBlock.kt` et `WebApi.taillerImage`).
-pub const LARGEUR_PC_MIN: i32 = 48;
-pub const LARGEUR_PC_MAX: i32 = 4000;
+/// Bornes de `largeurPc` (D-054, D-062), rangées avec la règle de taille (`images::taille`).
+pub use crate::images::{LARGEUR_PC_MAX, LARGEUR_PC_MIN};
 /// Côté d'une poignée dessinée, en points.
 const POIGNEE: f32 = 8.0;
 /// Côté de la zone sensible d'une poignée, en points.
@@ -53,6 +53,10 @@ const PAS_CLAVIER: f32 = 1.1;
 const RACCOURCI_AGRANDIR: &str = "Ctrl+Maj+Droite";
 const RACCOURCI_REDUIRE: &str = "Ctrl+Maj+Gauche";
 const TAILLE_D_ORIGINE: &str = "Taille d’origine (100\u{a0}%)";
+/// « Enregistrer l'image sous… » d'une note protégée (revue de FR-137, comme l'export Markdown
+/// de FR-093) : le fichier écrit n'est pas chiffré.
+pub const IMAGE_EN_CLAIR: &str =
+    "Note protégée\u{a0}: le fichier image sera écrit en clair, lisible sans mot de passe.";
 /// Infobulle d'une image non choisie.
 const AIDE_IMAGE: &str =
     "Cliquer pour choisir l’image (poignées\u{a0}: taille)\u{a0}; glisser pour la déplacer";
@@ -151,7 +155,7 @@ pub fn largeur_tiree(poignee: Poignee, depart: Vec2, d: Vec2, centree: bool, max
     borner(l + croissance, max)
 }
 
-/// Largeur bornée à [min(48, `max`), `max`] (`max` non fini ou nul : 4000).
+/// Largeur bornée à [min(48, `max`), `max`] (`max` non fini ou nul : [`LARGEUR_PC_MAX`]).
 fn borner(largeur: f32, max: f32) -> f32 {
     let max = if max.is_finite() && max > 0.0 {
         max.min(LARGEUR_PC_MAX as f32)
@@ -159,16 +163,6 @@ fn borner(largeur: f32, max: f32) -> f32 {
         LARGEUR_PC_MAX as f32
     };
     largeur.clamp((LARGEUR_PC_MIN as f32).min(max), max)
-}
-
-/// Double-clic sur une poignée (comme `app.js`) : automatique ↔ taille d'origine (montrée
-/// au plus à la largeur de la page). L'origine inconnue donne l'automatique.
-pub fn bascule_double_clic(image: &ImageRef) -> i32 {
-    if image.largeur_pc > 0 || image.width <= 0 {
-        0
-    } else {
-        image.width.clamp(LARGEUR_PC_MIN, LARGEUR_PC_MAX)
-    }
 }
 
 /// Ligne d'arrivée, dans le document d'avant le glisser, d'une image partie de sa ligne
@@ -222,8 +216,20 @@ pub struct GestesImage {
     choisie: Option<Choisie>,
     redim: Option<Redim>,
     glisse: Option<Glisse>,
-    /// Largeur du texte de la page à la dernière image (borne haute de la taille).
+    /// Largeur du texte de la page à la dernière image (la borne haute de la taille en dépend,
+    /// voir `images::largeur_max_agrandie`).
     pub(super) largeur_max: f32,
+    /// Pixels d'écran par point à la dernière image (taille d'origine, FR-138).
+    pub(super) pixels_par_point: f32,
+    /// « Coller » demandé par un menu de la zone (FR-136, FR-137) : le propriétaire colle une
+    /// image du presse-papiers s'il y en a une.
+    collage_demande: bool,
+    /// Un propriétaire traite les gestes d'images de la zone (`InsertionImages::gestes`) :
+    /// copie hors du fil d'interface, enregistrement, rotation.
+    gestes_branches: bool,
+    /// La zone montre une note protégée : « Enregistrer l'image sous… » prévient que le fichier
+    /// sera en clair ([`IMAGE_EN_CLAIR`]).
+    note_protegee: bool,
 }
 
 impl GestesImage {
@@ -251,6 +257,45 @@ impl GestesImage {
 }
 
 impl Redaction {
+    /// « Coller » d'un menu (FR-137) : en plus du texte (`ViewportCommand::RequestPaste`), le
+    /// propriétaire de la zone colle l'image ou les fichiers image du presse-papiers, s'il n'y
+    /// a pas de texte (FR-136). Pris à l'image egui suivante.
+    pub fn demander_collage_image(&mut self) {
+        self.gestes_image.collage_demande = true;
+    }
+
+    /// « Coller » demandé par [`Redaction::demander_collage_image`], pris une seule fois.
+    pub fn prendre_collage_image(&mut self) -> bool {
+        std::mem::take(&mut self.gestes_image.collage_demande)
+    }
+
+    /// Le propriétaire de la zone traite ses gestes d'images (appelé à chaque image egui).
+    pub fn brancher_gestes_d_images(&mut self) {
+        self.gestes_image.gestes_branches = true;
+    }
+
+    /// La zone montre une note protégée (posé par son propriétaire : onglet ou page).
+    pub fn signaler_note_protegee(&mut self, protegee: bool) {
+        self.gestes_image.note_protegee = protegee;
+    }
+
+    /// La zone montre-t-elle une note protégée ?
+    pub fn note_protegee(&self) -> bool {
+        self.gestes_image.note_protegee
+    }
+
+    /// Un propriétaire traite-t-il les gestes d'images (copie, enregistrement, rotation) ?
+    /// Sinon, en note rapide, Ctrl+C décode l'image sur place.
+    pub fn gestes_d_images_branches(&self) -> bool {
+        self.gestes_image.gestes_branches
+    }
+
+    /// Rectangle (repère de l'écran) où l'image de la ligne `n` a été peinte à la dernière image.
+    #[cfg(test)]
+    pub fn rect_image(&self, n: usize) -> Option<Rect> {
+        self.rects_images.get(&n).copied()
+    }
+
     /// Geste sur une image en attente (copie, enregistrement, rotation), pris une seule fois.
     pub fn prendre_action_image(&mut self) -> Option<ActionImage> {
         self.action_image.take()
@@ -310,6 +355,41 @@ impl Redaction {
         self.image_choisie(n).then_some(n)
     }
 
+    /// Pixels d'écran par point de la dernière image affichée (1 avant la première).
+    pub fn pixels_par_point(&self) -> f32 {
+        let ppp = self.gestes_image.pixels_par_point;
+        if ppp.is_finite() && ppp > 0.0 { ppp } else { 1.0 }
+    }
+
+    /// Plus grande largeur permise à l'image de la ligne `n` (poignées, « Agrandir »).
+    fn largeur_max_de(&self, n: usize) -> f32 {
+        self.image_de(n).map_or(self.gestes_image.largeur_max, |image| {
+            crate::images::largeur_max_agrandie(image, self.pixels_par_point(), self.gestes_image.largeur_max)
+        })
+    }
+
+    /// « Taille d'origine » (menu de l'image, FR-138) : l'image de la ligne `n` montrée un pixel
+    /// pour un pixel de l'écran, en une étape d'annulation. Faux si la ligne n'est pas une image.
+    /// Appelable par le menu clic droit des notes rapides (FR-137).
+    pub fn image_a_la_taille_d_origine(&mut self, n: usize, ms: u64) -> bool {
+        let Some(image) = self.image_de(n) else {
+            return false;
+        };
+        let largeur = crate::images::taille_origine(image, self.pixels_par_point());
+        self.ecrire_largeur(n, largeur, ms);
+        true
+    }
+
+    /// Pose une image neuve (collée, déposée ou choisie sur le PC) après le bloc du curseur,
+    /// **à sa taille d'origine** pour l'écran actuel (FR-138, D-062) ; l'étape d'annulation est
+    /// à enregistrer par l'appelant. Une largeur déjà choisie est gardée. Rend la ligne posée.
+    pub fn poser_image_neuve(&mut self, mut reference: ImageRef) -> usize {
+        if reference.largeur_pc == 0 {
+            reference.largeur_pc = crate::images::taille_origine(&reference, self.pixels_par_point());
+        }
+        self.edition.inserer_image(reference)
+    }
+
     /// Change la largeur de l'image de la ligne `n` (une étape d'annulation) ; choisie, elle le
     /// reste.
     fn ecrire_largeur(&mut self, n: usize, largeur_pc: i32, ms: u64) {
@@ -333,10 +413,13 @@ impl Redaction {
         theme: &Theme,
     ) {
         if self.page.is_none() {
+            self.choisir_image_rapide(ui, n, rect, theme);
             return;
         }
         self.rects_images.insert(n, rect);
         self.gestes_image.largeur_max = largeur_max;
+        self.gestes_image.pixels_par_point = ui.ctx().pixels_per_point();
+        let ppp = self.pixels_par_point();
         let Some(bloc) = self.bloc_de(n) else {
             return;
         };
@@ -346,7 +429,14 @@ impl Redaction {
         }
         corps.context_menu(|ui| self.menu_de_l_image(ui, n));
         if !self.gestes_image.en_cours() {
-            if corps.clicked() || corps.secondary_clicked() {
+            if corps.double_clicked() {
+                // FR-138 : double-clic sur l'image = taille d'origine (et de là l'automatique).
+                self.choisir_image(n);
+                if let Some(image) = self.image_de(n).cloned() {
+                    let ms = (ui.input(|i| i.time).max(0.0) * 1000.0) as u64;
+                    self.ecrire_largeur(n, crate::images::bascule_double_clic(&image, ppp), ms);
+                }
+            } else if corps.clicked() || corps.secondary_clicked() {
                 self.choisir_image(n);
             } else if corps.drag_started_by(PointerButton::Primary) {
                 self.choisir_image(n);
@@ -405,7 +495,7 @@ impl Redaction {
             if reponse.double_clicked() {
                 self.gestes_image.redim = None;
                 if let Some(image) = self.image_de(n).cloned() {
-                    self.ecrire_largeur(n, bascule_double_clic(&image), ms);
+                    self.ecrire_largeur(n, crate::images::bascule_double_clic(&image, ppp), ms);
                 }
             } else if !self.gestes_image.en_cours()
                 && reponse.drag_started_by(PointerButton::Primary)
@@ -420,7 +510,7 @@ impl Redaction {
                     appui,
                     depart: rect.size(),
                     centree,
-                    max: largeur_max,
+                    max: self.largeur_max_de(n),
                     largeur: rect.width(),
                 });
             }
@@ -430,9 +520,9 @@ impl Redaction {
             peintre.rect_stroke(carre, 1.0, Stroke::new(1.5_f32, theme.accent), StrokeKind::Inside);
         }
         if redim && let Some(origine) = self.image_de(n).map(|i| i.width).filter(|&w| w > 0) {
-            // En pourcentage de la taille d'origine, comme Android (bulle aux couleurs du texte
-            // inversées).
-            let texte = pourcentage(rect.width() / origine as f32 * 100.0);
+            // En pourcentage de la taille d'origine (pixels d'écran), comme Android (bulle aux
+            // couleurs du texte inversées).
+            let texte = pourcentage(rect.width() * ppp / origine as f32 * 100.0);
             let galley =
                 ui.fonts(|f| f.layout_no_wrap(texte, FontId::proportional(12.0), theme.fond_edition));
             let fond = Rect::from_min_size(
@@ -442,6 +532,30 @@ impl Redaction {
             let peintre = ui.painter();
             peintre.rect_filled(fond, 6.0, theme.texte.gamma_multiply(0.75));
             peintre.galley(fond.min + vec2(6.0, 2.0), galley, theme.fond_edition);
+        }
+    }
+
+    /// Notes rapides (FR-136) : un clic sur l'image la choisit — sa ligne est sélectionnée :
+    /// Ctrl+C la copie comme image, Retour arrière et Suppr l'effacent, Ctrl+Z la rend — et un
+    /// cadre d'accent la montre. Ni poignées ni glisser ici. Le clic est lu sans widget : le
+    /// clic droit reste à la zone (menu de FR-137).
+    fn choisir_image_rapide(&mut self, ui: &mut Ui, n: usize, rect: Rect, theme: &Theme) {
+        self.rects_images.insert(n, rect);
+        let clic = ui.input(|i| {
+            i.pointer
+                .primary_clicked()
+                .then(|| i.pointer.interact_pos())
+                .flatten()
+        });
+        if let Some(p) = clic
+            && rect.contains(p)
+            && ui.ctx().layer_id_at(p) == Some(ui.layer_id())
+        {
+            self.choisir_image(n);
+        }
+        if self.image_choisie(n) {
+            ui.painter()
+                .rect_stroke(rect, 0.0, Stroke::new(1.5_f32, theme.accent), StrokeKind::Outside);
         }
     }
 
@@ -593,14 +707,17 @@ impl Redaction {
         let base = match self.rects_images.get(&n).map(|r| r.width()) {
             Some(l) if l > 0.0 => l,
             _ if image.largeur_pc > 0 => image.largeur_pc as f32,
-            _ => image.width.max(LARGEUR_PC_MIN) as f32,
+            _ => crate::images::largeur_origine(
+                image.width.max(LARGEUR_PC_MIN) as f32,
+                self.pixels_par_point(),
+            ),
         };
         let largeur = if agrandir {
             base * PAS_CLAVIER
         } else {
             base / PAS_CLAVIER
         };
-        let largeur = largeur_pc(borner(largeur, self.gestes_image.largeur_max));
+        let largeur = largeur_pc(borner(largeur, self.largeur_max_de(n)));
         self.ecrire_largeur(n, largeur, ms);
     }
 
@@ -615,7 +732,13 @@ impl Redaction {
             self.action_image = Some(ActionImage::Copier(reference.clone()));
             ui.close();
         }
-        if ui.button("Enregistrer l’image sous…").clicked() {
+        let enregistrer = ui.button("Enregistrer l’image sous…");
+        let enregistrer = if self.note_protegee() {
+            enregistrer.on_hover_text(IMAGE_EN_CLAIR)
+        } else {
+            enregistrer
+        };
+        if enregistrer.clicked() {
             self.action_image = Some(ActionImage::Enregistrer(reference.clone()));
             ui.close();
         }
@@ -660,11 +783,15 @@ impl Redaction {
                 self.changer_de_taille(n, false, ms);
                 ui.close();
             }
+            let a_l_origine = crate::images::a_la_taille_d_origine(&reference, self.pixels_par_point());
             if ui
-                .add_enabled(reference.width > 0, egui::Button::new(TAILLE_D_ORIGINE))
+                .add_enabled(
+                    reference.width > 0 && !a_l_origine,
+                    egui::Button::new(TAILLE_D_ORIGINE),
+                )
                 .clicked()
             {
-                self.ecrire_largeur(n, reference.width.clamp(LARGEUR_PC_MIN, LARGEUR_PC_MAX), ms);
+                self.image_a_la_taille_d_origine(n, ms);
                 ui.close();
             }
             if ui
@@ -737,28 +864,37 @@ mod tests {
             30.0
         );
         assert_eq!(largeur_pc(10.0), 48);
-        assert_eq!(largeur_pc(9000.0), 4000);
+        assert_eq!(largeur_pc(9000.0), 8000);
     }
 
     #[test]
-    fn double_clic_comme_le_navigateur() {
+    fn double_clic_taille_d_origine_puis_automatique() {
+        use crate::images::bascule_double_clic;
         let mut image = ImageRef {
             width: 1600,
             height: 1200,
             ..ImageRef::nouvelle("i", "k")
         };
         assert_eq!(
-            bascule_double_clic(&image),
+            bascule_double_clic(&image, 1.0),
             1600,
             "automatique → taille d'origine"
         );
+        // FR-138 : une largeur choisie revient aussi à la taille d'origine…
         image.largeur_pc = 300;
-        assert_eq!(bascule_double_clic(&image), 0, "choisie → automatique");
+        assert_eq!(
+            bascule_double_clic(&image, 1.0),
+            1600,
+            "choisie → taille d'origine"
+        );
+        // … et de la taille d'origine on passe à l'automatique.
+        image.largeur_pc = 1600;
+        assert_eq!(bascule_double_clic(&image, 1.0), 0, "origine → automatique");
         image.largeur_pc = 0;
         image.width = 9000;
-        assert_eq!(bascule_double_clic(&image), 4000);
+        assert_eq!(bascule_double_clic(&image, 1.0), 8000);
         image.width = 0;
-        assert_eq!(bascule_double_clic(&image), 0, "origine inconnue");
+        assert_eq!(bascule_double_clic(&image, 1.0), 0, "origine inconnue");
     }
 
     #[test]

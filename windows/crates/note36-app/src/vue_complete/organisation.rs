@@ -134,6 +134,13 @@ impl VueComplete {
         if ctx.input_mut(|i| i.consume_shortcut(&RACCOURCI_RECHERCHE)) {
             self.actions.push(Action::RechercheGlobale);
         }
+        // « Rechercher « … » dans toutes les notes » du menu clic droit (FR-137).
+        if let Some(requete) = crate::redaction::menu_contextuel::prendre_recherche_partout(ctx) {
+            self.ouvrir_recherche_globale();
+            if let Some(g) = self.globale.as_mut() {
+                g.requete = requete;
+            }
+        }
         self.afficher_recherche_globale(ctx, theme);
     }
 

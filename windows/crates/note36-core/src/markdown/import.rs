@@ -12,7 +12,7 @@ mod tests;
 
 use super::emphase;
 use crate::lignes::TAILLES_TITRE;
-use crate::modele::{Block, BlockType, StyleSpan, TableData, longueur_utf16};
+use crate::modele::{Block, BlockType, STYLE_CODE, StyleSpan, TableData, longueur_utf16};
 use crate::operations::blanc_kotlin;
 use crate::styles::{self, Attribut, Changement};
 
@@ -117,6 +117,14 @@ fn sous_titre(ligne: &str) -> Option<(usize, &str)> {
     ((1..=6).contains(&dieses) && texte.len() < apres.len()).then_some((dieses, texte))
 }
 
+/// Clôture ouvrante d'un bloc de code (D-061) : trois accents graves ou plus en tête de ligne
+/// (un mot de langage peut suivre, « ```rust », il est ignoré) ; rend la suite d'accents graves.
+fn cloture_ouvrante(debut: &str) -> Option<String> {
+    let n = debut.chars().take_while(|c| *c == '`').count();
+    let reste = &debut[n..];
+    (n >= 3 && !reste.contains('`')).then(|| "`".repeat(n))
+}
+
 /// Lignes Markdown réunies par `\n` en un texte sans marques d'emphase, avec ses portions
 /// (FR-122 : l'emphase devient de vraies portions, là où Android la retire ou la laisse).
 fn texte_mis_en_forme(lignes: &[String]) -> (String, Vec<StyleSpan>) {
@@ -164,6 +172,8 @@ pub fn bloc_de_titre(dieses: usize, texte: &str) -> Block {
 #[derive(Default)]
 struct Lecture {
     blocs: Vec<Block>,
+    /// Bloc de code ```` ``` ```` ouvert (D-061) : sa clôture et ses lignes, à la lettre.
+    code: Option<(String, Vec<String>)>,
     paragraphe: Vec<String>,
     puces: Vec<String>,
     numeros: Vec<String>,
@@ -224,7 +234,20 @@ impl Lecture {
         });
     }
 
+    /// Ferme le bloc de code ouvert (aussi en fin de texte, sans clôture).
+    fn fermer_code(&mut self) {
+        if let Some((_, lignes)) = self.code.take() {
+            self.blocs.push(Block {
+                genre: BlockType::Text,
+                text: lignes.join("\n"),
+                style: Some(STYLE_CODE.to_owned()),
+                ..Block::default()
+            });
+        }
+    }
+
     fn tout_fermer(&mut self) {
+        self.fermer_code();
         self.fermer_paragraphe();
         self.fermer_puces();
         self.fermer_numeros();
@@ -246,6 +269,10 @@ impl Lecture {
 /// et des sous-titres devient des portions gras, italique, barré, là où Android retire `**` et
 /// `__` des seuls paragraphes. Le titre de tête perd ses marques d'emphase. Les cellules de
 /// tableau restent à la lettre.
+///
+/// Menu « Styles » (D-061) : `` `code` `` devient une portion de code en ligne ; un bloc
+/// ```` ``` ```` (ou plus d'accents graves, un nom de langage pouvant suivre) devient un
+/// paragraphe de style `code`, lignes prises à la lettre jusqu'à la clôture (ou la fin du texte).
 pub fn importer_markdown(source: &str) -> NoteLue {
     let source = source.replace("\r\n", "\n").replace('\r', "\n");
     let lignes: Vec<&str> = source.split('\n').collect();
@@ -256,6 +283,25 @@ pub fn importer_markdown(source: &str) -> NoteLue {
     for (index, brute) in lignes.iter().enumerate() {
         let ligne = brute.trim_end_matches(blanc_kotlin);
         let debut = ligne.trim_start_matches(blanc_kotlin);
+        // Bloc de code (D-061) : ses lignes à la lettre jusqu'à la clôture.
+        if let Some((cloture, lignes_code)) = lecture.code.as_mut() {
+            if debut.starts_with(cloture.as_str())
+                && debut
+                    .trim_start_matches('`')
+                    .trim_matches(blanc_kotlin)
+                    .is_empty()
+            {
+                lecture.fermer_code();
+            } else {
+                lignes_code.push((*brute).to_owned());
+            }
+            continue;
+        }
+        if let Some(cloture) = cloture_ouvrante(debut) {
+            lecture.tout_fermer();
+            lecture.code = Some((cloture, Vec::new()));
+            continue;
+        }
         // Ligne vide, ou signature de notre propre export (jamais réimportée).
         if ligne.is_empty() || (lecture.blocs.is_empty() && signature(ligne.trim_matches(blanc_kotlin))) {
             lecture.tout_fermer();

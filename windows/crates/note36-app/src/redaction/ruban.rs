@@ -122,6 +122,8 @@ pub struct EtatRuban {
     pub tableau: bool,
     /// L'insertion d'images est branchée (FR-063).
     pub image: bool,
+    /// Entrées du menu « Styles » (FR-139).
+    pub styles: super::menu_styles::EtatStyles,
 }
 
 /// Action demandée par le ruban.
@@ -179,6 +181,7 @@ impl Redaction {
             lien: e.lien_possible(),
             tableau: possible,
             image: false,
+            styles: e.etat_styles(false),
         };
         self.etat_cellules(&mut etat);
         etat
@@ -284,6 +287,13 @@ pub fn afficher(ui: &mut Ui, theme: &Theme, etat: &EtatRuban) -> Option<ActionRu
                 police(ui, theme, etat, &mut action);
                 separateur(ui, theme);
                 paragraphe(ui, theme, etat, &mut action);
+                separateur(ui, theme);
+                // Menu « Styles » (FR-139).
+                if let Some(style) =
+                    super::menu_styles::bouton(ui, theme, &etat.styles, etat.actif && etat.mise_en_forme)
+                {
+                    action = Some(ActionRuban::Commune(Action::Style(style)));
+                }
                 separateur(ui, theme);
                 insertion(ui, theme, etat, &mut action);
             });

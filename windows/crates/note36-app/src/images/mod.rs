@@ -36,7 +36,10 @@ use crate::theme::{self, Jeton, Theme};
 pub use decodage::{
     Echec, MEMOIRE_MAX_PAR_FIL, decoder, dimensions_reduites, lire_et_decoder, memoire_estimee,
 };
-pub use taille::{Zone, taille_affichee};
+pub use taille::{
+    LARGEUR_PC_MAX, LARGEUR_PC_MIN, Zone, a_la_taille_d_origine, bascule_double_clic, largeur_max_agrandie,
+    largeur_origine, taille_affichee, taille_origine,
+};
 
 use decodage::{Equipe, Resultat, Travail};
 

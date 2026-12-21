@@ -5,6 +5,21 @@ Tenu par l'agent Package, version par version, en français et du point de vue d
 Chaque version reprend les lignes de son entrée dans `crates/note36-app/src/nouveautes.rs`
 (fenêtre « Nouveautés » de l'application) : les deux sont modifiés ensemble.
 
+## 0.1.4 — 21 décembre 2026
+
+- **Nouveau** : menu « Styles », dans le ruban et dans la barre des notes rapides : code en
+  ligne, machine à écrire, surligneur, petit, majuscules, chapeau et bloc de code. Un second
+  appui retire le style ; « Effacer les styles » (Ctrl+Espace) les retire tous.
+- **Nouveau** : clic droit dans une note (notes rapides et vue complète) : Annuler, Couper,
+  Copier, Coller, Coller sans mise en forme, et les sous-menus Casse, Lignes (dupliquer, monter,
+  descendre, trier, retirer les doublons) et Insérer (date, case à cocher, séparation). Maj+F10
+  l’ouvre au clavier.
+- **Corrigé** : notes rapides : une image se colle (Ctrl+V) ou se dépose dans la note ; elle se
+  sélectionne d’un clic, se copie et s’efface.
+- **Corrigé** : une image collée garde sa taille d’origine : une capture d’écran se revoit à la
+  même taille qu’à l’écran, même plus large que la page. Les poignées l’agrandissent jusqu’à
+  quatre fois ; un double-clic ou « Taille d’origine » la remet comme avant.
+
 ## 0.1.3 — 21 décembre 2026
 
 - **Nouveau** : les caractères japonais, chinois, coréens, grecs et russes, les symboles et les

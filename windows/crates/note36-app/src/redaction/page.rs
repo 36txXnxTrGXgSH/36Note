@@ -40,7 +40,9 @@ mod insertion;
 
 // Branchés dans la vue complète avec l'éditeur de page (FR-055).
 #[allow(unused_imports)]
-pub use insertion::{DemandeImage, TravailImage};
+pub use insertion::{DemandeImage, InsertionImages, TravailImage};
+#[cfg(test)]
+pub use insertion::{PressePapiers, simuler_presse_papiers};
 
 use super::barre;
 use super::ruban::{self, ActionRuban};
@@ -138,7 +140,7 @@ pub struct EditeurPage {
     /// Insertion d'images branchée (FR-063) : le propriétaire exécute les écritures d'images
     /// ([`EditeurPage::a_poser_image`]).
     images_possibles: bool,
-    images: insertion::ImagesPage,
+    images: insertion::InsertionImages,
     /// Dossier et porteur de protection de la page (recréation, D-046).
     parent: Option<String>,
     porteur: Option<String>,
@@ -167,7 +169,9 @@ impl EditeurPage {
             info: vue_page::ligne_info(item.created_at, item.updated_at, ""),
             ..EnTete::default()
         };
-        let redaction = Redaction::en_page(document_de_page(&origine.corps), en_tete);
+        let mut redaction = Redaction::en_page(document_de_page(&origine.corps), en_tete);
+        // « Enregistrer l'image sous… » d'une page protégée prévient (revue de FR-137).
+        redaction.signaler_note_protegee(item.est_protege());
         let enregistree = redaction.edition.generation;
         Some(EditeurPage {
             redaction,
@@ -185,7 +189,7 @@ impl EditeurPage {
             forcer: false,
             echec: None,
             images_possibles: false,
-            images: insertion::ImagesPage::default(),
+            images: insertion::InsertionImages::default(),
             parent: item.parent_id.clone(),
             porteur: item.lock_owner_id.clone(),
             titre_valide: None,
@@ -752,6 +756,7 @@ impl EditeurPage {
 mod tests {
     /// Taille et déplacement des images à la souris et au clavier (FR-126).
     mod tests_images;
+    mod tests_taille_origine;
     use super::*;
     use crate::mode::Mode;
     use crate::theme::Prereglage;
@@ -1558,6 +1563,7 @@ mod tests {
         let Some(mut p) = EditeurPage::ouvrir(&banc.item(&id), &banc.trousseau) else {
             panic!("page en clair")
         };
+        assert!(!p.redaction.note_protegee());
         let t0 = Instant::now();
         assert!(p.a_ecrire(t0, false).is_none(), "rien de modifié");
         edition(&mut p).aller(Position::new(0, 5), false);
@@ -2042,6 +2048,8 @@ mod tests {
         let Some(mut p) = EditeurPage::ouvrir(&banc.item(&id), &banc.trousseau) else {
             panic!("coffre ouvert")
         };
+        // Revue de FR-137 : « Enregistrer l'image sous… » de cette page prévient (fichier en clair).
+        assert!(p.redaction.note_protegee());
         p.autoriser_images(true);
         let ctx = Context::default();
         let png = std::fs::read(fichier_png(&banc.dossier.join("source"), "s.png", 8, 8)).unwrap();
@@ -2200,7 +2208,7 @@ mod tests {
         assert!((88..=92).contains(&apres.largeur_pc), "{}", apres.largeur_pc);
         assert_eq!(apres.largeur_telephone, 0.4, "largeurTelephone jamais modifiée");
         assert_eq!(super::super::image_vue::largeur_pc(10.0), 48);
-        assert_eq!(super::super::image_vue::largeur_pc(9000.0), 4000);
+        assert_eq!(super::super::image_vue::largeur_pc(9000.0), 8000);
         // Double-clic sur la poignée : taille automatique (après le délai d'un double-clic, le
         // clic qui a choisi l'image ne compte pas).
         for _ in 0..50 {

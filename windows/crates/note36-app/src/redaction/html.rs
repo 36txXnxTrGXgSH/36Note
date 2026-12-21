@@ -11,6 +11,12 @@
 //!   sombre. Les listes (`<ul>` / `<ol>` d'une page, paragraphes `mso-list` de Word dont la puce
 //!   ou le numéro est dans un `<span style='mso-list:Ignore'>`) deviennent des lignes à puces ou
 //!   numérotées (FR-122), sans la marque écrite.
+//! - Menu « Styles » (FR-139, D-061) : le code en ligne s'écrit `<code>`, la machine à écrire
+//!   `<tt>`, « Petit » `<small>`, les majuscules `text-transform:uppercase` (le texte reste celui
+//!   d'origine), le bloc de code `<pre><code>`, le chapeau `<p class="lead">` (taille et couleur
+//!   en style). Au collage, `<code>` / `<kbd>` / `<samp>`, `<tt>` ou une police à chasse fixe,
+//!   `<small>`, `text-transform:uppercase`, un fond coloré (surligneur, teinte la plus proche),
+//!   `<pre>` (blancs gardés) et `class="lead"` reviennent en styles.
 //! - Le HTML du presse-papiers est lu en entier (CF_HTML, coupé au premier NUL) : le fragment
 //!   est repéré par ses commentaires `StartFragment` / `EndFragment`, à défaut par les décalages
 //!   de l'en-tête (FR-122).
@@ -42,6 +48,8 @@ pub struct Collage {
     pub portions: Vec<PortionCollee>,
     /// Genre de chaque ligne de `texte` (puce, numéro) ; vide quand il n'y a aucune liste.
     pub genres: Vec<GenreLigne>,
+    /// Style de paragraphe de chaque ligne (`chapeau`, `code`, FR-139) ; vide sans style.
+    pub styles: Vec<Option<String>>,
     /// Texte tel que le copient les logiciels en texte brut : `texte` plus les marques de liste
     /// de Word (« - », « 1. »), pour reconnaître le texte collé ([`redonne_le_texte`]).
     pub reference: String,
@@ -50,7 +58,9 @@ pub struct Collage {
 impl Collage {
     /// Le collage porte-t-il de la mise en forme (portions ou listes) ?
     pub fn mis_en_forme(&self) -> bool {
-        !self.portions.is_empty() || self.genres.iter().any(|g| *g != GenreLigne::Texte)
+        !self.portions.is_empty()
+            || self.genres.iter().any(|g| *g != GenreLigne::Texte)
+            || self.styles.iter().any(Option::is_some)
     }
 }
 
@@ -87,6 +97,14 @@ struct Style {
     couleur: Option<i32>,
     /// Dans la marque d'une liste de Word (`mso-list:Ignore`) : texte non collé.
     marque_liste: bool,
+    /// Menu « Styles » (FR-139) : code en ligne, chasse fixe, majuscules, petit, surligneur ; dans
+    /// un `<pre>` (blancs gardés, lignes d'un bloc de code).
+    code: bool,
+    mono: bool,
+    majuscules: bool,
+    petit: bool,
+    surligneur: Option<i32>,
+    pre: bool,
 }
 
 impl Style {
@@ -104,6 +122,26 @@ impl Style {
         }
         if let Some(i) = self.couleur {
             c.push(Changement::couleur(i));
+        }
+        // Dans un bloc de code, le code en ligne et la chasse fixe vont de soi.
+        let code = self.code && !self.pre;
+        for (oui, a) in [
+            (code, Attribut::Code),
+            (self.mono && !code && !self.pre, Attribut::Mono),
+            (self.majuscules, Attribut::Majuscules),
+        ] {
+            if oui {
+                c.push(Changement::attribut(a, true));
+            }
+        }
+        if self.petit {
+            c.push(Changement::cran(super::menu_styles::CRAN_PETIT));
+        }
+        if let Some(h) = self.surligneur {
+            c.push(Changement {
+                surligneur: Some(h),
+                ..Changement::default()
+            });
         }
         c
     }
@@ -369,6 +407,10 @@ fn style_de(balise: &Balise<'_>, parent: Style) -> Style {
         "u" | "ins" => s.souligne = true,
         "s" | "strike" | "del" => s.barre = true,
         "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "th" => s.gras = true,
+        "code" | "kbd" | "samp" => s.code = true,
+        "tt" => s.mono = true,
+        "small" => s.petit = true,
+        "pre" => s.pre = true,
         _ => {}
     }
     if let Some(c) = attribut(balise.attributs, "color").and_then(couleur_css) {
@@ -399,6 +441,15 @@ fn style_de(balise: &Balise<'_>, parent: Style) -> Style {
                     }
                 }
                 "mso-list" if valeur.starts_with("ignore") => s.marque_liste = true,
+                "font-family" => {
+                    s.mono = ["mono", "courier", "consolas", "menlo", "hack"]
+                        .iter()
+                        .any(|f| valeur.contains(f));
+                }
+                "text-transform" => s.majuscules = valeur.starts_with("uppercase"),
+                "background" | "background-color" => {
+                    s.surligneur = couleur_css(&valeur).and_then(teinte_proche);
+                }
                 _ => {}
             }
         }
@@ -469,6 +520,16 @@ pub fn importer(html: &str) -> Collage {
     let mut ligne_word: Option<usize> = None;
     let mut marque = String::new();
     let mut lignes_comptees = (0usize, 0usize);
+    // Styles de paragraphe des lignes (FR-139) : bloc de code (`<pre>`), chapeau (`lead`).
+    let mut styles: Vec<Option<String>> = Vec::new();
+    let poser_style = |styles: &mut Vec<Option<String>>, de: usize, a: usize, style: &str| {
+        if styles.len() <= a {
+            styles.resize(a + 1, None);
+        }
+        for s in &mut styles[de..=a] {
+            *s = Some(style.to_owned());
+        }
+    };
     let ligne_courante = |texte: &str, compte: &mut (usize, usize)| {
         compte.1 += texte[compte.0..].matches('\n').count();
         compte.0 = texte.len();
@@ -509,7 +570,24 @@ pub fn importer(html: &str) -> Collage {
     loop {
         let suivante = balise_suivante(source, curseur);
         let fin_texte = suivante.as_ref().map_or(source.len(), |b| b.debut);
-        if cache == 0 {
+        let en_pre = pile.last().is_some_and(|(_, s)| s.pre);
+        if cache == 0 && en_pre {
+            // `<pre>` : blancs et retours à la ligne gardés, sans le retour qui suit `<pre>`.
+            let brut = decoder_entites(&source[curseur..fin_texte]).replace("\r\n", "\n");
+            let brut = if collage.texte.is_empty() || collage.texte.ends_with('\n') {
+                brut.strip_prefix('\n').map_or(brut.clone(), str::to_owned)
+            } else {
+                brut
+            };
+            if !brut.is_empty() {
+                let style = pile.last().map(|(_, s)| *s).unwrap_or_default();
+                let l = ligne_courante(&collage.texte, &mut lignes_comptees);
+                collage.reference.push_str(&brut);
+                pousser(&brut, style, &mut collage, &mut longueur);
+                let l2 = l + brut.matches('\n').count();
+                poser_style(&mut styles, l, l2, note36_core::modele::STYLE_CODE);
+            }
+        } else if cache == 0 {
             let brut = decoder_entites(&source[curseur..fin_texte]);
             let mut texte = String::with_capacity(brut.len());
             for c in brut.chars() {
@@ -597,6 +675,13 @@ pub fn importer(html: &str) -> Collage {
             ("p" | "div", true) => ligne_word = None,
             _ => {}
         }
+        if !balise.fermante
+            && matches!(nom, "p" | "div")
+            && attribut(balise.attributs, "class").is_some_and(|c| c.split_whitespace().any(|c| c == "lead"))
+        {
+            let l = ligne_courante(&collage.texte, &mut lignes_comptees);
+            poser_style(&mut styles, l, l, note36_core::modele::STYLE_CHAPEAU);
+        }
         if balise.fermante {
             if let Some(i) = pile.iter().rposition(|(n, _)| n == nom) {
                 pile.truncate(i);
@@ -624,6 +709,11 @@ pub fn importer(html: &str) -> Collage {
     if genres.iter().any(|g| *g != GenreLigne::Texte) {
         genres.resize(nb_lignes, GenreLigne::Texte);
         collage.genres = genres;
+    }
+    styles.truncate(nb_lignes);
+    if styles.iter().any(Option::is_some) {
+        styles.resize(nb_lignes, None);
+        collage.styles = styles;
     }
     collage
 }
@@ -915,8 +1005,13 @@ fn css(e: &Effet) -> String {
     if let Some(f) = e.fond {
         let _ = write!(s, "background-color:{};", hexa(f.to_opaque()));
     }
+    if e.majuscules {
+        s.push_str("text-transform:uppercase;");
+    }
     if let Some(p) = e.taille_pt {
         let _ = write!(s, "font-size:{p}pt;");
+    } else if e.cran == super::menu_styles::CRAN_PETIT {
+        // « Petit » : `<small>` (voir `exporter`).
     } else if e.cran != 0 {
         let pt = 12.0 * super::vue_page::facteur_cran(e.cran);
         let _ = write!(s, "font-size:{pt:.1}pt;");
@@ -949,6 +1044,13 @@ fn tableau_html(t: &TableData) -> String {
 pub fn exporter(doc: &Document, a: Position, b: Position, theme: &Theme) -> String {
     let mut h = String::new();
     let mut liste: Option<&str> = None;
+    // Bloc de code ouvert (`<pre><code>`, FR-139) : identifiant du bloc.
+    let mut pre: Option<String> = None;
+    let fermer_pre = |h: &mut String, pre: &mut Option<String>| {
+        if pre.take().is_some() {
+            h.push_str("</code></pre>");
+        }
+    };
     let fermer_liste = |h: &mut String, liste: &mut Option<&str>| {
         if let Some(l) = liste.take() {
             let _ = write!(h, "</{l}>");
@@ -959,6 +1061,7 @@ pub fn exporter(doc: &Document, a: Position, b: Position, theme: &Theme) -> Stri
             continue;
         };
         if vue.genre == GenreLigne::Atomique {
+            fermer_pre(&mut h, &mut pre);
             fermer_liste(&mut h, &mut liste);
             let pris = n < b.ligne || (n == b.ligne && n > a.ligne);
             if pris && let Some(t) = &vue.bloc.table {
@@ -977,6 +1080,20 @@ pub fn exporter(doc: &Document, a: Position, b: Position, theme: &Theme) -> Stri
         if n == b.ligne && n > a.ligne && fin == 0 {
             break;
         }
+        // Bloc de code : ses lignes à la lettre dans un seul `<pre><code>`.
+        if vue.bloc.est_code() {
+            fermer_liste(&mut h, &mut liste);
+            if pre.as_deref() == Some(vue.bloc.id.as_str()) {
+                h.push('\n');
+            } else {
+                fermer_pre(&mut h, &mut pre);
+                h.push_str("<pre><code>");
+                pre = Some(vue.bloc.id.clone());
+            }
+            h.push_str(&echapper_pre(&vue.texte[debut..fin]));
+            continue;
+        }
+        fermer_pre(&mut h, &mut pre);
         let voulue = match vue.genre {
             GenreLigne::Puce => Some("ul"),
             GenreLigne::Numero => Some("ol"),
@@ -996,7 +1113,17 @@ pub fn exporter(doc: &Document, a: Position, b: Position, theme: &Theme) -> Stri
             _ => "",
         };
         let balise = if liste.is_some() { "li" } else { "p" };
-        let _ = write!(h, "<{balise}{alignement}>");
+        if vue.bloc.est_chapeau() {
+            // Chapeau : classe `lead` et son rendu en style (14 pt, couleur secondaire).
+            let _ = write!(
+                h,
+                "<{balise} class=\"lead\" style=\"font-size:{}pt;color:{}\">",
+                super::styles_texte::POINTS_CHAPEAU,
+                hexa(theme.texte_secondaire.to_opaque())
+            );
+        } else {
+            let _ = write!(h, "<{balise}{alignement}>");
+        }
         let liens = liens::trouver(vue.texte);
         for (x, y, e) in morceaux(vue.texte, &vue.portions, &liens, theme) {
             let (x, y) = (x.max(debut), y.min(fin));
@@ -1005,16 +1132,41 @@ pub fn exporter(doc: &Document, a: Position, b: Position, theme: &Theme) -> Stri
             }
             let texte = echapper(&vue.texte[x..y]);
             let style = css(&e);
-            if style.is_empty() {
-                h.push_str(&texte);
+            let mut morceau = if style.is_empty() {
+                texte
             } else {
-                let _ = write!(h, "<span style=\"{style}\">{texte}</span>");
+                format!("<span style=\"{style}\">{texte}</span>")
+            };
+            // Menu « Styles » : balises reconnues des autres logiciels.
+            if e.cran == super::menu_styles::CRAN_PETIT && e.taille_pt.is_none() {
+                morceau = format!("<small>{morceau}</small>");
             }
+            if e.code {
+                morceau = format!("<code>{morceau}</code>");
+            } else if e.mono {
+                morceau = format!("<tt>{morceau}</tt>");
+            }
+            h.push_str(&morceau);
         }
         let _ = write!(h, "</{balise}>");
     }
+    fermer_pre(&mut h, &mut pre);
     fermer_liste(&mut h, &mut liste);
     h
+}
+
+/// Échappe le texte d'un bloc de code : les tabulations restent des tabulations.
+fn echapper_pre(texte: &str) -> String {
+    let mut s = String::with_capacity(texte.len());
+    for c in texte.chars() {
+        match c {
+            '&' => s.push_str("&amp;"),
+            '<' => s.push_str("&lt;"),
+            '>' => s.push_str("&gt;"),
+            c => s.push(c),
+        }
+    }
+    s
 }
 
 #[cfg(test)]

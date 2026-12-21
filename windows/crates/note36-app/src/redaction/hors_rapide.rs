@@ -5,17 +5,24 @@
 //! Proposé en mode rapide (FR-034) : niveaux de titre (gras + 20 / 16 / 14 pt sur tout le bloc,
 //! D-002), listes, gras, italique, barré, liens (détectés dans le texte), tableaux. Tout le reste
 //! est « de la vue complète » : couleur, surligneur, souligné, tailles (`sizeStep`, `taillePt`
-//! hors titre), exposant / indice, alignement, mises en forme de cellules, images, blocs d'une
-//! version plus récente.
+//! hors titre), exposant / indice, alignement, mises en forme de cellules, légende d'une image,
+//! blocs d'une version plus récente. Une image seule n'en est plus (FR-136 : les notes rapides
+//! les collent et les montrent).
+//!
+//! Le menu « Styles » (FR-139) existe aussi en mode rapide : code en ligne, machine à écrire,
+//! majuscules, surligneur jaune, « Petit » (cran -1), chapeau et bloc de code n'y déclenchent
+//! rien.
 
 use note36_core::lignes::niveau_titre;
 use note36_core::modele::{Block, BlockType, StyleSpan};
 
+use super::menu_styles::{CRAN_PETIT, TEINTE_SURLIGNEUR};
+
 fn portion_hors_rapide(s: &StyleSpan, titre: bool) -> bool {
     s.color_index.is_some()
-        || s.highlight.is_some()
+        || s.highlight.is_some_and(|h| h != TEINTE_SURLIGNEUR)
         || s.underline
-        || s.size_step != 0
+        || (s.size_step != 0 && s.size_step != CRAN_PETIT)
         || s.position != 0
         || (s.taille_pt.is_some() && !titre)
 }
@@ -23,7 +30,9 @@ fn portion_hors_rapide(s: &StyleSpan, titre: bool) -> bool {
 /// Le bloc porte-t-il une mise en forme de la vue complète ?
 pub fn bloc_hors_rapide(bloc: &Block) -> bool {
     match &bloc.genre {
-        BlockType::Image | BlockType::Inconnu(_) => return true,
+        BlockType::Inconnu(_) => return true,
+        // Une image s'affiche en note rapide (FR-136) ; sa légende, non.
+        BlockType::Image if !bloc.text.trim().is_empty() => return true,
         // Mises en forme de cellules.
         BlockType::Table
             if bloc
@@ -116,8 +125,10 @@ mod tests {
                 alignement: Some("CENTRE".to_owned()),
                 ..texte("abc", vec![])
             },
+            // Une image avec une légende (la note rapide ne montre pas les légendes).
             Block {
                 genre: BlockType::Image,
+                text: "Légende".to_owned(),
                 image: Some(ImageRef::nouvelle("i1", "clé")),
                 ..Block::default()
             },
@@ -139,5 +150,24 @@ mod tests {
         for (i, bloc) in cas.iter().enumerate() {
             assert!(bloc_hors_rapide(bloc), "cas {i}");
         }
+    }
+
+    /// FR-136 : une image collée dans une note rapide ne fait pas proposer la vue complète.
+    #[test]
+    fn une_image_seule_reste_en_note_rapide() {
+        let image = Block {
+            genre: BlockType::Image,
+            image: Some(ImageRef::nouvelle("i1", "clé")),
+            ..Block::default()
+        };
+        assert!(!bloc_hors_rapide(&image));
+        let centree = Block {
+            alignement: Some("CENTRE".to_owned()),
+            ..image
+        };
+        assert!(
+            bloc_hors_rapide(&centree),
+            "l'alignement, lui, relève de la vue complète"
+        );
     }
 }

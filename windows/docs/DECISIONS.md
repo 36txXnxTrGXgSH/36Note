@@ -606,3 +606,75 @@ d'émojis, pas le japonais, le chinois, le coréen ni la plupart des autres écr
   sans liaison des lettres, hébreu et arabe affichés de gauche à droite, écritures indiennes et
   thaï sans ligatures ni placement fin des voyelles ; émojis en noir et blanc. Bien rendus : CJK,
   grec, cyrillique, symboles, latin étendu.
+
+## D-061 (2026-12-21) — menu « Styles » : format partagé
+Demande de l'utilisateur, maquettes validées (vue complète et notes rapides) : un menu « Styles ».
+- **Déjà présents, simples raccourcis** : Surligneur (= `highlight`, teinte jaune de la palette),
+  Petit (= `sizeStep` −1).
+- **Nouveaux attributs de portion** (`StyleSpan`, champs JSON camelCase, écrits seulement s'ils
+  sont vrais, pour que les notes existantes ne changent pas d'un octet) : `code` (code en ligne :
+  chasse fixe + fond), `mono` (machine à écrire : chasse fixe), `majuscules` (affichage en
+  capitales, le texte enregistré ne change pas).
+- **Nouveau style de paragraphe** (`Block`, champ `style`) : `"chapeau"` (paragraphe
+  d'introduction, ≈ +2 pt, couleur secondaire) et `"code"` (bloc de code : chasse fixe, fond,
+  texte préformaté, Entrée reste dans le bloc, Tab insère des espaces). Valeur inconnue gardée et
+  réécrite telle quelle.
+- **Android 1.26** garde ces champs inconnus intacts (D-040, portions et blocs) et les affiche en
+  texte normal ; rendu Android prévu dans une livraison Android ultérieure (1.27).
+- Exports : Markdown (`` `code` ``, bloc ```` ``` ````, chapeau = paragraphe), HTML/OneNote
+  (`<code>`, `<tt>`, `<pre><code>`, `text-transform`, `<p class=lead>` en style en ligne) ;
+  connecteur IA : clés `code`, `mono`, `majuscules`, style de paragraphe.
+- « Effacer les styles » retire ces attributs et le style de paragraphe (règle D-040 inchangée
+  pour les champs inconnus d'autres versions).
+- **Raccourcis retenus** (FR-139, aucun conflit avec `menus::TABLE` ni la page, test
+  `aucun_raccourci_n_est_deja_pris`) : Code en ligne **Ctrl+Maj+E** (Ctrl+E centre en page),
+  Machine à écrire Ctrl+Maj+M, Surligneur Ctrl+Maj+H, Petit Ctrl+Maj+, (aussi « ? » d'AZERTY),
+  Majuscules Ctrl+Maj+U, Chapeau **Ctrl+Maj+P** (Ctrl+Maj+L supprime la ligne, D-029), Bloc de
+  code Ctrl+Maj+C (reçu comme « copier » avec Maj), Effacer les styles Ctrl+Espace.
+- Sans sélection, un style de paragraphe se pose sur la ligne du curseur et se retire de tout
+  son bloc ; deux blocs de code voisins n'en font qu'un. Majuscules : un caractère dont la
+  capitale fait deux lettres (« ß ») reste tel quel à l'écran (colonnes du curseur inchangées).
+- **Revue (2026-12-21)** : la fusion de la synchro traite `style` comme l'alignement (trois
+  voies ; deux styles différents = point bloquant « Propriétés ») ; une ligne de code qui
+  franchit un tableau (Alt+↑/↓) reste du code. Android 1.26 vérifié dans ses sources : les
+  champs inconnus de portion et de bloc survivent à la frappe, à la mise en forme, à « Effacer
+  la mise en forme », au widget et aux notes protégées ; seules les parties détachées d'un bloc
+  coupé sur le téléphone (tableau ou image insérés au milieu, liste ou alignement sur une partie
+  du bloc) perdent le style de paragraphe (règle D-040), le début du bloc le garde.
+- **Pour Android 1.27** (rendu de ces styles) : écrire `code`, `mono`, `majuscules` et `style`
+  **seulement s'ils sont présents** (`@EncodeDefault(NEVER)` ou équivalent) — avec
+  `encodeDefaults = true`, un `"code":false` ou `"style":null` écrit partout changerait les
+  octets des notes et l'empreinte de synchro (le PC ne les écrit pas).
+
+## D-062 (2026-12-21) — taille d’origine des images (FR-138, complète D-054)
+Demande de l'utilisateur : une capture collée était réduite ; « être fidèle à la résolution
+d'origine », pouvoir agrandir « même si ça dépasse ».
+- **Taille d'origine = un pixel de l'image pour un pixel de l'écran** (`largeur ÷ pixels par
+  point`), comme `ImageRef.largeurOrigine(densite)` d'Android. Remplace « un pixel d'image = un
+  point » de FR-037 : à 219 %, une capture de 1 920 pixels fait 877 points (et non 1 920).
+- Une image **insérée sur le PC** (collée, déposée, choisie ; vue complète et notes rapides)
+  reçoit `largeurPc` = sa taille d'origine pour l'écran du moment ; elle s'affiche **même plus
+  large que la page**, la zone de rédaction défilant alors de côté. Une image venue du téléphone
+  (`largeurPc` = 0) garde l'automatique : adaptée à la page et à 75 % de la hauteur (50 % en mode
+  rapide), jamais au-delà de sa taille d'origine (en pixels d'écran désormais).
+- Une largeur choisie est gardée telle quelle en mode rapide comme en vue complète (plus de
+  borne à 50 % de la hauteur ni à la largeur de la page) ; à moins d'un point de l'origine, elle
+  est montrée exactement à l'origine, et le coin de l'image est posé sur un pixel entier (net).
+- `largeurPc` : **48–8 000** (au lieu de 4 000) ; poignées et « Agrandir » jusqu'à 4 × la taille
+  d'origine (au moins la largeur de la page). Android 1.26 lit la valeur telle quelle (`Int`,
+  aucune borne à la lecture ; seul `WebApi.taillerImage` borne à 4 000 ce qu'écrit son
+  navigateur) et le téléphone ne s'en sert pas (`largeurTelephone`) : format inchangé.
+- Double-clic sur l'image ou une poignée, et menu « Taille d'origine » : taille d'origine ;
+  depuis la taille d'origine, le double-clic passe en automatique.
+- Fichier : la capture est gardée en PNG sans perte (RGB si opaque) ; au-delà de 16 Mio
+  (`OCTETS_MAX`, règle d'Android) elle est réencodée en JPEG 92 à pleine résolution — seule perte
+  possible ; aucune réduction sous 8 192 pixels de côté (inchangé).
+
+## D-063 (2026-12-21) — touche Menu du clavier : Maj+F10 en remplacement (FR-137)
+La fiche demandait que la touche Menu ouvre le menu clic droit. egui-winit 0.32 ne traduit pas
+`NamedKey::ContextMenu` (ni son code physique) et `egui::Key` n'a pas de touche Menu : elle
+n'arrive jamais à l'application. La lire exigerait de l'`unsafe` (sous-classement de la fenêtre
+pour `WM_CONTEXTMENU`, `GetAsyncKeyState`), interdit, ou une nouvelle dépendance (D-013).
+**Limite acceptée et documentée** (comme D-033) : **Maj+F10**, le raccourci standard de Windows
+pour le menu contextuel, l'ouvre au curseur ; le clic droit, au pointeur. À réévaluer quand
+egui-winit traduira la touche Menu (aucun autre code à changer que `menu_contextuel::maj_f10`).

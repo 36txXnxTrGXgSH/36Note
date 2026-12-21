@@ -11,6 +11,11 @@
 //! l'inclinaison d'egui, le gras un second passage décalé de [`DECALAGE_GRAS`] — mêmes tailles,
 //! donc mêmes retours à la ligne.
 //!
+//! Menu « Styles » (FR-139, D-061) : code en ligne et machine à écrire à chasse fixe (le code sur
+//! un fond arrondi peint sous le texte), majuscules affichées, chapeau à 14 pt dans la couleur
+//! secondaire, bloc de code à chasse fixe sans retour à la ligne, sur une bande arrondie qui
+//! défile de côté.
+//!
 //! [`mise_en_forme::morceaux`]: super::mise_en_forme::morceaux
 
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -21,8 +26,9 @@ use egui::{Align, Align2, Color32, FontId, Painter, Pos2, Rect, Stroke, Ui, pos2
 use note36_core::lignes::{GenreLigne, LigneVue};
 
 use super::liens;
-use super::mise_en_forme::{Effet, LigneMise, marque, morceaux};
+use super::mise_en_forme::{Effet, LigneMise, decor_de_ligne, marque, morceaux, plages_code, texte_affiche};
 use super::rendu::{libelle_atomique, retour};
+use super::styles_texte;
 use crate::theme::Theme;
 
 pub use super::mise_en_forme::DECALAGE_GRAS;
@@ -148,8 +154,10 @@ pub fn empreinte(vue: &LigneVue<'_>) -> u64 {
     vue.bloc.alignement.hash(&mut h);
     marque(vue).hash(&mut h);
     fin_de_bloc(vue).hash(&mut h);
+    vue.bloc.style.hash(&mut h);
     for p in &vue.portions {
         (p.start, p.end, p.size_step, p.taille_pt, p.position, p.bold).hash(&mut h);
+        (p.code, p.mono, p.majuscules).hash(&mut h);
     }
     h.finish()
 }
@@ -319,8 +327,15 @@ pub fn px_de_points(points: i32) -> f32 {
 
 /// Taille d'un morceau à 100 %, sans l'exposant / indice : taille en points, sinon cran.
 fn taille_pleine(e: &Effet) -> f32 {
-    e.taille_pt
-        .map_or(TAILLE_BASE * facteur_cran(e.cran), px_de_points)
+    let taille = e
+        .taille_pt
+        .map_or(TAILLE_BASE * facteur_cran(e.cran), px_de_points);
+    // Chasse fixe (code, machine à écrire, FR-139) : un peu plus petite, elle paraît plus grande.
+    if e.code || e.mono {
+        taille * styles_texte::TAILLE_CODE_PAGE / TAILLE_BASE
+    } else {
+        taille
+    }
 }
 
 /// Taille en pixels d'un morceau : taille en points, sinon cran, puis exposant / indice.
@@ -353,8 +368,13 @@ fn format_texte(e: &Effet, theme: &Theme, zoom: f32, visible: bool) -> TextForma
     // L'exposant monte en haut de la rangée ; l'indice descend en bas (une rangée prend la
     // hauteur de la taille pleine, la position décale la ligne de base du texte réduit).
     let valign = if e.position > 0 { Align::TOP } else { Align::BOTTOM };
+    let famille = if e.code || e.mono {
+        egui::FontFamily::Monospace
+    } else {
+        egui::FontFamily::Proportional
+    };
     TextFormat {
-        font_id: FontId::proportional(taille_effet(e, zoom)),
+        font_id: FontId::new(taille_effet(e, zoom), famille),
         color: if visible { couleur } else { Color32::TRANSPARENT },
         background: match e.fond {
             Some(f) if visible => f,
@@ -400,15 +420,27 @@ pub fn mettre_en_forme_page(vue: Option<&LigneVue<'_>>, theme: &Theme, largeur: 
     let retrait_liste = marque.as_ref().map_or(0.0, |m| {
         (m.chars().count() as f32 * TAILLE_BASE * 0.6 + 8.0).max(RETRAIT_LISTE) * zoom
     });
+    let decor = vue.map(decor_de_ligne).unwrap_or_default();
+    // Bloc de code (FR-139) : à gauche, sans retour à la ligne, dans la marge de sa bande.
+    let code = decor.bloc_code.is_some();
+    let marge_code = if code {
+        styles_texte::MARGE_CODE * zoom
+    } else {
+        0.0
+    };
     let largeur_texte = (largeur - retrait_liste).max(20.0);
-    let alignement = Alignement::de(vue.and_then(|v| v.bloc.alignement.as_deref()));
+    let alignement = if code {
+        Alignement::Gauche
+    } else {
+        Alignement::de(vue.and_then(|v| v.bloc.alignement.as_deref()))
+    };
     let (halign, decalage) = match alignement {
         Alignement::Centre => (Align::Center, largeur_texte / 2.0),
         Alignement::Droite => (Align::RIGHT, largeur_texte),
         Alignement::Gauche | Alignement::Justifie => (Align::LEFT, 0.0),
     };
     let nouveau_job = || LayoutJob {
-        wrap: retour(Some(largeur_texte)),
+        wrap: retour((!code).then_some(largeur_texte)),
         halign,
         justify: alignement == Alignement::Justifie,
         ..Default::default()
@@ -418,8 +450,24 @@ pub fn mettre_en_forme_page(vue: Option<&LigneVue<'_>>, theme: &Theme, largeur: 
         job: LayoutJob::default(),
         gras: None,
         marque,
-        retrait: retrait_liste + decalage,
+        retrait: retrait_liste + decalage + marge_code,
         liens: Vec::new(),
+        decor,
+    };
+    // Chapeau : 14 pt dans la couleur secondaire, sauf taille ou couleur choisies. Bloc de
+    // code : chasse fixe.
+    let chapeau = mise.decor.chapeau;
+    let styler = |mut e: Effet| {
+        if chapeau && e.taille_pt.is_none() && e.cran == 0 {
+            e.taille_pt = Some(styles_texte::POINTS_CHAPEAU);
+        }
+        if chapeau && e.couleur.is_none() {
+            e.couleur = Some(theme.texte_secondaire);
+        }
+        if code {
+            e.mono = true;
+        }
+        e
     };
     match vue {
         Some(v) if v.genre == GenreLigne::Atomique => {
@@ -431,18 +479,30 @@ pub fn mettre_en_forme_page(vue: Option<&LigneVue<'_>>, theme: &Theme, largeur: 
         }
         Some(v) if !v.texte.is_empty() => {
             let liens = liens::trouver(v.texte);
-            let morceaux = morceaux(v.texte, &v.portions, &liens, theme);
+            let morceaux: Vec<(usize, usize, Effet)> = morceaux(v.texte, &v.portions, &liens, theme)
+                .into_iter()
+                .map(|(a, b, e)| (a, b, styler(e)))
+                .collect();
             if morceaux.iter().any(|(_, _, e)| e.gras) {
                 // Second passage : mêmes tailles, seul le gras est peint.
                 let mut gras = nouveau_job();
                 for (a, b, e) in &morceaux {
-                    gras.append(&v.texte[*a..*b], 0.0, format_texte(e, theme, zoom, e.gras));
+                    gras.append(
+                        &texte_affiche(&v.texte[*a..*b], e),
+                        0.0,
+                        format_texte(e, theme, zoom, e.gras),
+                    );
                 }
                 mise.gras = Some(gras);
             }
             for (a, b, e) in &morceaux {
-                job.append(&v.texte[*a..*b], 0.0, format_texte(e, theme, zoom, true));
+                job.append(
+                    &texte_affiche(&v.texte[*a..*b], e),
+                    0.0,
+                    format_texte(e, theme, zoom, true),
+                );
             }
+            mise.decor.codes = plages_code(v.texte, &morceaux);
             mise.liens = liens;
         }
         Some(v) => {
@@ -451,7 +511,7 @@ pub fn mettre_en_forme_page(vue: Option<&LigneVue<'_>>, theme: &Theme, largeur: 
             if let Some(s) = v.portions.first() {
                 e.appliquer(s);
             }
-            job.append("", 0.0, format_texte(&e, theme, zoom, true));
+            job.append("", 0.0, format_texte(&styler(e), theme, zoom, true));
         }
         None => job.append("", 0.0, format_texte(&Effet::default(), theme, zoom, true)),
     }

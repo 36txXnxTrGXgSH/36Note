@@ -175,17 +175,27 @@ fn bornes_cote_gauche_et_echap() {
     evenements(&ctx, &mut p, vec![Event::PointerMoved(cote + vec2(500.0, 0.0))]);
     evenements(&ctx, &mut p, vec![bouton(cote + vec2(500.0, 0.0), false)]);
     assert_eq!(images_de(&p.blocs())[0].largeur_pc, 48);
-    // Côté droit tiré loin vers la droite : au plus la largeur du texte de la page.
+    // Côté droit tiré loin vers la droite : au plus 4 × la taille d'origine (800 pour 200), même
+    // plus large que le texte de la page (FR-138).
     evenements(&ctx, &mut p, vec![]);
     let rect = rect_de(&p, "bloc-a");
-    let max = p.redaction.gestes_image.largeur_max;
-    assert!(max > 300.0 && max < 1000.0, "{max}");
+    let page = p.redaction.gestes_image.largeur_max;
+    assert!(page > 300.0 && page < 800.0, "{page}");
+    let max = 800.0_f32;
     let cote = rect.right_center();
     evenements(&ctx, &mut p, vec![Event::PointerMoved(cote), bouton(cote, true)]);
     evenements(&ctx, &mut p, vec![Event::PointerMoved(cote + vec2(20.0, 0.0))]);
     evenements(&ctx, &mut p, vec![Event::PointerMoved(cote + vec2(3000.0, 0.0))]);
     evenements(&ctx, &mut p, vec![bouton(cote + vec2(3000.0, 0.0), false)]);
     assert_eq!(images_de(&p.blocs())[0].largeur_pc, max.round() as i32);
+    // Plus large que la page : montrée telle quelle, la page défile de côté.
+    evenements(&ctx, &mut p, vec![]);
+    assert_eq!(rect_de(&p, "bloc-a").width(), max);
+    assert!(
+        p.redaction.largeur_images > page,
+        "{}",
+        p.redaction.largeur_images
+    );
     // Échap pendant le glisser : rien n'est écrit.
     evenements(&ctx, &mut p, vec![]);
     let generation = p.redaction.edition.generation;

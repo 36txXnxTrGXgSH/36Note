@@ -271,18 +271,26 @@ fn encoder(image: &DynamicImage, png: bool) -> Result<ImagePreparee, RefusImage>
     })
 }
 
-/// Pixels RGBA (presse-papiers) en PNG.
+/// Pixels RGBA (presse-papiers) en PNG, sans perte et à pleine résolution (FR-138). Une image
+/// entièrement opaque (capture d'écran) est écrite en RGB : un quart d'octets en moins, donc
+/// moins souvent au-delà des 16 Mio qui obligeraient à la réencoder en JPEG (`preparer`).
 pub fn png_de_rgba(largeur: usize, hauteur: usize, rgba: &[u8]) -> Result<Vec<u8>, RefusImage> {
     let (l, h) = (
         u32::try_from(largeur).map_err(|_| RefusImage::TropGrande)?,
         u32::try_from(hauteur).map_err(|_| RefusImage::TropGrande)?,
     );
-    // Pixels reçus + leur copie + sortie PNG (bornée à 4 octets par pixel).
-    if (largeur as u64).saturating_mul(hauteur as u64).saturating_mul(12) > MEMOIRE_MAX {
+    // Pixels reçus + leur copie + copie RGB d'une image opaque + sortie PNG (bornée à 4 octets
+    // par pixel).
+    if (largeur as u64).saturating_mul(hauteur as u64).saturating_mul(15) > MEMOIRE_MAX {
         return Err(RefusImage::TropGrande);
     }
     let image = image::RgbaImage::from_raw(l, h, rgba.to_vec()).ok_or(RefusImage::Illisible)?;
-    Ok(encoder(&DynamicImage::ImageRgba8(image), true)?.octets)
+    let image = if image.pixels().all(|p| p[3] == u8::MAX) {
+        DynamicImage::ImageRgb8(DynamicImage::ImageRgba8(image).to_rgb8())
+    } else {
+        DynamicImage::ImageRgba8(image)
+    };
+    Ok(encoder(&image, true)?.octets)
 }
 
 /// Lit un fichier à insérer (au plus [`FICHIER_MAX`]) puis le prépare.
@@ -557,5 +565,30 @@ mod tests {
             ("image/png", 3, 2)
         );
         assert_eq!(png_de_rgba(3, 3, &rgba), Err(RefusImage::Illisible));
+    }
+
+    /// FR-138 : une capture collée garde sa résolution et ses pixels (PNG sans perte) ; opaque,
+    /// elle est écrite en RGB, avec transparence en RGBA.
+    #[test]
+    fn presse_papiers_sans_perte_ni_reduction() {
+        let (l, h) = (1920usize, 1080usize);
+        let mut rgba = Vec::with_capacity(l * h * 4);
+        for y in 0..h {
+            for x in 0..l {
+                rgba.extend_from_slice(&[(x % 251) as u8, (y % 241) as u8, ((x * y) % 239) as u8, 255]);
+            }
+        }
+        let octets = png_de_rgba(l, h, &rgba).unwrap();
+        let preparee = preparer(&octets).unwrap();
+        assert_eq!(preparee.octets, octets, "gardé tel quel, pas réencodé");
+        assert_eq!((preparee.largeur, preparee.hauteur), (1920, 1080));
+        let relue = image::load_from_memory(&octets).unwrap();
+        assert_eq!(relue.color(), image::ColorType::Rgb8, "opaque : RGB");
+        assert_eq!(relue.to_rgba8().into_raw(), rgba, "pixel pour pixel");
+        // Avec de la transparence : RGBA, pixels gardés.
+        rgba[3] = 7;
+        let relue = image::load_from_memory(&png_de_rgba(l, h, &rgba).unwrap()).unwrap();
+        assert_eq!(relue.color(), image::ColorType::Rgba8);
+        assert_eq!(relue.to_rgba8().into_raw(), rgba);
     }
 }

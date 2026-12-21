@@ -19,7 +19,9 @@
 //! une [`PositionBloc`] compte en **unités UTF-16** dans le texte du bloc (comme les
 //! `StyleSpan`, D-015).
 
-use crate::modele::{Alignement, Block, BlockType, StyleSpan, TableData, longueur_utf16, nouvel_id};
+use crate::modele::{
+    Alignement, Block, BlockType, STYLE_CODE, StyleSpan, TableData, longueur_utf16, nouvel_id,
+};
 use crate::styles::{self, Attribut, Changement};
 
 /// Nature d'une ligne du document.
@@ -179,9 +181,9 @@ struct Lieu {
 
 /// Une ligne d'un bloc, avec ses portions dans son propre repère (`PageWord.Ligne`).
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Morceau {
-    pub(crate) texte: String,
-    pub(crate) portions: Vec<StyleSpan>,
+pub struct Morceau {
+    pub texte: String,
+    pub portions: Vec<StyleSpan>,
 }
 
 /// Lignes d'un bloc de texte ou de liste (`PageWord.lignes`).
@@ -244,7 +246,8 @@ pub(crate) fn assembler(mut modele: Block, lignes: &[Morceau]) -> Block {
 }
 
 /// Coupe un bloc avant sa ligne `k` (`PageWord.couper`) ; une moitié vide est `None`. La seconde
-/// moitié reçoit un nouvel identifiant, le type et l'alignement du bloc.
+/// moitié reçoit un nouvel identifiant, le type, l'alignement et le style de paragraphe du bloc
+/// (D-061).
 ///
 /// Champs inconnus (D-040) : la première moitié est le bloc d'origine raccourci et garde les
 /// siens ; la seconde est un bloc neuf qui n'en a pas. Les portions gardent chacune les leurs de
@@ -260,6 +263,8 @@ pub fn couper(bloc: Block, k: usize) -> (Option<Block>, Option<Block>) {
     let suite = Block {
         genre: bloc.genre.clone(),
         alignement: bloc.alignement.clone(),
+        // Le style de paragraphe (chapeau, bloc de code, D-061) suit, comme l'alignement.
+        style: bloc.style.clone(),
         ..Block::default()
     };
     let (avant, apres) = toutes.split_at(k);
@@ -681,6 +686,7 @@ impl Document {
                 self.reindexer();
                 Position::new(depart.ligne, 0)
             }
+            GenreLigne::Texte if self.blocs[i].est_code() => self.entree_dans_le_code(i, lieu, depart),
             GenreLigne::Texte if niveau_titre(&self.blocs[i]).is_some() => {
                 // Un titre est un paragraphe (D-002) : Entrée le coupe. En fin de ligne, la ligne
                 // suivante est un paragraphe sans mise en forme ; au milieu, les deux moitiés
@@ -693,8 +699,49 @@ impl Document {
                 self.reindexer();
                 suite
             }
+            GenreLigne::Texte | GenreLigne::Puce | GenreLigne::Numero if self.blocs[i].est_chapeau() => {
+                // Chapeau (D-061) : comme un titre, Entrée le coupe ; en fin de ligne, la ligne
+                // suivante est un paragraphe normal, au milieu les deux moitiés restent chapeau.
+                let k = lieu.ligne_du_bloc;
+                let au_bout = depart.colonne >= self.texte_ligne(i, k).chars().count();
+                let suite = self.inserer(depart, "\n");
+                let bloc = self.blocs.remove(i);
+                let (avant, apres) = couper(bloc, k + 1);
+                let apres = apres.map(|mut b| {
+                    if au_bout {
+                        b.style = None;
+                    }
+                    b
+                });
+                let remplacement: Vec<Block> = avant.into_iter().chain(apres).collect();
+                self.blocs.splice(i..i, remplacement);
+                self.reindexer();
+                suite
+            }
             _ => self.inserer(depart, "\n"),
         }
+    }
+
+    /// Entrée dans un bloc de code (D-061) : une nouvelle ligne du bloc ; sur la dernière ligne
+    /// **vide**, on sort du bloc — la ligne vide devient un paragraphe normal placé après lui
+    /// (un bloc fait de cette seule ligne vide redevient un paragraphe).
+    fn entree_dans_le_code(&mut self, i: usize, lieu: Lieu, depart: Position) -> Position {
+        let k = lieu.ligne_du_bloc;
+        let derniere = self.index[i].debuts.len() - 1;
+        if k < derniere || !self.texte_ligne(i, k).is_empty() {
+            return self.inserer(depart, "\n");
+        }
+        if k == 0 {
+            self.blocs[i].style = None;
+            return depart;
+        }
+        // Retire le `\n` qui précède la ligne vide finale, puis ouvre un paragraphe après le bloc.
+        let fin = (self.blocs[i].text.len(), self.index[i].longueur16);
+        self.retirer_dans_bloc(i, (fin.0 - 1, fin.1 - 1), fin);
+        self.blocs.insert(i + 1, Block::default());
+        self.index.insert(i + 1, IndexBloc::default());
+        self.reindexer();
+        Position::new(depart.ligne, 0)
     }
 
     /// Touche Retour arrière.
@@ -979,6 +1026,8 @@ impl Document {
             let modele = Block {
                 genre: self.blocs[i].genre.clone(),
                 alignement: self.blocs[i].alignement.clone(),
+                // Une ligne de code qui franchit un tableau reste du code (D-061).
+                style: self.blocs[i].style.clone(),
                 ..Block::default()
             };
             // La ligne d'avant ou d'après le bloc : le bloc la perd simplement ; au milieu, il
@@ -1192,6 +1241,80 @@ impl Document {
         self.reindexer();
     }
 
+    /// Style de paragraphe (D-061) du bloc de la ligne `n` : `chapeau`, `code`, une valeur
+    /// d'une version future, ou `None` (aussi pour une ligne atomique).
+    pub fn style_de_ligne(&self, n: usize) -> Option<&str> {
+        let (i, _) = self.situer(n)?;
+        let bloc = &self.blocs[i];
+        bloc.style.as_deref().filter(|_| !est_atomique(bloc))
+    }
+
+    /// La ligne `n` est-elle dans un bloc de code ?
+    pub fn dans_le_code(&self, n: usize) -> bool {
+        self.situer(n).is_some_and(|(i, _)| self.blocs[i].est_code())
+    }
+
+    /// Style de paragraphe des lignes `premiere..=derniere` (D-061, bloc par bloc comme
+    /// [`Document::aligner`]) : les lignes visées deviennent un bloc à part portant `style`
+    /// (`None` le retire) ; les lignes atomiques ne changent pas. Un bloc de code est un
+    /// paragraphe (une liste visée redevient du texte) et rejoint les blocs de code qui le
+    /// touchent : une seule bande, un seul bloc ```` ``` ```` à l'export. Le nombre de lignes ne
+    /// change pas.
+    pub fn definir_style(&mut self, premiere: usize, derniere: usize, style: Option<&str>) {
+        let (premiere, derniere) = (premiere.min(derniere), premiere.max(derniere));
+        let (Some((ia, ka)), Some((ib, kb))) = (
+            self.situer(premiere),
+            self.situer(derniere.min(self.total.saturating_sub(1))),
+        ) else {
+            return;
+        };
+        let mut styles: Vec<String> = Vec::new();
+        for i in (ia..=ib).rev() {
+            let de = if i == ia { ka } else { 0 };
+            let a = if i == ib {
+                kb
+            } else {
+                self.index[i].debuts.len() - 1
+            };
+            let bloc = self.blocs.remove(i);
+            let remplacement = styler_bloc(bloc, de, a, style, &mut styles);
+            self.blocs.splice(i..i, remplacement);
+        }
+        if style == Some(STYLE_CODE) {
+            self.fusionner_code(&mut styles);
+        }
+        self.reindexer();
+    }
+
+    /// Réunit deux blocs de code voisins dont l'un vient d'être stylé (`styles` : leurs
+    /// identifiants), le second à la suite du premier, sur une nouvelle ligne.
+    fn fusionner_code(&mut self, styles: &mut Vec<String>) {
+        let mut i = 0;
+        while i + 1 < self.blocs.len() {
+            let (a, b) = (&self.blocs[i], &self.blocs[i + 1]);
+            if !(a.est_code() && b.est_code() && (styles.contains(&a.id) || styles.contains(&b.id))) {
+                i += 1;
+                continue;
+            }
+            let suivant = self.blocs.remove(i + 1);
+            let bloc = &mut self.blocs[i];
+            if !styles.contains(&bloc.id) {
+                styles.push(bloc.id.clone());
+            }
+            bloc.text.push('\n');
+            let decalage = en_i32(longueur_utf16(&bloc.text));
+            bloc.text.push_str(&suivant.text);
+            let mut portions = std::mem::take(&mut bloc.spans);
+            portions.extend(suivant.spans.into_iter().map(|s| StyleSpan {
+                start: s.start + decalage,
+                end: s.end + decalage,
+                ..s
+            }));
+            bloc.spans = styles::normaliser(portions);
+        }
+        self.index = self.blocs.iter().map(indexer).collect();
+    }
+
     /// Niveau de titre de la ligne `k` du bloc `i`, prise isolément.
     fn niveau_titre_ligne(&self, i: usize, k: usize) -> Option<u8> {
         let bloc = &self.blocs[i];
@@ -1254,6 +1377,36 @@ fn isoler_titre(bloc: Block, k: usize, niveau: Option<u8>) -> Vec<Block> {
     avant.into_iter().chain(milieu).chain(apres).collect()
 }
 
+/// Style de paragraphe sur les lignes `premiere..=derniere` d'un bloc (voir
+/// [`Document::definir_style`]) ; les identifiants des blocs stylés vont dans `styles`.
+fn styler_bloc(
+    bloc: Block,
+    premiere: usize,
+    derniere: usize,
+    style: Option<&str>,
+    styles: &mut Vec<String>,
+) -> Vec<Block> {
+    if est_atomique(&bloc) {
+        return vec![bloc];
+    }
+    let id = bloc.id.clone();
+    let (avant, reste) = couper(bloc, premiere);
+    let (milieu, apres) = reste.map_or((None, None), |r| couper(r, derniere - premiere + 1));
+    let stylee = milieu.map(|m| {
+        let mut m = Block {
+            style: style.map(str::to_owned),
+            id: if avant.is_none() { id.clone() } else { m.id.clone() },
+            ..m
+        };
+        if style == Some(STYLE_CODE) {
+            m.genre = BlockType::Text;
+        }
+        styles.push(m.id.clone());
+        m
+    });
+    avant.into_iter().chain(stylee).chain(apres).collect()
+}
+
 /// `PageWord.basculerListe` sur un bloc, lignes `premiere..=derniere` du bloc.
 fn aligner_bloc(bloc: Block, premiere: usize, derniere: usize, valeur: Option<&str>) -> Vec<Block> {
     if bloc.genre == BlockType::Image {
@@ -1303,10 +1456,17 @@ fn basculer_liste_bloc(bloc: Block, premiere: usize, derniere: usize, genre: &Bl
         genre: vers.clone(),
         // Le milieu garde l'identifiant du bloc s'il en est le début : le curseur y reste.
         id: if avant.is_none() { id.clone() } else { m.id.clone() },
+        // Une liste n'est pas un bloc de code (D-061) : ce style-là se perd.
+        style: m
+            .style
+            .clone()
+            .filter(|s| vers == BlockType::Text || s != STYLE_CODE),
         ..m
     });
     avant.into_iter().chain(converti).chain(apres).collect()
 }
+
+mod contenus;
 
 #[cfg(test)]
 mod tests;
