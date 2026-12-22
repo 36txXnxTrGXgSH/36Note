@@ -99,7 +99,8 @@ Reprises de `WebApi` (compagnon) ; dépassées, **413** :
 | `COLONNES_MAX` | 100 colonnes par tableau |
 | `CELLULE_MAX` | 10 000 caractères par cellule |
 | `TOTAL_MAX` | 2 000 000 caractères par note (ou par collage) |
-| `CELLULES_STYLE_MAX` | 20 000 cellules par mise en forme |
+| `CELLULES_STYLE_MAX` | 20 000 cellules par mise en forme (et cellules portant des images, par tableau) |
+| `IMAGES_PAR_CELLULE_MAX` | 50 images par cellule (1.27) ; images de la note, blocs et cellules ensemble : `BLOCS_MAX` |
 | `TITRE_MAX` | 200 caractères (titre tronqué, caractères de contrôle retirés — pas d'erreur) |
 
 ## Appairage
@@ -153,10 +154,12 @@ pour l'écriture. 404 (introuvable), 400 (dossier), 423 (verrouillée).
 `{markdown}` : la note, ou le dossier et tout son contenu, en Markdown (export de l'application).
 404, 423.
 
-### `GET /api/image?note=<id>&bloc=<id>`
+### `GET /api/image?note=<id>&bloc=<id>[&image=<id>]`
 
 Les octets de l'image du bloc, déchiffrés, avec leur type réel (`image/png`, `image/jpeg`…).
-404 (note, bloc ou fichier introuvable, ou bloc qui n'est pas une image), 423.
+`image` (1.27) : une image d'une cellule du tableau `bloc` (son `ImageRef.id`, lu dans
+`table.cellImages`). 404 (note, bloc, image ou fichier introuvable, ou bloc qui n'est pas une
+image), 423.
 
 ## Écriture
 
@@ -171,6 +174,10 @@ Remplace le contenu d'une note : `{id, blocs: [Block], titre?, base?, portionsAJ
 - `titre` : renomme en même temps.
 - `portionsAJour` : `true` si le client a lui-même recalé les portions de mise en forme
   (`spans`) sur le texte modifié ; sinon le téléphone les recale (`TextStyles.remap`).
+- Images de cellule (`table.cellImages`, 1.27) : **seules celles que la note tient déjà** sont
+  gardées, avec leur référence du téléphone (clé, dimensions, version) ; du client, seule
+  `largeurPc` est reprise. Une image inconnue est ignorée sans erreur ; en ajouter une passe par
+  `POST /api/image` avec `ligne` / `colonne`. Une cellule sans image n'a pas d'entrée.
 Réponse `{ok: true, modifie}`. 404, 400 (dossier, blocs illisibles), 413 (bornes).
 
 ### `POST /api/creer`
@@ -236,6 +243,12 @@ Ajoute une image à la fin d'une note : `{id, donnees: "<base64>", legende?}` �
 métadonnées. 400 (dossier, base64 illisible, image vide ou format non reconnu), 413 (note
 pleine), 423.
 
+Dans une cellule (1.27) : `{id, bloc, ligne, colonne, donnees}` (`bloc` = un tableau) →
+`{ok: true, bloc, image, ligne, colonne, modifie}` ; l'image va **à la fin** des images de la
+cellule, sous son texte. La cellule est vérifiée avant que le fichier soit posé : 404 (bloc
+introuvable), 400 (bloc qui n'est pas un tableau, cellule hors du tableau), 413 (cellule ou
+note pleine).
+
 ### `POST /api/style`
 
 Met en forme une portion d'un bloc : `{id, bloc, debut, fin, couleur?, taille?, surligneur?,
@@ -267,12 +280,13 @@ cellule, ses lignes plus courtes sont complétées de cellules vides). 400, 413,
 
 ### `POST /api/image-taille`
 
-`{id, bloc, largeurPc}` (pixels CSS, 0 = automatique, bornée) → `{ok: true, largeurPc, modifie}`.
+`{id, bloc, largeurPc, image?}` (pixels CSS, 0 = automatique, bornée) → `{ok: true, largeurPc, modifie}`.
+`image` (1.27) : une image de cellule du tableau `bloc` ; 404 si le tableau ne la tient pas.
 
 ### `POST /api/image-pivoter`
 
-`{id, bloc, sens?}` (`-1` : quart de tour à gauche, sinon à droite) → `{ok: true, modifie}`. 500
-si l'image est illisible.
+`{id, bloc, sens?, image?}` (`-1` : quart de tour à gauche, sinon à droite) → `{ok: true, modifie}`.
+`image` (1.27) : une image de cellule, comme pour `/api/image-taille`. 500 si l'image est illisible.
 
 ## Synchronisation : `/api/sync/*`
 

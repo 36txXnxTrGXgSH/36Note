@@ -57,6 +57,14 @@ object Changelog {
                 ),
                 LigneNote(
                     GenreNote.NOUVEAU,
+                    "Images dans les cellules d'un tableau, sous le texte de la cellule : « Image » ou « Coller » " +
+                        "dans le bandeau d'une cellule choisie sur le téléphone, Ctrl+V d'une capture dans une " +
+                        "cellule depuis le PC. Elles se redimensionnent par leurs coins, se suppriment par leur " +
+                        "croix, suivent leur cellule quand on insère ou trie, et passent par la synchronisation " +
+                        "avec 36Note pour Windows."
+                ),
+                LigneNote(
+                    GenreNote.NOUVEAU,
                     "Les mêmes styles dans l'accès depuis un PC, avec les raccourcis de Windows : Ctrl+Maj+E, " +
                         "Ctrl+Maj+M, Ctrl+Maj+H, Ctrl+Maj+virgule, Ctrl+Maj+U, Ctrl+Maj+P, Ctrl+Maj+C et Ctrl+Espace."
                 ),

@@ -753,7 +753,10 @@ function largeurCss(reference) {
  * L'enregistrement n'a lieu qu'au relâchement : enregistrer à chaque pixel réécrirait — et
  * rechiffrerait, dans un coffre — la note des dizaines de fois par seconde.
  */
-function poigneesDAngle(bloc, cadre, reference) {
+function poigneesDAngle(bloc, cadre, reference, options) {
+  // Image de cellule (1.27, D-064) : son identifiant pour `/api/image-taille`, et sa largeur CSS.
+  const image = options && options.image;
+  const largeurDe = (options && options.largeurCss) || largeurCss;
   const place = () => (cadre.parentNode ? cadre.parentNode.clientWidth : 0);
   // Jusqu'à la taille d'origine ; à défaut de la connaître, la largeur de la page.
   const maximum = () => {
@@ -771,7 +774,7 @@ function poigneesDAngle(bloc, cadre, reference) {
 
   const appliquer = (largeurPc) => {
     reference.largeurPc = largeurPc;
-    cadre.style.width = largeurCss(reference);
+    cadre.style.width = largeurDe(reference);
   };
 
   ['hg', 'hd', 'bg', 'bd'].forEach((coin) => {
@@ -780,12 +783,17 @@ function poigneesDAngle(bloc, cadre, reference) {
     const poignee = element('span', 'coin coin-' + coin + (coin === 'bd' ? ' poignee-taille' : ''));
     poignee.title = 'Faire glisser pour redimensionner — double-clic : taille d’origine / adaptée à la fenêtre';
     const aGauche = coin === 'hg' || coin === 'bg';
+    // Bord opposé au départ du geste. Dans une cellule, la colonne suit l'image : relire le bord
+    // à chaque mouvement le ferait glisser sous le pointeur, et l'image fondait d'elle-même.
+    let bordFixe = null;
 
     const deplacer = (evenement) => {
       const max = maximum();
       if (max <= 0) return;
       const boite = cadre.getBoundingClientRect();
-      const largeurPx = aGauche ? boite.right - evenement.clientX : evenement.clientX - boite.left;
+      const gauche = bordFixe ? bordFixe.gauche : boite.left;
+      const droite = bordFixe ? bordFixe.droite : boite.right;
+      const largeurPx = aGauche ? droite - evenement.clientX : evenement.clientX - gauche;
       largeur = Math.round(Math.min(max, Math.max(Math.min(LARGEUR_IMAGE_MIN, max), largeurPx)));
       cadre.style.width = largeur + 'px';
       valeur.textContent = pourcent(largeur);
@@ -796,13 +804,15 @@ function poigneesDAngle(bloc, cadre, reference) {
       window.removeEventListener('pointercancel', terminer);
       cadre.classList.remove('redim');
       appliquer(largeur);
-      enregistrerTaille(bloc, largeur);
+      enregistrerTaille(bloc, largeur, image);
     };
     poignee.addEventListener('pointerdown', (evenement) => {
       evenement.preventDefault();
       evenement.stopPropagation();
       // Le geste part de la largeur réellement affichée.
-      largeur = Math.round(cadre.getBoundingClientRect().width);
+      const depart = cadre.getBoundingClientRect();
+      largeur = Math.round(depart.width);
+      bordFixe = image ? { gauche: depart.left, droite: depart.right } : null;
       valeur.textContent = pourcent(largeur);
       cadre.classList.add('redim');
       window.addEventListener('pointermove', deplacer);
@@ -814,21 +824,22 @@ function poigneesDAngle(bloc, cadre, reference) {
       const origine = largeurOrigine(reference);
       const largeurPc = reference.largeurPc > 0 || !isFinite(origine) ? 0 : Math.round(origine);
       appliquer(largeurPc);
-      enregistrerTaille(bloc, largeurPc);
+      enregistrerTaille(bloc, largeurPc, image);
     });
     cadre.appendChild(poignee);
   });
 }
 
-async function enregistrerTaille(bloc, largeurPc) {
+async function enregistrerTaille(bloc, largeurPc, image) {
   if (!note || !note.modifiable) return;
   try {
-    const reponse = await api('/api/image-taille', {
-      corps: { id: note.id, bloc: bloc.id, largeurPc: largeurPc }
-    });
+    const corps = { id: note.id, bloc: bloc.id, largeurPc: largeurPc };
+    if (image) corps.image = image;
+    const reponse = await api('/api/image-taille', { corps: corps });
     // La copie locale suit, pour qu'un enregistrement ultérieur de la note ne réécrive
-    // pas l'ancienne largeur par-dessus celle qu'on vient de poser.
-    if (bloc.image) bloc.image.largeurPc = largeurPc;
+    // pas l'ancienne largeur par-dessus celle qu'on vient de poser (pour une image de cellule,
+    // `poigneesDAngle` a déjà modifié la référence du tableau).
+    if (bloc.image && !image) bloc.image.largeurPc = largeurPc;
     // Et la date de référence aussi : le téléphone vient de modifier la note, la page doit le
     // savoir sous peine de se voir refuser son prochain enregistrement en 409.
     if (reponse && reponse.modifie) note.base = reponse.modifie;
@@ -1187,7 +1198,17 @@ function grilleTexte(brut) {
 function gererCollage(evenement, bloc, l, c) {
   if (!note || !note.modifiable || !evenement.clipboardData) return;
   const grille = grilleDepuisPressePapiers(evenement.clipboardData);
-  if (!grille || !grille.length || (grille.length === 1 && grille[0].length <= 1)) return;
+  if (!grille || !grille.length || (grille.length === 1 && grille[0].length <= 1)) {
+    // Une image seule (capture d'écran, « Copier l'image ») va dans la cellule (1.27). Pas s'il y
+    // a du texte : Excel et Word joignent une image de ce qu'on copie, c'est le texte qu'on veut.
+    const texte = evenement.clipboardData.getData('text/plain') || '';
+    const image = texte.trim() ? null : fichierImageDuPressePapiers(evenement.clipboardData);
+    if (image) {
+      evenement.preventDefault();
+      envoyerImageCellule(bloc, l, c, image);
+    }
+    return;
+  }
   evenement.preventDefault();
   collerGrille(bloc, l, c, grille);
 }
@@ -1208,6 +1229,183 @@ async function collerGrille(bloc, l, c, grille) {
   } catch (e) {
     signaler(e.message);
   }
+}
+
+/** Un fichier image du presse-papiers (capture d'écran, « Copier l'image »), ou `null`. */
+function fichierImageDuPressePapiers(donnees) {
+  const elements = Array.from(donnees.items || []);
+  for (const element of elements) {
+    if (element.kind === 'file' && /^image\//.test(element.type)) {
+      const fichier = element.getAsFile();
+      if (fichier) return fichier;
+    }
+  }
+  return Array.from(donnees.files || []).find((f) => /^image\//.test(f.type)) || null;
+}
+
+/**
+ * Collage avec des cellules choisies, appelé par la page Word avant son propre collage : la page
+ * garde souvent le focus pendant qu'on choisit des cellules à la souris. Rend vrai si le collage
+ * a été pris en charge (tableau ou image dans les cellules).
+ */
+function collerDansLeChoix(evenement) {
+  if (!choixCellules || !note) return false;
+  const bloc = note.blocs.find((b) => b.id === choixCellules.blocId);
+  if (!bloc || !bloc.table) return false;
+  const b = bornesChoix(choixCellules);
+  gererCollage(evenement, bloc, b.l0, b.c0);
+  return evenement.defaultPrevented;
+}
+
+/*
+ * ------------------------------------------------------------------ images des cellules (1.27)
+ *
+ * Décision D-064, partagée avec 36Note pour Windows : `table.cellImages` = { "ligne:colonne" :
+ * [ImageRef…] }, affichées sous le texte de la cellule, dans l'ordre. Une image naît par
+ * `POST /api/image` (bloc, ligne, colonne) : le téléphone pose son fichier chiffré, sa clé, puis
+ * la page relit la note. La retirer passe par la page (annulable), sa largeur par
+ * `/api/image-taille` (`image`), comme pour un bloc image.
+ */
+
+function imagesCellule(bloc, l, c) {
+  const images = bloc.table && bloc.table.cellImages;
+  return (images && images[l + ':' + c]) || [];
+}
+
+/**
+ * Largeur CSS d'une image de cellule. Automatique : la taille d'origine, bornée à la largeur
+ * d'une colonne (la place du tableau partagée entre ses colonnes, mesurée sur `.tableau-boite`
+ * en unités de conteneur — une largeur en % se calculerait d'après la colonne, elle-même
+ * calculée d'après l'image) et aux trois quarts de la hauteur de la fenêtre. Choisie
+ * (`largeurPc`) : la largeur exacte, la colonne s'élargit.
+ */
+function largeurCssCellule(reference, colonnes, modifiable) {
+  if (reference.largeurPc > 0) return reference.largeurPc + 'px';
+  const marges = modifiable ? 56 : 0;
+  const colonne = 'max(' + LARGEUR_IMAGE_MIN + 'px, calc((100cqw - ' + marges + 'px) / ' + Math.max(1, colonnes) + ' - 24px))';
+  const parHauteur = (PART_HAUTEUR_IMAGE * 100 * rapportImage(reference)).toFixed(2) + 'vh';
+  const origine = largeurOrigine(reference);
+  return 'min(' + colonne + ', ' + parHauteur + (isFinite(origine) ? ', ' + origine + 'px' : '') + ')';
+}
+
+/** Les images d'une cellule, chargées par `fetch` (jamais `<img src>` : le jeton ne suivrait pas). */
+function dessinerImagesCellule(bloc, l, c, colonnes) {
+  const images = imagesCellule(bloc, l, c);
+  if (!images.length) return null;
+  const boite = element('div', 'cellule-images');
+  images.forEach((reference) => {
+    const cadre = element('div', 'cadre-image image-cellule');
+    cadre.dataset.image = reference.id;
+    cadre.style.width = largeurCssCellule(reference, colonnes, note.modifiable);
+    const image = document.createElement('img');
+    image.alt = 'Image de la cellule';
+    image.draggable = false;
+    image.style.width = '100%';
+    cadre.appendChild(image);
+    // Ni choix de cellules ni ouverture du champ depuis l'image : ses coins et sa croix servent.
+    cadre.addEventListener('mousedown', (e) => {
+      e.stopPropagation();
+      if (e.target === image) e.preventDefault();
+    });
+    fetch('/api/image?note=' + encodeURIComponent(note.id) + '&bloc=' + encodeURIComponent(bloc.id) +
+      '&image=' + encodeURIComponent(reference.id) + '&v=' + encodeURIComponent(reference.version || 0), {
+      headers: { 'X-36-Jeton': jeton || '' }
+    }).then((reponse) => {
+      if (!reponse.ok) throw new Error('statut ' + reponse.status);
+      return reponse.blob();
+    }).then((donnees) => {
+      image.src = URL.createObjectURL(donnees);
+    }).catch(() => {
+      cadre.classList.add('introuvable');
+      cadre.title = 'Image introuvable sur le téléphone.';
+    });
+    if (note.modifiable) {
+      poigneesDAngle(bloc, cadre, reference, {
+        image: reference.id,
+        largeurCss: (r) => largeurCssCellule(r, colonnes, true)
+      });
+      const retirer = element('button', 'retirer-image', '✕');
+      retirer.type = 'button';
+      retirer.title = 'Retirer l’image de la cellule';
+      retirer.setAttribute('aria-label', retirer.title);
+      retirer.addEventListener('mousedown', (e) => { e.preventDefault(); e.stopPropagation(); });
+      retirer.addEventListener('click', (e) => {
+        e.stopPropagation();
+        retirerImageCellule(bloc.id, reference.id);
+      });
+      cadre.appendChild(retirer);
+    }
+    boite.appendChild(cadre);
+  });
+  return boite;
+}
+
+/** Retire une image de sa cellule, dans la page (annulable par Ctrl+Z, enregistrée ensuite). */
+function retirerImageCellule(blocId, imageId) {
+  if (!note || !note.modifiable) return;
+  const faire = () => {
+    const bloc = note.blocs.find((b) => b.id === blocId);
+    const images = bloc && bloc.table && bloc.table.cellImages;
+    if (!images) return;
+    Object.keys(images).forEach((cle) => {
+      images[cle] = images[cle].filter((i) => i.id !== imageId);
+      // Jamais de liste vide (D-064) : une cellule sans image n'a pas d'entrée.
+      if (!images[cle].length) delete images[cle];
+    });
+    if (!Object.keys(images).length) delete bloc.table.cellImages;
+  };
+  if (typeof Word !== 'undefined' && Word.commande) {
+    Word.commande(faire);
+  } else {
+    faire();
+    dessinerBlocs();
+    toucher();
+  }
+  signaler('Image retirée de la cellule.');
+}
+
+/**
+ * Envoie une image dans une cellule : le téléphone la pose (fichier chiffré, sa clé), la page
+ * relit la note. Le fichier d'origine part tel quel, comme pour un bloc image (1.24).
+ */
+async function envoyerImageCellule(bloc, l, c, fichier) {
+  if (!note || !note.modifiable) return;
+  try {
+    if (typeof Word !== 'undefined' && Word.retenir) Word.retenir();
+    await enregistrerSiBesoin();
+    signaler('Préparation de l’image…');
+    const donnees = await reduireImage(fichier);
+    const reponse = await api('/api/image', {
+      corps: { id: note.id, bloc: bloc.id, ligne: l, colonne: c, donnees: donnees }
+    });
+    if (reponse && reponse.modifie) note.base = reponse.modifie;
+    await rechargerNote();
+    if (typeof Word !== 'undefined' && Word.stabiliser) Word.stabiliser();
+    signaler('Image ajoutée dans la cellule.');
+  } catch (e) {
+    signaler(e.message);
+  }
+}
+
+/** Cellule où poser une image : celle du haut à gauche du choix, ou celle dont le champ est ouvert. */
+function celluleCibleDImage() {
+  if (!note) return null;
+  if (choixCellules) {
+    const b = bornesChoix(choixCellules);
+    return { blocId: choixCellules.blocId, l: b.l0, c: b.c0 };
+  }
+  const actif = document.activeElement;
+  const td = actif && actif.tagName === 'INPUT' && actif.closest && actif.closest('td.cellule');
+  const figure = td && td.closest('figure[data-bloc]');
+  if (!td || !figure) return null;
+  return { blocId: figure.dataset.bloc, l: Number(td.dataset.l), c: Number(td.dataset.c) };
+}
+
+/** Bouton « 🖼 Image » d'un tableau, ou du ruban avec une cellule visée. */
+function imageDansCellule(cible, fichier) {
+  const bloc = note && note.blocs.find((b) => b.id === cible.blocId);
+  if (!bloc || !bloc.table) return;
+  envoyerImageCellule(bloc, cible.l, cible.c, fichier);
 }
 
 document.addEventListener('mouseup', (evenement) => {
@@ -1510,6 +1708,9 @@ function dessinerTableau(bloc) {
 
       case_.appendChild(rendu);
       case_.appendChild(champ);
+      // Images de la cellule, sous son texte (1.27, D-064).
+      const images = dessinerImagesCellule(bloc, indexLigne, indexColonne, colonnes);
+      if (images) case_.appendChild(images);
       rangee.appendChild(case_);
     });
 

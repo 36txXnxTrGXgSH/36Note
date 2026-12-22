@@ -252,7 +252,8 @@ a { color: var(--accent); }
 }
 .bloc textarea:hover { border-color: var(--bord); }
 
-.tableau-boite { overflow-x: auto; }
+/* `container-type` : la largeur automatique d'une image de cellule (1.27) se mesure sur la boîte. */
+.tableau-boite { overflow-x: auto; container-type: inline-size; }
 table.tableau { border-collapse: collapse; width: 100%; }
 table.tableau td { border: 1px solid var(--bord); padding: 0; }
 table.tableau input {
@@ -377,6 +378,21 @@ table.tableau button.supprimer:hover { color: var(--danger); }
   pointer-events: none;
 }
 .cadre-image.redim .taille-valeur { opacity: 1; }
+/* Images d'une cellule (1.27, D-064) : sous son texte, l'une sous l'autre. */
+table.tableau .cellule-images { padding: 2px 10px 8px; display: flex; flex-direction: column; gap: 6px; }
+.cadre-image.image-cellule img { display: block; max-width: none; border-radius: 6px; background: var(--panneau); }
+.cadre-image.image-cellule.introuvable { min-height: 32px; border: 1px dashed var(--danger); border-radius: 6px; }
+.cadre-image .retirer-image {
+  position: absolute; top: 4px; right: 4px; z-index: 3;
+  width: 22px; height: 22px; padding: 0;
+  border: none; border-radius: 50%;
+  background: rgba(0, 0, 0, .6); color: #fff;
+  font-size: 12px; line-height: 22px; cursor: pointer;
+  opacity: 0; transition: opacity .12s;
+}
+.cadre-image:hover .retirer-image, .cadre-image .retirer-image:focus-visible { opacity: 1; }
+.cadre-image .retirer-image:hover { background: var(--danger); }
+
 .image-bloc .legende {
   width: 100%;
   margin-top: 6px;

@@ -390,6 +390,48 @@ numéros de ligne, barre d'état. Aucune conversion de données : la page est re
   là) ; « ß » en majuscules d'affichage devient « SS » dans la page (règle CSS), alors que le
   téléphone et le PC le laissent tel quel.
 
+## 1.27 — images dans les cellules (D-064 de 36Note Windows)
+
+- **Format** : `TableData.cellImages` = `{ "ligne:colonne": [ImageRef…] }` (même clé que
+  `cellSpans`, même `ImageRef` qu'un bloc image, champs inconnus gardés), dans l'ordre
+  d'affichage, sous le texte. `@EncodeDefault(NEVER)` : écrit seulement s'il y a des images, et
+  jamais de liste vide — une note sans image de cellule ne change pas d'un octet ni d'empreinte
+  (`Empreinte` : les `ImageRef` des cellules ont les mêmes nombres `Float` que ceux d'un bloc).
+  `Block.images` / `idsDesImages` : bloc image puis cellules (ligne, colonne, ordre) ; c'est la
+  liste `Item.imageIds`, l'export `.36note`, le ménage des orphelins et la synchronisation.
+- Structure : `insertRow/Column`, `removeRow/Column`, `sortByColumn` déplacent `cellImages` comme
+  `cellSpans` (`TableData.deplacer`). Copie de cellules sur le téléphone : `CopieTableau.extraire`
+  les emporte, `derniereCopie` les garde dans le processus (le presse-papiers système ne porte
+  que le texte) ; au collage, chaque image est **dupliquée** (`ImageStore.dupliquer` : nouvel
+  identifiant, nouvelle clé, octets inchangés). Le navigateur ne copie que le texte.
+- **Téléphone** (`TableEditor`, `ImagesCellule.kt`) : bandeau de cellule choisie → « Image »
+  (sélecteur de photos) ou « Coller » (image du presse-papiers, si aucun texte ne l'accompagne).
+  Largeur : `largeurTelephone` en fraction de la colonne de base (`0` = automatique = taille
+  d'origine bornée à la colonne et aux trois quarts de l'écran) ; la colonne s'élargit pour une
+  image choisie plus large. Une image retirée garde son fichier jusqu'à la fermeture de la note
+  (`NotesViewModel.menageImages`) : l'annulation peut la rendre.
+- **Navigateur** : `dessinerImagesCellule` (app.js) charge chaque image par `fetch`
+  (`/api/image?…&image=<id>`, objet `blob:`), largeur automatique en unités de conteneur
+  (`.tableau-boite { container-type: inline-size }`, `100cqw` partagé entre les colonnes).
+  `poigneesDAngle(…, { image, largeurCss })` → `/api/image-taille` avec `image` ; le bord opposé
+  est figé au début du geste (la colonne suit l'image et le faisait glisser). Croix ✕ :
+  `retirerImageCellule` → `Word.commande` (une étape d'annulation, enregistrée par `lirePage`,
+  qui reprend les objets tableau de `note.blocs`). Ctrl+V d'une image seule dans une cellule
+  ouverte (`gererCollage`) ou choisie (`collerDansLeChoix`, appelé par le collage de la page),
+  ruban « Image » et bouton « 🖼 Image » du tableau → `envoyerImageCellule` : enregistre la page,
+  `POST /api/image` `{bloc, ligne, colonne}`, reprend `modifie` puis relit la note.
+- **Sécurité** : `POST /api/note` (et `creer`, `ajouter`) ne garde que les images de cellule que
+  la note tient déjà, avec **la référence du téléphone** (`imagesDeCellulesConnues`) — seule
+  `largeurPc` vient du client. Une page ne peut donc ni inventer une image ni la faire pointer
+  vers le fichier ou la clé d'une autre note. Notes protégées : `cellImages` est dans le contenu
+  chiffré ; seuls les identifiants sont dans `imageIds`, comme pour un bloc image.
+- Tests : `ImagesCellulesTest` (format, empreinte, structure, coffre, ménage, copie, exports),
+  `ImagesCellulesPontTest` (HTTP), `ImagesCelluleEditeurTest` (Compose),
+  `ImagesCellulesNavigateurTest` (vrai Chromium, pilote `pilote-images-cellules-cdp.js`).
+- Limites : le navigateur n'efface jamais un fichier (une image retirée ou une annulation d'un
+  collage laisse un fichier que la note ne cite plus) ; copier des cellules dans le navigateur
+  ne porte pas leurs images.
+
 ## 1.24 — résolution d'origine conservée
 
 Plus de réduction à 2048 px (`COTE_MAX` supprimé, `reduireImage` ne réduit plus). Le fichier est

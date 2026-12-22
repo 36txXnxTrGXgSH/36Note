@@ -331,7 +331,13 @@ class WebApi(context: Context) {
 
         val bloc = blocs.firstOrNull { it.id == requete.query["bloc"] }
             ?: return HttpResponse.erreur(404, "Bloc introuvable")
-        val reference = bloc.image ?: return HttpResponse.erreur(404, "Ce bloc n'est pas une image")
+        // `image` : une image de cellule de ce tableau (1.27, D-064) ; sinon l'image du bloc.
+        val voulue = requete.query["image"]?.takeIf { it.isNotEmpty() }
+        val reference = if (voulue != null) {
+            bloc.images.firstOrNull { it.id == voulue } ?: return HttpResponse.erreur(404, "Image introuvable dans ce bloc")
+        } else {
+            bloc.image ?: return HttpResponse.erreur(404, "Ce bloc n'est pas une image")
+        }
         val octets = ImageStore.lire(app, reference)
             ?: return HttpResponse.erreur(404, "Image introuvable sur le téléphone")
 
@@ -362,7 +368,25 @@ class WebApi(context: Context) {
         if (!item.isNote) return HttpResponse.erreur(400, "Cet élément est un dossier")
         if (access.isLocked(item)) return HttpResponse.erreur(423, "Note verrouillée")
         val blocs = access.blocksOf(item) ?: return HttpResponse.erreur(423, "Note verrouillée")
-        if (blocs.size >= BLOCS_MAX) return HttpResponse.erreur(413, "Trop de blocs dans cette note")
+        /*
+         * Image de cellule (1.27, D-064) : `bloc` (un tableau), `ligne`, `colonne`. La cellule est
+         * vérifiée AVANT de poser le fichier : une requête refusée ne laisse aucun fichier orphelin.
+         */
+        val dansCellule = corps.has("ligne") || corps.has("colonne")
+        val tableau = if (dansCellule) {
+            val vise = blocs.firstOrNull { it.id == corps.optString("bloc") }
+                ?: return HttpResponse.erreur(404, "Bloc introuvable")
+            val table = vise.table ?: return HttpResponse.erreur(400, "Ce bloc n'est pas un tableau")
+            val l = corps.optInt("ligne", -1)
+            val c = corps.optInt("colonne", -1)
+            if (l !in 0 until table.rowCount || c !in 0 until (table.rows.getOrNull(l)?.size ?: 0)) {
+                return HttpResponse.erreur(400, "Cellule hors du tableau")
+            }
+            if (table.imagesAt(l, c).size >= IMAGES_PAR_CELLULE_MAX) return HttpResponse.erreur(413, "Trop d'images dans cette cellule")
+            Triple(vise, l, c)
+        } else null
+        if (tableau == null && blocs.size >= BLOCS_MAX) return HttpResponse.erreur(413, "Trop de blocs dans cette note")
+        if (blocs.sumOf { it.images.size } >= BLOCS_MAX) return HttpResponse.erreur(413, "Trop d'images dans cette note")
 
         val octets = try {
             android.util.Base64.decode(corps.optString("donnees"), android.util.Base64.DEFAULT)
@@ -373,6 +397,18 @@ class WebApi(context: Context) {
 
         val reference = ImageStore.enregistrerOctets(app, octets)
             ?: return HttpResponse.erreur(400, "Format d'image non reconnu")
+
+        if (tableau != null) {
+            val (vise, l, c) = tableau
+            access.stageBlocks(item.id, blocs.map { if (it.id == vise.id) it.copy(table = vise.table!!.ajouterImage(l, c, reference)) else it })
+            access.flushPendingEncrypt()
+            // La date renvoyée évite le 409 du prochain enregistrement de la page.
+            return HttpResponse.json(
+                JSONObject().put("ok", true).put("bloc", vise.id).put("image", reference.id)
+                    .put("ligne", l).put("colonne", c)
+                    .put("modifie", repo.find(item.id)?.updatedAt ?: 0L).toString()
+            )
+        }
 
         val bloc = Block(
             type = BlockType.IMAGE,
@@ -471,13 +507,18 @@ class WebApi(context: Context) {
         val blocId = corps.optString("bloc")
         val vise = blocs.firstOrNull { it.id == blocId }
             ?: return HttpResponse.erreur(404, "Bloc introuvable")
-        val reference = vise.image ?: return HttpResponse.erreur(400, "Ce bloc n'est pas une image")
-
         // Largeur propre au navigateur (1.22), en pixels CSS ; 0 = automatique. Celle du téléphone
         // n'est pas touchée : chaque écran garde la sienne.
-        val largeurPc = corps.optInt("largeurPc", 0).let { if (it > 0) it.coerceIn(48, ImageRef.LARGEUR_PC_MAX) else 0 }
-        val nouveaux = blocs.map {
-            if (it.id == blocId) it.copy(image = reference.copy(largeurPc = largeurPc)) else it
+        val largeurPc = corps.optInt("largeurPc", 0).let { if (it > 0) it.coerceIn(LARGEUR_PC_MIN, ImageRef.LARGEUR_PC_MAX) else 0 }
+        // `image` : une image de cellule de ce tableau (1.27, D-064).
+        val voulue = corps.optString("image").takeIf { it.isNotEmpty() }
+        val nouveaux = if (voulue != null) {
+            val table = vise.table ?: return HttpResponse.erreur(400, "Ce bloc n'est pas un tableau")
+            if (table.trouverImage(voulue) == null) return HttpResponse.erreur(404, "Image introuvable dans ce tableau")
+            blocs.map { if (it.id == blocId) it.copy(table = table.modifierImage(voulue) { i -> i.copy(largeurPc = largeurPc) }) else it }
+        } else {
+            val reference = vise.image ?: return HttpResponse.erreur(400, "Ce bloc n'est pas une image")
+            blocs.map { if (it.id == blocId) it.copy(image = reference.copy(largeurPc = largeurPc)) else it }
         }
         access.stageBlocks(item.id, nouveaux)
         access.flushPendingEncrypt()
@@ -679,11 +720,23 @@ class WebApi(context: Context) {
         val blocs = access.blocksOf(item) ?: return HttpResponse.erreur(423, "Note verrouillée")
         val vise = blocs.firstOrNull { it.id == corps.optString("bloc") }
             ?: return HttpResponse.erreur(404, "Bloc introuvable")
-        val reference = vise.image ?: return HttpResponse.erreur(400, "Ce bloc n'est pas une image")
+        // `image` : une image de cellule de ce tableau (1.27, D-064) ; sinon l'image du bloc.
+        val voulue = corps.optString("image").takeIf { it.isNotEmpty() }
+        val reference = if (voulue != null) {
+            vise.table?.trouverImage(voulue)?.second ?: return HttpResponse.erreur(404, "Image introuvable dans ce tableau")
+        } else {
+            vise.image ?: return HttpResponse.erreur(400, "Ce bloc n'est pas une image")
+        }
         val quarts = if (corps.optInt("sens", 1) < 0) -1 else 1
         val tournee = ImageStore.pivoter(app, reference, quarts)
             ?: return HttpResponse.erreur(500, "Rotation impossible : image illisible")
-        access.stageBlocks(item.id, blocs.map { if (it.id == vise.id) it.copy(image = tournee) else it })
+        access.stageBlocks(item.id, blocs.map {
+            when {
+                it.id != vise.id -> it
+                voulue != null -> it.copy(table = it.table!!.modifierImage(voulue) { tournee })
+                else -> it.copy(image = tournee)
+            }
+        })
         access.flushPendingEncrypt()
         return HttpResponse.json(
             JSONObject().put("ok", true).put("modifie", repo.find(item.id)?.updatedAt ?: 0L).toString()
@@ -840,7 +893,8 @@ class WebApi(context: Context) {
          * décalerait une seconde fois. Une page plus ancienne, encore en cache dans un
          * navigateur, ne l'envoie pas : le recalage d'autrefois s'applique alors.
          */
-        val blocs = if (corps.optBoolean("portionsAJour", false)) recus else reporterMiseEnForme(item, recus)
+        val reportes = if (corps.optBoolean("portionsAJour", false)) recus else reporterMiseEnForme(item, recus)
+        val blocs = imagesDeCellulesConnues(reportes, access.blocksOf(item).orEmpty())
 
         // Le pont n'attend pas : contrairement à l'éditeur du téléphone, qui regroupe les
         // frappes, une requête d'enregistrement est déjà un geste délibéré.
@@ -894,7 +948,8 @@ class WebApi(context: Context) {
             lockOwnerId = owner,
             blocks = when {
                 dossier -> emptyList()
-                initiaux.isNotEmpty() -> initiaux
+                // Une note neuve n'a encore aucune image : une référence reçue ne désigne rien.
+                initiaux.isNotEmpty() -> imagesDeCellulesConnues(initiaux, emptyList())
                 else -> listOf(Block(type = BlockType.TEXT, text = ""))
             }
         )
@@ -984,7 +1039,7 @@ class WebApi(context: Context) {
             (if (bloc.id in pris) bloc.copy(id = java.util.UUID.randomUUID().toString()) else bloc)
                 .also { pris += it.id }
         }
-        val tous = if (position == "debut") neufs + actuels else actuels + neufs
+        val tous = imagesDeCellulesConnues(if (position == "debut") neufs + actuels else actuels + neufs, actuels)
         try {
             verifierBlocs(tous)
         } catch (e: IllegalArgumentException) {
@@ -1153,6 +1208,31 @@ class WebApi(context: Context) {
     // ---------------------------------------------------------------- validation
 
     /**
+     * Images de cellules reçues du réseau (1.27, D-064) : seules restent celles que la note porte
+     * déjà ([actuels]) — une image naît par `POST /api/image`, qui pose son fichier. Pour
+     * chacune, la référence du téléphone est reprise (clé, dimensions, version) ; seule la
+     * largeur du navigateur vient de la page, bornée. Une référence inconnue, ou bricolée (la clé
+     * d'une image d'une autre note), est retirée : elle ne pourrait que désigner un fichier qui
+     * n'est pas le sien.
+     */
+    private fun imagesDeCellulesConnues(recus: List<Block>, actuels: List<Block>): List<Block> {
+        if (recus.none { it.table?.cellImages?.isNotEmpty() == true }) return recus
+        val connues = actuels.flatMap { it.images }.associateBy { it.id }
+        return recus.map { bloc ->
+            val table = bloc.table ?: return@map bloc
+            if (table.cellImages.isEmpty()) return@map bloc
+            val gardees = table.cellImages.mapValues { (_, images) ->
+                images.mapNotNull { recue ->
+                    connues[recue.id]?.copy(
+                        largeurPc = recue.largeurPc.let { if (it > 0) it.coerceIn(LARGEUR_PC_MIN, ImageRef.LARGEUR_PC_MAX) else 0 }
+                    )
+                }.distinctBy { it.id }.take(IMAGES_PAR_CELLULE_MAX)
+            }.filterValues { it.isNotEmpty() }
+            bloc.copy(table = table.copy(cellImages = gardees))
+        }
+    }
+
+    /**
      * Relit les blocs envoyés par le navigateur.
      *
      * Le format est celui du modèle (`Block` est sérialisable), ce qui fait que les mises en
@@ -1183,8 +1263,11 @@ class WebApi(context: Context) {
                         require(cellule.length <= CELLULE_MAX) { "Cellule trop longue" }
                     }
                 }
+                require(table.cellImages.size <= CELLULES_STYLE_MAX) { "Trop de cellules avec des images" }
+                require(table.cellImages.values.all { it.size <= IMAGES_PAR_CELLULE_MAX }) { "Trop d'images dans une cellule" }
             }
         }
+        require(blocs.sumOf { it.images.size } <= BLOCS_MAX) { "Trop d'images (maximum $BLOCS_MAX)" }
         require(total <= TOTAL_MAX) { "Note trop volumineuse (maximum $TOTAL_MAX caractères)" }
     }
 
@@ -1207,6 +1290,10 @@ class WebApi(context: Context) {
         const val TOTAL_MAX = 2_000_000
         const val TITRE_MAX = 200
         const val CELLULES_STYLE_MAX = 20_000
+        /** Images d'une même cellule (1.27, D-064). */
+        const val IMAGES_PAR_CELLULE_MAX = 50
+        /** Largeur d'image la plus petite qu'accepte le navigateur, en pixels CSS. */
+        const val LARGEUR_PC_MIN = 48
 
         /** `/api/rechercher` (FR-087) : résultats par défaut et au plus, longueur de l'extrait. */
         const val LIMITE_PAR_DEFAUT = 20

@@ -334,17 +334,25 @@ const Word = (() => {
     fichier.type = 'file';
     fichier.accept = 'image/*';
     fichier.hidden = true;
+    // Cellule visée au moment du clic (1.27) : l'image va dans la cellule, sinon sous le curseur.
+    let celluleVisee = null;
     fichier.addEventListener('change', () => {
       const f = fichier.files && fichier.files[0];
       fichier.value = '';
-      if (f) insererImage(f);
+      const cible = celluleVisee;
+      celluleVisee = null;
+      if (!f) return;
+      if (cible) imageDansCellule(cible, f); else insererImage(f);
     });
     ruban.appendChild(groupe('Insertion', [
       bouton_('grand', '▦\nTableau', 'Insérer un tableau', () => insererBloc({
         id: identifiant(), type: 'TABLE', text: '', spans: [],
         table: { rows: [['', ''], ['', '']], headerRow: true, cellSpans: {} }
       })),
-      bouton_('grand', '🖼\nImage', 'Insérer une image', () => fichier.click()),
+      bouton_('grand', '🖼\nImage', 'Insérer une image (dans la cellule choisie, s’il y en a une)', () => {
+        celluleVisee = celluleCibleDImage();
+        fichier.click();
+      }),
       bouton_('grand', '🔗\nLien', 'Insérer un lien', insererLien),
       fichier
     ]));
@@ -904,6 +912,22 @@ const Word = (() => {
       outils.appendChild(bouton_('petit', '▼', 'Descendre', () => deplacerObjet(bloc.id, 1)));
       if (bloc.type === 'TABLE') {
         outils.appendChild(bouton_('petit', '⧉ Copier', 'Copier les cellules choisies, ou tout le tableau (Ctrl+C)', () => copierTableau(bloc)));
+        // Une image dans la cellule choisie, sous son texte (1.27) — ou Ctrl+V d'une image.
+        outils.appendChild(bouton_('petit', '🖼 Image', 'Image dans la cellule choisie (ou Ctrl+V d’une image)', () => {
+          const cible = celluleCibleDImage();
+          if (!cible || cible.blocId !== bloc.id) {
+            signaler('Choisissez d’abord une cellule de ce tableau.');
+            return;
+          }
+          const choix = document.createElement('input');
+          choix.type = 'file';
+          choix.accept = 'image/*';
+          choix.addEventListener('change', () => {
+            const f = choix.files && choix.files[0];
+            if (f) imageDansCellule(cible, f);
+          });
+          choix.click();
+        }));
         outils.appendChild(bouton_('petit', '+ ligne', 'Ajouter une ligne', () => operationTableau(bloc, 'ajouterLigne', -1)));
         outils.appendChild(bouton_('petit', '+ colonne', 'Ajouter une colonne', () => operationTableau(bloc, 'ajouterColonne', -1)));
       }
@@ -1433,6 +1457,9 @@ const Word = (() => {
   // ---------------------------------------------------------------- coller
 
   function coller(e) {
+    // Des cellules choisies : le collage va dans le tableau (grille ou image, 1.27), même si la
+    // page a gardé le focus pendant le choix à la souris.
+    if (note && note.modifiable && e.clipboardData && collerDansLeChoix(e)) return;
     e.preventDefault();
     if (!note || !note.modifiable || !e.clipboardData) return;
     // Dans un bloc de code, on colle du texte brut, tabulations comprises (jamais un tableau).
@@ -2114,9 +2141,23 @@ const Word = (() => {
 
   // ---------------------------------------------------------------- branchement
 
+  /** Une modification faite hors de la page (image de cellule retirée…), annulable par Ctrl+Z. */
+  function commande(action) {
+    if (!note || !note.modifiable) return;
+    avantCommande();
+    action();
+    dessiner();
+    apresCommande();
+  }
+
   return {
     mode: mode,
     dessiner: dessiner,
-    synchroniser: synchroniser
+    synchroniser: synchroniser,
+    commande: commande,
+    // Avant une modification faite par le téléphone (image envoyée dans une cellule) : la note
+    // d'avant revient avec Ctrl+Z. Puis, la note relue, la page repart de là.
+    retenir: () => { if (note && note.modifiable) avantCommande(); },
+    stabiliser: () => { if (note) stable = instantane(); }
   };
 })();
