@@ -397,9 +397,9 @@ numéros de ligne, barre d'état. Aucune conversion de données : la page est re
   d'affichage, sous le texte. `@EncodeDefault(NEVER)` : écrit seulement s'il y a des images, et
   jamais de liste vide — une note sans image de cellule ne change pas d'un octet ni d'empreinte
   (`Empreinte` : les `ImageRef` des cellules ont les mêmes nombres `Float` que ceux d'un bloc).
-  `idsDesImages` : **toutes** les images des blocs image d'abord (ordre des blocs), **puis** celles
-  des cellules, tableau par tableau, ligne et colonne comparées en nombres (« 10:0 » après
-  « 2:1 »), clé illisible ou négative laissée de côté — l'ordre de `images::referencees` du PC,
+  `idsDesImages` : l'ordre de la note, bloc après bloc — l'image d'un bloc image, ou les images
+  des cellules d'un tableau, ligne et colonne comparées en nombres (« 10:0 » après « 2:1 »), clé
+  illisible ou négative laissée de côté — l'ordre de `images::referencees` du PC,
   vérifié par le vecteur croisé `images-de-cellule` (`EmpreinteTest`). C'est la liste
   `Item.imageIds`, l'export `.36note`, le ménage des orphelins et la synchronisation.
   Dans une `ImageRef` de cellule, `alignement` est un champ inconnu (porté par le bloc sur le

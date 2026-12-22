@@ -94,15 +94,15 @@ class EmpreinteTest {
     /**
      * Vecteur `images-de-cellule` (D-064) : le téléphone recalcule lui-même `imageIds` — à chaque
      * écriture (`NoteAccess`), au partage entrant — : il doit trouver la liste du PC, dans le même
-     * ordre (l'image du bloc d'abord, même placé après le tableau ; puis les cellules, « 10:0 »
-     * après « 2:1 »), sans quoi l'empreinte de synchronisation diffère d'un côté à l'autre.
+     * ordre (celui de la note : les cellules du tableau, « 10:0 » après « 2:1 », puis l'image du
+     * bloc suivant), sans quoi l'empreinte de synchronisation diffère d'un côté à l'autre.
      */
     @Test
     fun `images de cellule, meme imageIds, memes octets et meme empreinte que le PC`() {
         val c = vecteurs().single { it.texte("nom") == "images-de-cellule" }
         val item = lecteur.decodeFromString(Item.serializer(), c.texte("entreeTexte"))
         assertEquals(
-            listOf("img-bloc", "img-2-1-a", "img-2-1-b", "img-10-0"),
+            listOf("img-2-1-a", "img-2-1-b", "img-10-0", "img-bloc"),
             idsDesImages(item.blocks)
         )
         assertEquals(item.imageIds, idsDesImages(item.blocks))
@@ -113,6 +113,19 @@ class EmpreinteTest {
         // Réécrite par le téléphone puis relue : rien ne bouge.
         val relue = lecteur.decodeFromString(Item.serializer(), Empreinte.json.encodeToString(Item.serializer(), recalculee))
         assertEquals(c.texte("empreinte"), Empreinte.de(relue))
+        // Le PC réécrit les clés de cellImages triées, le téléphone dans l'ordre où il les tient :
+        // les octets du fichier peuvent différer, ni imageIds ni l'empreinte.
+        val table = recalculee.blocks.first().table!!
+        val inverse = recalculee.copy(blocks = listOf(recalculee.blocks.first().copy(
+            table = table.copy(cellImages = LinkedHashMap(table.cellImages.entries.reversed().associate { it.key to it.value }))
+        )) + recalculee.blocks.drop(1))
+        assertEquals(listOf("2:1", "10:0"), inverse.blocks.first().table!!.cellImages.keys.toList())
+        assertNotEquals(
+            Empreinte.json.encodeToString(Item.serializer(), recalculee),
+            Empreinte.json.encodeToString(Item.serializer(), inverse)
+        )
+        assertEquals(recalculee.imageIds, idsDesImages(inverse.blocks))
+        assertEquals(c.texte("empreinte"), Empreinte.de(inverse))
     }
 
     @Test

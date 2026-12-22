@@ -619,16 +619,15 @@ data class Item(
 }
 
 /**
- * Identifiants des images de ces blocs : **d'abord** celles des blocs `IMAGE` (ordre des blocs),
- * **puis** celles des cellules, tableau par tableau ([TableData.toutesLesImages]) — l'ordre de
- * `images::referencees` du PC (D-064), vérifié par le vecteur croisé `images-de-cellule`. Mêler
- * les deux dans l'ordre des blocs changerait `imageIds`, donc l'empreinte de synchronisation, dès
- * qu'un tableau à images précède un bloc image. C'est le contenu de `Item.imageIds` ; sans image
- * de cellule, la même liste qu'avant la 1.27 (aucun dédoublonnage : une note relue ne doit pas
- * changer d'empreinte).
+ * Identifiants des images de ces blocs, dans l'**ordre de la note**, bloc après bloc : l'image
+ * d'un bloc `IMAGE`, ou les images des cellules d'un tableau ([TableData.toutesLesImages]). C'est
+ * l'ordre de `images::referencees` du PC (D-064, revue du 22/12/2026), vérifié par le vecteur
+ * croisé `images-de-cellule` (`EmpreinteTest`) : un autre ordre changerait `imageIds`, donc
+ * l'empreinte de synchronisation. C'est le contenu de `Item.imageIds` ; sans image de cellule, la
+ * même liste qu'avant la 1.27 (aucun dédoublonnage : une note relue ne doit pas changer
+ * d'empreinte).
  */
-fun idsDesImages(blocs: List<Block>): List<String> =
-    blocs.mapNotNull { it.image?.id } + blocs.flatMap { b -> b.table?.toutesLesImages().orEmpty().map { it.id } }
+fun idsDesImages(blocs: List<Block>): List<String> = blocs.flatMap { b -> b.images.map { it.id } }
 
 /** Résultat de l'analyse d'un contenu importé (Markdown, HTML, Word…). */
 data class ParsedNote(val title: String?, val blocks: List<Block>)

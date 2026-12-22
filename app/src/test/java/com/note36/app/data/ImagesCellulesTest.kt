@@ -306,7 +306,7 @@ class ImagesCellulesTest {
     }
 
     @Test
-    fun `ordre des images comme le PC, blocs d'abord, cles en nombres, cle illisible ou negative ignoree`() {
+    fun `ordre des images comme le PC, ordre de la note, cles en nombres, cle illisible ou negative ignoree`() {
         fun ref(id: String) = ImageRef(id = id, key = "k")
         val table = TableData(
             rows = List(11) { listOf("", "") },
@@ -323,6 +323,6 @@ class ImagesCellulesTest {
             Block(id = "i", type = BlockType.IMAGE, image = ref("bloc"))
         )
         // « 02:1 » et « 2:1 » désignent la même cellule : l'ordre du texte, comme la BTreeMap du PC.
-        assertEquals(listOf("bloc", "zero-deux", "deux-a", "deux-b", "dix"), idsDesImages(blocs))
+        assertEquals(listOf("zero-deux", "deux-a", "deux-b", "dix", "bloc"), idsDesImages(blocs))
     }
 }
