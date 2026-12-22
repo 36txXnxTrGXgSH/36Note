@@ -316,15 +316,33 @@ impl Images {
             taille = taille.max(CADRE_MIN.min(vec2(zone.largeur.max(1.0), CADRE_MIN.y)));
         }
         let (rect, reponse) = ui.allocate_exact_size(taille, Sense::click());
-        if !ui.is_rect_visible(rect) {
+        self.peindre_a(ui, reference, rect, Rect::EVERYTHING, proprietaire, theme);
+        reponse
+    }
+
+    /// Peint l'image `reference` dans `rect` (une image de cellule de tableau, FR-141) : la fait
+    /// décoder si `rect` est visible, sinon la garde seulement retenue ; un cadre tant qu'elle
+    /// n'est pas prête, un cadre d'échec sinon. Rien n'est réservé dans `ui`. La peinture est
+    /// coupée à `coupe` (le cadre d'un tableau large qui défile).
+    pub fn peindre_a(
+        &mut self,
+        ui: &Ui,
+        reference: &ImageRef,
+        rect: Rect,
+        coupe: Rect,
+        proprietaire: Proprietaire,
+        theme: &Theme,
+    ) {
+        self.relever(ui.ctx());
+        if !ui.is_rect_visible(rect) || !coupe.intersects(rect) {
             // Hors de l'écran : ni décodage ni peinture, mais l'image reste retenue.
             if let Some(entree) = self.entrees.get_mut(&CleImage::de(reference)) {
                 entree.proprietaires.insert(proprietaire);
             }
-            return reponse;
+            return;
         }
         let etat = self.demander(ui.ctx(), reference, proprietaire);
-        let peintre = ui.painter_at(rect);
+        let peintre = ui.painter_at(rect.intersect(coupe));
         match (etat, self.entrees.get(&CleImage::de(reference))) {
             (
                 Etat::Prete(_),
@@ -348,7 +366,6 @@ impl Images {
             }
             _ => cadre(&peintre, rect, theme),
         }
-        reponse
     }
 }
 

@@ -6,7 +6,7 @@ mot de passe — et vos notes ouvertes dans le navigateur de votre PC, sans rien
 Et désormais **36Note pour Windows**, une vraie application pour le PC qui se synchronise avec le
 téléphone.
 
-**[⬇ Télécharger l'APK (Android)](https://github.com/36txXnxTrGXgSH/36Note/releases/latest)** · **[⬇ Télécharger pour Windows](https://github.com/36txXnxTrGXgSH/36Note/releases/tag/windows-v0.1.4)** · **[Page de présentation](https://36txXnxTrGXgSH.github.io/36Note/)**
+**[⬇ Télécharger l'APK (Android)](https://github.com/36txXnxTrGXgSH/36Note/releases/latest)** · **[⬇ Télécharger pour Windows](https://github.com/36txXnxTrGXgSH/36Note/releases/tag/windows-v0.1.5)** · **[Page de présentation](https://36txXnxTrGXgSH.github.io/36Note/)**
 
 Ce dépôt contient les deux applications :
 
@@ -59,9 +59,9 @@ Une application Windows écrite entièrement en Rust, sans navigateur ni serveur
 - 27 thèmes rangés par catégorie, avec une teinte au choix ; zoom par crans ; dossier des notes
   au choix ; onglets qu'on déplace à la souris.
 
-Installation : téléchargez `36Note-Setup-0.1.4.exe` depuis la
-[page de version `windows-v0.1.4`](https://github.com/36txXnxTrGXgSH/36Note/releases/tag/windows-v0.1.4)
-et lancez-le ; ou prenez `36Note-Portable-0.1.4.exe`, la version portable en un seul fichier,
+Installation : téléchargez `36Note-Setup-0.1.5.exe` depuis la
+[page de version `windows-v0.1.5`](https://github.com/36txXnxTrGXgSH/36Note/releases/tag/windows-v0.1.5)
+et lancez-le ; ou prenez `36Note-Portable-0.1.5.exe`, la version portable en un seul fichier,
 qui garde vos notes à côté d'elle (clé USB). Tout le détail : [`windows/README.md`](windows/README.md).
 
 ## Installer

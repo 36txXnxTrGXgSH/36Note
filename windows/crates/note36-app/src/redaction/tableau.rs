@@ -12,10 +12,19 @@
 //! (FR-122) : la rangée grandit d'une ligne de texte par ligne repliée ([`rangees_de_texte`] imite
 //! le repli d'egui, la police étant à chasse fixe), et le texte est centré verticalement dans sa
 //! rangée, à sa hauteur naturelle — l'accent des capitales (« É ») n'est plus rogné en haut.
+//!
+//! Images des cellules (FR-141, D-064) : sous le texte de la cellule, l'une sous l'autre, à
+//! gauche. Taille automatique (`largeurPc` 0) : la taille d'origine bornée à la largeur d'une
+//! colonne ([`IMAGE_AUTO_MAX`]) ; une taille choisie élargit la colonne. Si le tableau est réduit
+//! à la largeur de la zone (note rapide), l'image l'est avec sa colonne. Le texte d'une cellule
+//! qui a des images est centré dans sa bande, en haut de la cellule ([`Grille::bande_texte`]) ;
+//! une cellule à images sans texte n'a pas de bande, sauf en saisie.
 
 use egui::text::LayoutJob;
+use std::collections::BTreeMap;
+
 use egui::{Painter, Pos2, Rect, Stroke, Vec2, pos2, vec2};
-use note36_core::modele::{StyleSpan, TableData};
+use note36_core::modele::{ImageRef, StyleSpan, TableData};
 
 use super::mise_en_forme::{self, Effet};
 use super::polices::Polices;
@@ -37,6 +46,33 @@ const COLONNE_MIN: f32 = 48.0;
 const COLONNE_MAX: f32 = 260.0;
 /// Espace laissé sous la grille avant la ligne suivante.
 pub const ESPACE_SOUS: f32 = 4.0;
+/// Largeur au plus d'une image de cellule en taille automatique, à 100 % : celle d'une colonne
+/// (FR-141).
+pub const IMAGE_AUTO_MAX: f32 = COLONNE_MAX;
+/// Espace sous le texte d'une cellule et sous chacune de ses images, à 100 %.
+const ESPACE_IMAGE: f32 = 4.0;
+/// Cadre d'une image de cellule sans dimensions connues, à 100 %.
+const IMAGE_INCONNUE: Vec2 = vec2(48.0, 36.0);
+
+/// Taille d'une image de cellule avant d'être bornée à sa colonne : `largeurPc` s'il est choisi,
+/// sinon la taille d'origine (D-062 : un pixel d'image par pixel d'écran) bornée à
+/// [`IMAGE_AUTO_MAX`] ; le tout au zoom.
+pub fn taille_image_cellule(image: &ImageRef, pixels_par_point: f32, zoom: f32) -> Vec2 {
+    if image.width <= 0 || image.height <= 0 {
+        return IMAGE_INCONNUE * zoom;
+    }
+    let ppp = if pixels_par_point.is_finite() && pixels_par_point > 0.0 {
+        pixels_par_point
+    } else {
+        1.0
+    };
+    let largeur = if image.largeur_pc > 0 {
+        image.largeur_pc.min(crate::images::LARGEUR_PC_MAX) as f32
+    } else {
+        (image.width as f32 / ppp).min(IMAGE_AUTO_MAX)
+    } * zoom;
+    vec2(largeur, largeur * image.height as f32 / image.width as f32)
+}
 
 /// Gabarit des cellules : 13 px et rangées de 20 px à 100 % (22 × 13 / 14, arrondi).
 pub fn gabarit_cellule(polices: Polices, zoom: f32) -> Gabarit {
@@ -58,6 +94,11 @@ pub struct Grille {
     pub lignes: usize,
     /// Marge intérieure d'une cellule.
     pub marge: f32,
+    /// Images des cellules (FR-141) : rectangles depuis le coin du tableau, dans l'ordre de la
+    /// cellule.
+    pub images: BTreeMap<(usize, usize), Vec<Rect>>,
+    /// Hauteur de la bande de texte des cellules qui ont des images.
+    bandes: BTreeMap<(usize, usize), f32>,
 }
 
 /// Mesures de la police des cellules : avance d'un caractère (chasse fixe) et hauteur naturelle
@@ -146,15 +187,32 @@ pub fn rangees_de_texte(texte: &str, capacite: usize) -> usize {
 }
 
 impl Grille {
-    /// Colonnes d'après le plus long texte de chacune (chasse fixe : nombre de colonnes ×
-    /// avance, un caractère large en vaut deux), bornées, puis réduites ensemble si le tableau dépasse `largeur_max` ; rangées
-    /// d'après le texte replié de leur plus haute cellule.
+    /// [`Grille::avec_images`] à un pixel d'écran par point (essais).
+    #[cfg(test)]
     pub fn de(
         table: &TableData,
         mesures: MesuresCellule,
         zoom: f32,
         rangee: f32,
         largeur_max: Option<f32>,
+    ) -> Self {
+        Self::avec_images(table, mesures, zoom, rangee, largeur_max, 1.0, None)
+    }
+
+    /// Colonnes d'après le plus long texte de chacune (chasse fixe : nombre de colonnes ×
+    /// avance, un caractère large en vaut deux) et les images de leurs cellules, bornées, puis
+    /// réduites ensemble si le tableau dépasse `largeur_max` ; rangées d'après le texte replié et
+    /// les images de leur plus haute cellule. Les images sont à `pixels_par_point` (leur taille
+    /// d'origine en dépend, D-062). `saisie` : la cellule en saisie (ligne, colonne), dont la
+    /// bande de texte est gardée même vide.
+    pub fn avec_images(
+        table: &TableData,
+        mesures: MesuresCellule,
+        zoom: f32,
+        rangee: f32,
+        largeur_max: Option<f32>,
+        pixels_par_point: f32,
+        saisie: Option<(usize, usize)>,
     ) -> Self {
         let MesuresCellule { avance, interligne } = mesures;
         let nb = table.nb_colonnes().max(1);
@@ -166,6 +224,25 @@ impl Grille {
                 let voulu = plus_longue as f32 * avance + 2.0 * marge + 1.0;
                 largeurs[c] = largeurs[c].max(voulu.min(COLONNE_MAX * zoom));
             }
+        }
+        // Images : leur taille, puis leur colonne élargie pour elles (une taille choisie peut
+        // dépasser la largeur d'une colonne de texte).
+        let mut tailles: BTreeMap<(usize, usize), Vec<Vec2>> = BTreeMap::new();
+        for (cle, liste) in &table.cell_images {
+            let Some((l, c)) = TableData::analyser_cle(cle) else {
+                continue;
+            };
+            if c >= nb || l >= table.nb_lignes() || liste.is_empty() {
+                continue;
+            }
+            let t: Vec<Vec2> = liste
+                .iter()
+                .map(|i| taille_image_cellule(i, pixels_par_point, zoom))
+                .collect();
+            for taille in &t {
+                largeurs[c] = largeurs[c].max(taille.x + 2.0 * marge + 1.0);
+            }
+            tailles.insert((l, c), t);
         }
         let total: f32 = largeurs.iter().sum();
         if let Some(max) = largeur_max
@@ -185,6 +262,53 @@ impl Grille {
             bords.push(x);
         }
         let lignes = table.nb_lignes().max(1);
+        let espace = ESPACE_IMAGE * zoom;
+        // Images bornées à leur colonne (réduite avec le tableau), proportions gardées.
+        let mut images: BTreeMap<(usize, usize), Vec<Rect>> = BTreeMap::new();
+        let mut bandes = BTreeMap::new();
+        let mut hauteurs_images: BTreeMap<(usize, usize), f32> = BTreeMap::new();
+        for (&(l, c), t) in &tailles {
+            let utile = (bords[c + 1] - bords[c] - 2.0 * marge - 1.0).max(1.0);
+            let bornees: Vec<Vec2> = t
+                .iter()
+                .map(|taille| {
+                    if taille.x > utile {
+                        vec2(utile, (taille.y * utile / taille.x).max(1.0))
+                    } else {
+                        *taille
+                    }
+                })
+                .collect();
+            let texte = table
+                .rows
+                .get(l)
+                .and_then(|r| r.get(c))
+                .map_or("", String::as_str);
+            // Sans texte et hors saisie, aucune ligne de texte n'est réservée : l'image part du
+            // haut de la cellule, à la marge (revue de FR-141 : une bande vide restait au-dessus).
+            let bande = if texte.is_empty() && saisie != Some((l, c)) {
+                marge.round().max(1.0)
+            } else {
+                let replis = if texte.is_empty() {
+                    1
+                } else {
+                    rangees_de_texte(texte, capacite(bords[c + 1] - bords[c] - 2.0 * marge, avance))
+                };
+                (rangee + (replis - 1) as f32 * interligne).round()
+            };
+            bandes.insert((l, c), bande);
+            hauteurs_images.insert(
+                (l, c),
+                bande + bornees.iter().map(|t| t.y.round() + espace).sum::<f32>(),
+            );
+            images.insert(
+                (l, c),
+                bornees
+                    .into_iter()
+                    .map(|t| Rect::from_min_size(Pos2::ZERO, t.round()))
+                    .collect(),
+            );
+        }
         let mut hauts = Vec::with_capacity(lignes + 1);
         let mut y = 0.0;
         hauts.push(y);
@@ -202,8 +326,22 @@ impl Grille {
                     .max()
                     .unwrap_or(1)
             });
-            y += (rangee + (replis - 1) as f32 * interligne).round();
+            let mut hauteur = (rangee + (replis - 1) as f32 * interligne).round();
+            for c in 0..nb {
+                if let Some(h) = hauteurs_images.get(&(l, c)) {
+                    hauteur = hauteur.max(*h);
+                }
+            }
+            y += hauteur;
             hauts.push(y);
+        }
+        // Les images à leur place : sous la bande de texte, à la marge de gauche.
+        for (&(l, c), rects) in &mut images {
+            let mut y = hauts[l] + bandes.get(&(l, c)).copied().unwrap_or(rangee);
+            for r in rects.iter_mut() {
+                *r = Rect::from_min_size(pos2(bords[c] + marge, y), r.size());
+                y += r.height() + espace;
+            }
         }
         Self {
             bords,
@@ -211,7 +349,31 @@ impl Grille {
             rangee,
             lignes,
             marge,
+            images,
+            bandes,
         }
+    }
+
+    /// Où se peint et se saisit le texte de la cellule (`l`, `c`) : toute la cellule, ou la
+    /// bande au-dessus de ses images (FR-141).
+    pub fn bande_texte(&self, l: usize, c: usize) -> Rect {
+        let r = self.cellule(l, c);
+        match self.bandes.get(&(l, c)) {
+            Some(h) => Rect::from_min_size(r.min, vec2(r.width(), *h)),
+            None => r,
+        }
+    }
+
+    /// Image de cellule sous un point (depuis le coin du tableau) : cellule et rang.
+    pub fn image_au_point(&self, p: Pos2) -> Option<(usize, usize, usize)> {
+        self.images
+            .iter()
+            .find_map(|(&(l, c), rects)| rects.iter().position(|r| r.contains(p)).map(|k| (l, c, k)))
+    }
+
+    /// Rectangle de l'image `k` de la cellule (`l`, `c`), depuis le coin du tableau.
+    pub fn rect_image(&self, l: usize, c: usize, k: usize) -> Option<Rect> {
+        self.images.get(&(l, c)).and_then(|r| r.get(k)).copied()
     }
 
     pub fn largeur(&self) -> f32 {
@@ -361,7 +523,7 @@ pub fn peindre(
             if texte.is_empty() {
                 continue;
             }
-            let rect = grille.cellule(l, c).translate(coin.to_vec2());
+            let rect = grille.bande_texte(l, c).translate(coin.to_vec2());
             let job = job_cellule(
                 texte,
                 table.portions_a(l, c),
@@ -636,5 +798,33 @@ mod tests {
         assert!(g.largeur() <= 302.0);
         assert_eq!(gabarit_cellule(Polices::Hack, 1.0).hauteur(), 20.0);
         assert_eq!(gabarit_cellule(Polices::Hack, 1.0).taille(), 13.0);
+    }
+
+    /// Revue de FR-141 : une cellule à images sans texte ne réserve pas de ligne de texte au-dessus
+    /// d'elles, sauf en saisie ; avec du texte, les images sont sous sa bande.
+    #[test]
+    fn bande_de_texte_seulement_si_texte_ou_saisie() {
+        let mut t = TableData::de_taille(2, 2, true);
+        let mut image = ImageRef::nouvelle("i", "k");
+        image.width = 100;
+        image.height = 50;
+        t.ajouter_image_cellule(1, 0, image.clone());
+        t.ajouter_image_cellule(1, 1, image);
+        t.rows[1][1] = "lampe".into();
+        let marge = MARGE_CELLULE.round();
+        let g = Grille::de(&t, MESURES, 1.0, 20.0, None);
+        let haut = g.cellule(1, 0).min.y;
+        let vide = g.rect_image(1, 0, 0).unwrap();
+        assert_eq!(vide.min.y - haut, marge, "aucune bande vide en haut");
+        assert_eq!(g.bande_texte(1, 0).height(), marge);
+        let texte = g.rect_image(1, 1, 0).unwrap();
+        assert_eq!(texte.min.y - haut, 20.0, "sous la ligne de « lampe »");
+        assert_eq!(g.bande_texte(1, 1).height(), 20.0);
+        // La rangée a la hauteur de la plus haute cellule : texte + image + espace.
+        assert_eq!(g.cellule(1, 0).height(), 20.0 + 50.0 + ESPACE_IMAGE);
+        // En saisie, la cellule vide retrouve sa ligne de texte.
+        let g = Grille::avec_images(&t, MESURES, 1.0, 20.0, None, 1.0, Some((1, 0)));
+        assert_eq!(g.rect_image(1, 0, 0).unwrap().min.y - haut, 20.0);
+        assert_eq!(g.bande_texte(1, 0).height(), 20.0);
     }
 }

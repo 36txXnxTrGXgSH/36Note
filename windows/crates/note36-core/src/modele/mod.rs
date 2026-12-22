@@ -229,6 +229,12 @@ pub struct TableData {
     /// Mises en forme des cellules, indexées « ligne:colonne » (voir [`TableData::cle_cellule`]).
     #[serde(default)]
     pub cell_spans: BTreeMap<String, Vec<StyleSpan>>,
+    /// Images des cellules (FR-141, D-064), indexées « ligne:colonne » comme `cellSpans`, dans
+    /// l'ordre d'affichage (sous le texte de la cellule) ; chacune est un `ImageRef` complet,
+    /// comme celui d'un bloc IMAGE. Écrit seulement s'il n'est pas vide (une note sans image de
+    /// cellule ne change pas d'un octet) ; une cellule sans image n'a pas d'entrée.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub cell_images: BTreeMap<String, Vec<ImageRef>>,
     #[serde(flatten)]
     pub extra: ChampsInconnus,
 }
@@ -239,6 +245,7 @@ impl Default for TableData {
             rows: lignes_par_defaut(),
             header_row: true,
             cell_spans: BTreeMap::new(),
+            cell_images: BTreeMap::new(),
             extra: ChampsInconnus::new(),
         }
     }

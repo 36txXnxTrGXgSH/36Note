@@ -250,6 +250,8 @@ impl Edition {
     /// ([`Document::deplacer_atomique`]) ; `avant` à sa place : le document d'avant. Rend la ligne
     /// où elle est montrée ; `None` sans aperçu en cours.
     pub fn montrer_deplacement(&mut self, n: usize, avant: usize) -> Option<usize> {
+        // Le titre d'une note rapide reste la première ligne (D-001, FR-145).
+        let avant = avant.max(usize::from(self.titre_simple));
         let apercu = self.apercu.as_mut().filter(|a| a.montree == self.generation)?;
         let mut doc = apercu.doc.clone();
         let ligne = doc.deplacer_atomique(n, avant);
@@ -288,10 +290,12 @@ impl Edition {
         false
     }
 
-    /// Alt+↑ / Alt+↓ sur l'image de la ligne `n` (vue complète, FR-126) : elle passe avant la
-    /// ligne précédente ou après la suivante, le curseur la suit.
+    /// Alt+↑ / Alt+↓ sur l'image de la ligne `n` (vue complète, FR-126 ; notes rapides, FR-145) :
+    /// elle passe avant la ligne précédente ou après la suivante, le curseur la suit.
     pub fn deplacer_atomique(&mut self, n: usize, haut: bool) -> bool {
         let avant = if haut { n.checked_sub(1) } else { Some(n + 2) };
+        // Jamais au-dessus du titre d'une note rapide (D-001, FR-145).
+        let avant = avant.filter(|&a| a >= usize::from(self.titre_simple));
         match avant.and_then(|a| self.doc.deplacer_atomique(n, a)) {
             Some(ligne) => {
                 self.curseur = Position::new(ligne, 0);
@@ -983,8 +987,9 @@ impl Edition {
         }
     }
 
-    /// Tableau de `lignes` × `colonnes` (grille du ruban, FR-060), inséré comme
-    /// [`Edition::inserer_tableau`] ; rend sa ligne.
+    /// Tableau de `lignes` × `colonnes` (grille du ruban et de la barre des notes rapides, FR-060,
+    /// FR-142) à la ligne du curseur (la sélection est d'abord remplacée) ; rend sa ligne, le
+    /// curseur s'y place.
     pub fn inserer_tableau_de(&mut self, lignes: usize, colonnes: usize, entete: bool) -> usize {
         self.supprimer_selection();
         let table = TableData::de_taille(lignes.clamp(1, 10), colonnes.clamp(1, 10), entete);
@@ -1036,6 +1041,24 @@ impl Edition {
         (0..self.doc.nb_lignes()).find(|&n| self.doc.bloc_de_ligne(n).is_some_and(|(i, _)| i == bloc))
     }
 
+    /// Ligne du bloc d'identifiant `id`.
+    pub fn ligne_du_bloc_id(&self, id: &str) -> Option<usize> {
+        (0..self.doc.nb_lignes()).find(|&n| self.doc.ligne(n).is_some_and(|v| v.bloc.id == id))
+    }
+
+    /// Image de cellule d'identifiant `id` (FR-141) : ligne du tableau, cellule, rang dans la
+    /// cellule, référence.
+    pub fn image_de_cellule(&self, id: &str) -> Option<(usize, usize, usize, usize, &ImageRef)> {
+        (0..self.doc.nb_lignes()).find_map(|n| {
+            let t = self.tableau(n)?;
+            t.cell_images.iter().find_map(|(cle, liste)| {
+                let (l, c) = note36_core::modele::TableData::analyser_cle(cle)?;
+                let k = liste.iter().position(|i| i.id == id)?;
+                Some((n, l, c, k, &liste[k]))
+            })
+        })
+    }
+
     /// Ligne de l'image d'identifiant `id`.
     pub fn ligne_de_l_image(&self, id: &str) -> Option<usize> {
         (0..self.doc.nb_lignes()).find(|&n| {
@@ -1079,7 +1102,15 @@ impl Edition {
     pub fn suivre_fichier_image(&mut self, fichier: &ImageRef) -> bool {
         let suivre = |blocs: &mut Vec<Block>| {
             let mut change = false;
-            for image in blocs.iter_mut().filter_map(|b| b.image.as_mut()) {
+            // Images des blocs et des cellules (FR-141).
+            let images = blocs.iter_mut().flat_map(|b| {
+                b.image.iter_mut().chain(
+                    b.table
+                        .iter_mut()
+                        .flat_map(|t| t.cell_images.values_mut().flatten()),
+                )
+            });
+            for image in images {
                 if image.id == fichier.id {
                     let avant = image.clone();
                     image.width = fichier.width;
@@ -1237,17 +1268,6 @@ impl Edition {
             self.curseur = self.hors_atomique(p, true);
             self.modifie();
         }
-        n
-    }
-
-    /// Bouton Tableau (FR-036) : un tableau 2 × 2 avec en-tête à la ligne du curseur (la
-    /// sélection est d'abord remplacée) ; rend sa ligne, le curseur s'y place.
-    pub fn inserer_tableau(&mut self) -> usize {
-        self.supprimer_selection();
-        let table = note36_core::modele::TableData::de_taille(2, 2, true);
-        let n = self.doc.inserer_tableau(self.curseur, table);
-        self.curseur = Position::new(n, 0);
-        self.modifie();
         n
     }
 

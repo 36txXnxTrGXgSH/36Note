@@ -5,14 +5,16 @@
 //! - **Ouverture** : clic droit sur le texte, au pointeur ; Maj+F10, au curseur. Une sélection
 //!   n'est jamais perdue par le clic droit ; sans sélection, le curseur va au point cliqué (les
 //!   actions « à la ligne » visent alors cette ligne). Une cellule de tableau garde son propre
-//!   menu (FR-036), une image de la vue complète aussi (FR-064). Échap ou un clic ailleurs le
+//!   menu (FR-036). Échap ou un clic ailleurs le
 //!   ferme. La touche Menu du clavier n'arrive pas jusqu'à egui (egui-winit 0.32 ne traduit pas
 //!   `NamedKey::ContextMenu`) : voir la fiche FR-137.
 //! - **Contenu** (décidé dans la fiche) : Annuler, Rétablir · Couper, Copier, Coller, Coller sans
-//!   mise en forme, Supprimer · Tout sélectionner · Casse ›, Lignes ›, Insérer › · Rechercher
+//!   mise en forme, Supprimer · Tout sélectionner · Effacer la mise en forme (FR-143), Casse ›,
+//!   Lignes ›, Insérer › · Rechercher
 //!   « … » dans toutes les notes · Copier comme Markdown, Copier en texte brut · sur un lien :
-//!   Ouvrir le lien, Copier l'adresse · sur une image : Copier l'image, Enregistrer l'image sous…,
-//!   Taille d'origine · pied : mots et caractères. Grisé quand inapplicable ; raccourcis de
+//!   Ouvrir le lien, Copier l'adresse · pied : mots et caractères. Sur une image (clic droit
+//!   sur elle, ou Maj+F10 le curseur sur sa ligne), le même `Popup` montre le menu de l'image
+//!   (`menu_image.rs`, FR-146). Grisé quand inapplicable ; raccourcis de
 //!   `menus::TABLE` à droite. Rien n'envoie quoi que ce soit sur internet (« Ouvrir le lien » le
 //!   confie au navigateur du système, comme Ctrl+clic).
 //! - **Annulation** : chaque choix qui modifie le texte est une seule étape (Ctrl+Z).
@@ -32,9 +34,11 @@ use egui::{
 use super::barre::Action;
 use super::edition::EtatCase;
 use super::edition::textes::{self, Casse, OperationLignes};
-use super::image_vue::{ActionImage, IMAGE_EN_CLAIR};
+use super::images_cellules::ImageCellule;
+use super::menu_image::{self, ChoixImage};
 use super::mesures::INTERIEUR_GAUCHE;
-use super::{Affichee, COTE_COPIE, Cadre, Plan, Redaction, lire_et_decoder};
+use super::ruban;
+use super::{Affichee, Cadre, Plan, Redaction};
 use crate::menus::{Commande, texte_de};
 use crate::theme::Theme;
 
@@ -47,8 +51,6 @@ const LONGUEUR_LIBELLE: usize = 24;
 const LARGEUR: f32 = 300.0;
 /// Raccourci de Supprimer (la touche s'appelle « Suppr » sur un clavier français).
 const SUPPR: &str = "Suppr";
-/// « Enregistrer l'image sous… » sans propriétaire qui traite les gestes d'images.
-const SANS_ENREGISTREMENT: &str = "Indisponible ici";
 
 /// Ce qui était sous le pointeur (ou le curseur) à l'ouverture, et où le menu s'ouvre.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -57,8 +59,12 @@ struct Cible {
     ou: Pos2,
     /// Adresse du lien.
     lien: Option<String>,
-    /// Ligne de l'image.
+    /// Ligne de l'image : le menu de l'image (FR-146) remplace celui du texte.
     image: Option<usize>,
+    /// Pied du menu de l'image (dimensions, format, poids), lu à l'ouverture.
+    infos: String,
+    /// Image d'une cellule de tableau (FR-141) : son menu remplace celui du tableau.
+    image_cellule: Option<ImageCellule>,
 }
 
 /// Un choix du menu.
@@ -76,9 +82,10 @@ enum Choix {
     CopierTexteBrut,
     OuvrirLien(String),
     CopierAdresse(String),
-    CopierImage(usize),
-    EnregistrerImage(usize),
-    TailleOrigine(usize),
+    /// Choix du menu de l'image de la ligne donnée (FR-146).
+    Image(usize, ChoixImage),
+    /// Choix du menu d'une image de cellule (FR-141).
+    ImageCellule(ImageCellule, ChoixImage),
 }
 
 /// Ce que le menu montre, lu à chaque image où il est ouvert.
@@ -90,20 +97,13 @@ struct Etat {
     texte: bool,
     /// La ligne du curseur est une ligne de texte.
     ligne: bool,
+    /// Une mise en forme est à effacer (même règle que le bouton A₀, FR-143).
+    effacer: bool,
     /// Au moins deux lignes de texte sélectionnées (menu « Lignes »).
     lignes: bool,
     case: Option<EtatCase>,
     recherche: Option<String>,
     cible: Cible,
-    /// Copier l'image possible (dossier des données connu).
-    image_copiable: bool,
-    /// Un propriétaire traite les gestes d'images (`InsertionImages::gestes`, FR-136) : page de
-    /// la vue complète ou onglet de note rapide.
-    gestes_images: bool,
-    /// L'image visée n'est pas déjà à sa taille d'origine (dimensions connues).
-    origine_possible: bool,
-    /// Note protégée : « Enregistrer l'image sous… » prévient que le fichier sera en clair.
-    protegee: bool,
     pied: String,
 }
 
@@ -209,6 +209,10 @@ fn afficher(ui: &mut Ui, e: &Etat, theme: &Theme) -> Option<Choix> {
         Choix::Action(Action::ToutSelectionner),
     );
     ui.separator();
+    si(
+        element(ui, e.effacer, ruban::LIBELLE_EFFACER, ""),
+        Choix::Action(Action::EffacerMiseEnForme),
+    );
     ui.add_enabled_ui(e.texte, |ui| {
         ui.menu_button("Casse", |ui| {
             for casse in Casse::TOUTES {
@@ -281,28 +285,6 @@ fn afficher(ui: &mut Ui, e: &Etat, theme: &Theme) -> Option<Choix> {
             Choix::CopierAdresse(adresse.clone()),
         );
     }
-    if let Some(n) = e.cible.image {
-        ui.separator();
-        si(
-            element(ui, e.image_copiable, "Copier l’image", ""),
-            Choix::CopierImage(n),
-        );
-        // Boîte de dialogue et lecture hors du fil d'interface (`InsertionImages::gestes`).
-        let r = ui.add_enabled(e.gestes_images, egui::Button::new("Enregistrer l’image sous…"));
-        let r = if !e.gestes_images {
-            r.on_disabled_hover_text(SANS_ENREGISTREMENT)
-        } else if e.protegee {
-            r.on_hover_text(IMAGE_EN_CLAIR)
-        } else {
-            r
-        };
-        si(r.clicked(), Choix::EnregistrerImage(n));
-        // Fonction exposée par FR-138 (`Redaction::image_a_la_taille_d_origine`).
-        si(
-            element(ui, e.origine_possible, "Taille d’origine", ""),
-            Choix::TailleOrigine(n),
-        );
-    }
     ui.separator();
     ui.add(egui::Label::new(RichText::new(&e.pied).size(11.0).color(theme.texte_attenue)).selectable(false));
     choix
@@ -330,12 +312,7 @@ impl Redaction {
     }
 
     /// Ce que le menu montre.
-    /// Page de la vue complète ou zone dont le propriétaire traite les gestes d'images.
-    fn gestes_images(&self) -> bool {
-        self.page.is_some() || self.gestes_d_images_branches()
-    }
-
-    fn etat_menu(&self, cible: Cible, dossier: Option<&Path>) -> Etat {
+    fn etat_menu(&self, cible: Cible) -> Etat {
         let e = &self.edition;
         let selection = e.selection().is_some();
         let (mots, caracteres) = e.comptes_vises();
@@ -345,17 +322,11 @@ impl Redaction {
             selection,
             texte: e.lien_possible(),
             ligne: !e.est_atomique(e.curseur.ligne),
+            // Titre simple d'une note rapide exclu (D-001), comme le bouton.
+            effacer: e.effacement_possible(),
             lignes: e.lignes_operables().is_some(),
             case: e.etat_case(),
             recherche: e.recherche_visee(),
-            image_copiable: dossier.is_some() || self.gestes_images(),
-            gestes_images: self.gestes_images(),
-            origine_possible: cible.image.and_then(|n| self.image_de(n)).is_some_and(|image| {
-                let ppp = self.pixels_par_point();
-                crate::images::taille_origine(image, ppp) > 0
-                    && !crate::images::a_la_taille_d_origine(image, ppp)
-            }),
-            protegee: self.note_protegee(),
             cible,
             pied: textes::pied(mots, caracteres, selection),
         }
@@ -379,43 +350,116 @@ impl Redaction {
     ) {
         let ctx = ui.ctx().clone();
         let x_texte = cadre.marge + INTERIEUR_GAUCHE;
+        let infos = |r: &Redaction, n: Option<usize>| {
+            n.and_then(|n| r.image_de(n))
+                .map(|i| menu_image::pied(i, dossier.and_then(|d| menu_image::poids_du_fichier(d, i))))
+                .unwrap_or_default()
+        };
+        let infos_cellule = |r: &Redaction, p: ImageCellule| {
+            r.reference_cellule(p)
+                .map(|i| menu_image::pied(i, dossier.and_then(|d| menu_image::poids_du_fichier(d, i))))
+                .unwrap_or_default()
+        };
+        // Clic droit sur une image (FR-146) : elle vient d'être choisie par ses gestes.
+        if let Some((n, ou)) = self.menu_image_demande.take() {
+            let cible = Cible {
+                ou,
+                image: Some(n),
+                infos: infos(self, Some(n)),
+                ..Default::default()
+            };
+            ouvrir(&ctx, cadre.id, cible);
+        }
+        // Clic droit sur l'image d'une cellule (FR-141) : elle vient d'être choisie.
+        let demande_cellule = self.menu_cellule_demande.take();
+        if let Some((p, ou)) = demande_cellule {
+            let cible = Cible {
+                ou,
+                infos: infos_cellule(self, p),
+                image_cellule: Some(p),
+                ..Default::default()
+            };
+            ouvrir(&ctx, cadre.id, cible);
+        }
         // Une cellule de tableau a son propre menu (`souris_tableaux` vient de la viser).
         if reponse.secondary_clicked()
             && self.menu_tableau.is_none()
+            && demande_cellule.is_none()
             && let Some(p) = reponse.interact_pointer_pos()
         {
             let point = p - origine;
+            let image = self.ligne_image(plan.ligne_a(point.y));
             let cible = Cible {
                 ou: p,
                 lien: (!cadre.numeros || point.x >= cadre.marge)
                     .then(|| self.lien_au_point(ui, plan, galleys, theme, point, x_texte))
                     .flatten(),
-                image: self.ligne_image(plan.ligne_a(point.y)),
+                image,
+                infos: infos(self, image),
+                ..Default::default()
+            };
+            ouvrir(&ctx, cadre.id, cible);
+        }
+        if cadre.a_le_focus
+            && let Some(p) = self.image_cellule
+            && maj_f10(ui)
+        {
+            // Image de cellule choisie (FR-141) : son menu, au bas de l'image.
+            let ou = self
+                .rect_image_cellule_ecran(p)
+                .map_or(barre.left_bottom(), |r| r.left_bottom());
+            let cible = Cible {
+                ou,
+                infos: infos_cellule(self, p),
+                image_cellule: Some(p),
+                ..Default::default()
             };
             ouvrir(&ctx, cadre.id, cible);
         }
         if cadre.a_le_focus && maj_f10(ui) {
+            let image = self.ligne_image(self.edition.curseur.ligne);
+            if let Some(n) = image {
+                self.choisir_image(n);
+            }
             let cible = Cible {
                 ou: barre.left_bottom(),
                 lien: self.lien_au_curseur(galleys),
-                image: self.ligne_image(self.edition.curseur.ligne),
+                image,
+                infos: infos(self, image),
+                ..Default::default()
             };
             ouvrir(&ctx, cadre.id, cible);
         }
         let id = id_menu(cadre.id);
+        self.menu_image = None;
         if !Popup::is_id_open(&ctx, id) {
             return;
         }
         let cible = ctx.data(|d| d.get_temp::<Cible>(id)).unwrap_or_default();
         let ou = cible.ou;
-        let etat = self.etat_menu(cible, dossier);
+        // Menu de l'image (FR-146), tant que la ligne porte encore une image.
+        let image = cible
+            .image
+            .and_then(|n| Some((n, self.etat_menu_image(n, &cible.infos, dossier)?)));
+        self.menu_image = image.as_ref().map(|(n, _)| *n);
+        let image_cellule = cible
+            .image_cellule
+            .filter(|_| image.is_none())
+            .and_then(|p| Some((p, self.etat_menu_image_cellule(p, &cible.infos, dossier)?)));
+        let etat = self.etat_menu(cible);
         let choix = Popup::new(id, ctx.clone(), PopupAnchor::Position(ou), reponse.layer_id)
             .kind(PopupKind::Menu)
             .layout(Layout::top_down_justified(Align::Min))
             .style(menu_style)
             .gap(0.0)
             .open_memory(None)
-            .show(|ui| afficher(ui, &etat, theme));
+            .show(|ui| match (&image, &image_cellule) {
+                (Some((n, e)), _) => menu_image::afficher(ui, e, theme).map(|c| Choix::Image(*n, c)),
+                (None, Some((p, e))) => {
+                    menu_image::afficher(ui, e, theme).map(|c| Choix::ImageCellule(*p, c))
+                }
+                (None, None) => afficher(ui, &etat, theme),
+            });
         let Some(montre) = choix else {
             return;
         };
@@ -481,27 +525,13 @@ impl Redaction {
             }
             Choix::OuvrirLien(adresse) => ctx.open_url(egui::OpenUrl::new_tab(adresse)),
             Choix::CopierAdresse(adresse) => ctx.copy_text(adresse),
-            Choix::CopierImage(n) => {
-                if let Some(image) = self.image_de(n).cloned() {
-                    if self.gestes_images() {
-                        // Lecture et décodage sur le fil du propriétaire (FR-117, FR-136).
-                        self.action_image = Some(ActionImage::Copier(image));
-                    } else if let Some(dossier) = dossier
-                        && let Ok(pixels) = lire_et_decoder(dossier, &image, COTE_COPIE)
-                    {
-                        ctx.copy_image(pixels);
-                    }
-                }
+            Choix::Image(n, choix) => {
+                let ms = (maintenant.max(0.0) * 1000.0) as u64;
+                self.appliquer_choix_image(ctx, n, choix, ms, dossier);
             }
-            Choix::TailleOrigine(n) => {
-                self.image_a_la_taille_d_origine(n, (maintenant.max(0.0) * 1000.0) as u64);
-            }
-            Choix::EnregistrerImage(n) => {
-                if self.gestes_images()
-                    && let Some(image) = self.image_de(n).cloned()
-                {
-                    self.action_image = Some(ActionImage::Enregistrer(image));
-                }
+            Choix::ImageCellule(p, choix) => {
+                let ms = (maintenant.max(0.0) * 1000.0) as u64;
+                self.appliquer_choix_image_cellule(ctx, p, choix, ms, dossier);
             }
         }
         self.edition

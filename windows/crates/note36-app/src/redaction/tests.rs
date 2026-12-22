@@ -732,24 +732,92 @@ fn ctrl_clic_ouvre_le_lien() {
     assert!(url_ouverte(&sortie).is_none());
 }
 
+/// Traits horizontaux de cette couleur (souligné peint par la zone au survol d'un lien).
+fn traits_de(formes: &[Shape], couleur: egui::Color32) -> Vec<[Pos2; 2]> {
+    formes
+        .iter()
+        .filter_map(|f| match f {
+            Shape::LineSegment { points, stroke }
+                if stroke.color == couleur && points[0].y == points[1].y =>
+            {
+                Some(*points)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// FR-144 : un lien est en couleur `lien`, sans souligné ; souligné au survol seulement (dans la
+/// même image), et toujours s'il a été souligné par l'utilisateur.
 #[test]
-fn lien_souligne_en_couleur_lien_a_l_ecran() {
+fn lien_en_couleur_lien_souligne_au_survol_seulement() {
     let ctx = Context::default();
-    let mut r = zone(vec![bloc("écrire à a@b.fr", BlockType::Text)]);
+    let mut r = zone(vec![
+        bloc("écrire à a@b.fr", BlockType::Text),
+        bloc("voir www.exemple.fr", BlockType::Text),
+    ]);
+    // Le second lien est souligné par l'utilisateur (Ctrl+U).
+    r.edition
+        .selectionner_plage(Position::new(1, 5), Position::new(1, 19));
+    r.edition.basculer(Attribut::Souligne);
+    r.edition.ancre = None;
     image(&ctx, &mut r, 500.0, 300.0, vec![]);
     let formes = image(&ctx, &mut r, 500.0, 300.0, vec![]);
     let t = theme();
-    let ligne = textes(&formes)
+    let section = |formes: &[Shape], texte: &str| {
+        textes(formes)
+            .into_iter()
+            .find(|s| s.galley.job.text == texte)
+            .and_then(|s| {
+                s.galley
+                    .job
+                    .sections
+                    .last()
+                    .map(|x| (x.format.color, x.format.underline))
+            })
+    };
+    assert_eq!(section(&formes, "écrire à a@b.fr"), Some((t.lien, Stroke::NONE)));
+    assert_eq!(
+        section(&formes, "voir www.exemple.fr"),
+        Some((t.lien, Stroke::new(1.0_f32, t.lien))),
+        "souligné par l'utilisateur : il le reste"
+    );
+    assert!(traits_de(&formes, t.lien).is_empty(), "aucun survol");
+    // Pointeur sur « b.fr » : souligné sous le lien seulement, dans cette même image.
+    let Some(ligne) = textes(&formes)
         .into_iter()
-        .find(|s| s.galley.job.text == "écrire à a@b.fr");
-    let derniere = ligne.and_then(|s| {
-        s.galley
-            .job
-            .sections
-            .last()
-            .map(|x| (x.format.color, x.format.underline))
-    });
-    assert_eq!(derniere, Some((t.lien, Stroke::new(1.0_f32, t.lien))));
+        .find(|s| s.galley.job.text == "écrire à a@b.fr")
+        .map(|s| s.visual_bounding_rect())
+    else {
+        panic!("ligne absente")
+    };
+    let p = pos2(ligne.right() - 3.0, ligne.center().y);
+    let formes = image(&ctx, &mut r, 500.0, 300.0, vec![Event::PointerMoved(p)]);
+    let traits = traits_de(&formes, t.lien);
+    assert_eq!(traits.len(), 1, "{traits:?}");
+    let [a, b] = traits[0];
+    let avance = (ligne.width() / 15.0).round();
+    assert!(
+        (b.x - ligne.right()).abs() <= 2.0,
+        "jusqu'au bout du lien : {b:?} / {ligne:?}"
+    );
+    assert!(
+        (b.x - a.x - 6.0 * avance).abs() <= 2.0,
+        "les 6 caractères de « a@b.fr » : {a:?}–{b:?}"
+    );
+    assert!(
+        a.y > ligne.center().y && a.y <= ligne.bottom() + 4.0,
+        "sous le texte : {a:?}"
+    );
+    // Pointeur ailleurs : plus rien.
+    let formes = image(
+        &ctx,
+        &mut r,
+        500.0,
+        300.0,
+        vec![Event::PointerMoved(pos2(400.0, 250.0))],
+    );
+    assert!(traits_de(&formes, t.lien).is_empty());
 }
 
 #[test]
@@ -956,11 +1024,12 @@ fn bandeau_de_la_vue_complete() {
     }]);
     let f = formes(image_note(&ctx, &mut simple, &mut images, "simple", vec![]));
     assert!(trouver_texte(&f, MESSAGE).is_none());
-    // Une couleur : bandeau de 22 px en tête, le texte commence dessous.
+    // Une taille (« Grand », de la vue complète) : bandeau de 22 px en tête, le texte commence
+    // dessous. Couleur, surligneur et souligné n'en sont plus (FR-143).
     let colore = || {
-        let mut b = bloc("rouge", BlockType::Text);
+        let mut b = bloc("grand", BlockType::Text);
         b.spans = vec![StyleSpan {
-            color_index: Some(1),
+            size_step: 2,
             ..StyleSpan::nouvelle(0, 5)
         }];
         zone(vec![b])
@@ -1761,7 +1830,14 @@ fn bouton_tableau_puis_saisie_au_clavier() {
     image_a(&ctx, &mut r, 1.0, vec![], Modifiers::NONE);
     r.edition.aller(Position::new(1, 6), false);
     assert!(r.etat_barre().tableau, "bouton actif sur une ligne de texte");
-    barre::demander_action(&ctx, barre::Action::Tableau);
+    barre::demander_action(
+        &ctx,
+        barre::Action::TableauDe {
+            lignes: 2,
+            colonnes: 2,
+            entete: true,
+        },
+    );
     image_a(&ctx, &mut r, 1.1, vec![], Modifiers::NONE);
     // Le bloc de texte est coupé au curseur, le tableau 2 × 2 avec en-tête entre les deux.
     assert_eq!(lignes(&r)[1], "avant ");
@@ -1810,7 +1886,14 @@ fn insertion_du_tableau_annulee_en_une_etape() {
     let mut r = zone(vec![bloc("titre\nfin", BlockType::Text)]);
     image_a(&ctx, &mut r, 1.0, vec![], Modifiers::NONE);
     r.edition.aller(Position::new(1, 3), false);
-    barre::demander_action(&ctx, barre::Action::Tableau);
+    barre::demander_action(
+        &ctx,
+        barre::Action::TableauDe {
+            lignes: 2,
+            colonnes: 2,
+            entete: true,
+        },
+    );
     image_a(&ctx, &mut r, 5.0, vec![], Modifiers::NONE);
     image_a(&ctx, &mut r, 5.1, vec![], Modifiers::NONE);
     image_a(
@@ -2157,7 +2240,11 @@ fn aucune_mise_en_forme_sur_le_titre_d_une_note_rapide() {
         barre::Action::Titre(Some(1)),
         barre::Action::Puces,
         barre::Action::Basculer(Attribut::Barre),
-        barre::Action::Tableau,
+        barre::Action::TableauDe {
+            lignes: 2,
+            colonnes: 2,
+            entete: true,
+        },
     ] {
         barre::demander_action(&ctx, action);
         image_avec_barre(&ctx, &mut r, vec![], Modifiers::NONE);

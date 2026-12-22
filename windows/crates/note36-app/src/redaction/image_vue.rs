@@ -1,4 +1,5 @@
-//! Gestes sur les images de la vue complète (FR-064, FR-126, D-025), par-dessus `peindre_image` :
+//! Gestes sur les images de la vue complète (FR-064, FR-126, D-025) et des notes rapides (FR-145,
+//! même composant), par-dessus `peindre_image` :
 //!
 //! - **choisir** : un clic sur l'image la sélectionne (la ligne de l'image, comme une sélection
 //!   au clavier : Ctrl+C la copie comme image, Suppr demande confirmation) ; un cadre à la
@@ -9,8 +10,8 @@
 //!   que la page ; l'image change de taille **pendant** le glisser (aperçu en mémoire seulement)
 //!   et la largeur s'écrit **au relâchement**, en une étape d'annulation ; double-clic sur
 //!   l'image ou sur une poignée : taille d'origine (un pixel de l'image pour un pixel de
-//!   l'écran), et de là l'automatique (`images::bascule_double_clic`) ; Échap abandonne ; image choisie + Ctrl+Maj+→ / ← : ±10 % ; menu « Taille de l'image »
-//!   (raccourcis « Ctrl+Maj+Droite / Gauche » : les flèches manquent aux polices d'egui).
+//!   l'écran), et de là l'automatique (`images::bascule_double_clic`) ; Échap abandonne ; image choisie + Ctrl+Maj+→ / ← : ±10 % ; sous-menu « Taille » du
+//!   menu de l'image (FR-146).
 //!   `largeurTelephone` (taille propre au téléphone) et `scale` (ancienne taille, plus lue
 //!   depuis Android 1.22) ne sont **jamais** touchés : chaque écran garde la sienne ;
 //! - **déplacer** : glisser l'image (hors des poignées) la fait passer entre deux lignes ; le
@@ -20,9 +21,8 @@
 //!   quittée) ou un lâcher hors de la fenêtre remettent tout ; frappe et presse-papiers
 //!   attendent la fin du glisser (taille : Échap et perte du focus abandonnent). Image choisie +
 //!   Alt+↑ / Alt+↓ : d'une ligne ;
-//! - **menu contextuel** : Copier l'image, Enregistrer l'image sous…, Pivoter à gauche / à
-//!   droite, Aligner à gauche / Centrer / Aligner à droite (`Block.alignement`), Taille de
-//!   l'image, Supprimer l'image.
+//! - **menu contextuel** : clic droit sur l'image → elle est choisie et son menu s'ouvre
+//!   (`menu_image.rs`, FR-146, le même dans les deux modes).
 //!
 //! Ce qui demande le dossier des données ou le fil d'écriture (copie, enregistrement, rotation)
 //! est rendu à l'éditeur de page par [`Redaction::prendre_action_image`].
@@ -40,19 +40,13 @@ use crate::theme::Theme;
 /// Bornes de `largeurPc` (D-054, D-062), rangées avec la règle de taille (`images::taille`).
 pub use crate::images::{LARGEUR_PC_MAX, LARGEUR_PC_MIN};
 /// Côté d'une poignée dessinée, en points.
-const POIGNEE: f32 = 8.0;
+pub(super) const POIGNEE: f32 = 8.0;
 /// Côté de la zone sensible d'une poignée, en points.
-const ZONE_POIGNEE: f32 = 14.0;
+pub(super) const ZONE_POIGNEE: f32 = 14.0;
 /// Bande près du haut et du bas de la page où un glisser fait défiler.
 const BORD_DEFILEMENT: f32 = 40.0;
 /// Pas du clavier et du menu : 10 % de la largeur.
-const PAS_CLAVIER: f32 = 1.1;
-/// Raccourcis montrés dans le menu « Taille de l'image » : « Droite » / « Gauche » comme
-/// « Alt+Haut » de `menus::texte`, les flèches « → » et « ← » manquent aux polices d'egui
-/// (elles s'afficheraient en carrés, D-052, FR-127).
-const RACCOURCI_AGRANDIR: &str = "Ctrl+Maj+Droite";
-const RACCOURCI_REDUIRE: &str = "Ctrl+Maj+Gauche";
-const TAILLE_D_ORIGINE: &str = "Taille d’origine (100\u{a0}%)";
+pub(super) const PAS_CLAVIER: f32 = 1.1;
 /// « Enregistrer l'image sous… » d'une note protégée (revue de FR-137, comme l'export Markdown
 /// de FR-093) : le fichier écrit n'est pas chiffré.
 pub const IMAGE_EN_CLAIR: &str =
@@ -73,6 +67,16 @@ pub enum ActionImage {
     Enregistrer(ImageRef),
     /// Quarts de tour, positif dans le sens des aiguilles d'une montre.
     Pivoter(ImageRef, i32),
+    /// « Remplacer l'image… » (FR-146) : un fichier choisi prend la place de cette image.
+    Remplacer(ImageRef),
+    /// Cellules copiées dans 36Note collées avec leurs images (D-064) : le propriétaire en
+    /// duplique les fichiers, puis les colle en une étape à partir de (`l`, `c`) du tableau `bloc`.
+    CollerCellules {
+        bloc: String,
+        l: usize,
+        c: usize,
+        source: note36_core::modele::TableData,
+    },
 }
 
 /// `largeurPc` d'une largeur affichée.
@@ -126,7 +130,7 @@ impl Poignee {
         }
     }
 
-    fn curseur(self) -> CursorIcon {
+    pub(super) fn curseur(self) -> CursorIcon {
         match self {
             Poignee::HautGauche | Poignee::BasDroite => CursorIcon::ResizeNwSe,
             Poignee::HautDroite | Poignee::BasGauche => CursorIcon::ResizeNeSw,
@@ -221,6 +225,8 @@ pub struct GestesImage {
     pub(super) largeur_max: f32,
     /// Pixels d'écran par point à la dernière image (taille d'origine, FR-138).
     pub(super) pixels_par_point: f32,
+    /// Largeur visible du texte à la dernière image (« Ajuster à la largeur », FR-146).
+    pub(super) largeur_visible: f32,
     /// « Coller » demandé par un menu de la zone (FR-136, FR-137) : le propriétaire colle une
     /// image du presse-papiers s'il y en a une.
     collage_demande: bool,
@@ -296,6 +302,12 @@ impl Redaction {
         self.rects_images.get(&n).copied()
     }
 
+    /// Largeur du texte à la dernière image (borne des poignées ; infinie sans retour à la ligne).
+    #[cfg(test)]
+    pub fn largeur_texte_vue(&self) -> f32 {
+        self.gestes_image.largeur_max
+    }
+
     /// Geste sur une image en attente (copie, enregistrement, rotation), pris une seule fois.
     pub fn prendre_action_image(&mut self) -> Option<ActionImage> {
         self.action_image.take()
@@ -361,8 +373,18 @@ impl Redaction {
         if ppp.is_finite() && ppp > 0.0 { ppp } else { 1.0 }
     }
 
+    /// Largeur visible du texte (« Ajuster à la largeur » du menu de l'image, FR-146).
+    pub(super) fn largeur_visible_images(&self) -> f32 {
+        let l = self.gestes_image.largeur_visible;
+        if l.is_finite() && l > 0.0 {
+            l
+        } else {
+            LARGEUR_PC_MIN as f32
+        }
+    }
+
     /// Plus grande largeur permise à l'image de la ligne `n` (poignées, « Agrandir »).
-    fn largeur_max_de(&self, n: usize) -> f32 {
+    pub(super) fn largeur_max_de(&self, n: usize) -> f32 {
         self.image_de(n).map_or(self.gestes_image.largeur_max, |image| {
             crate::images::largeur_max_agrandie(image, self.pixels_par_point(), self.gestes_image.largeur_max)
         })
@@ -390,9 +412,29 @@ impl Redaction {
         self.edition.inserer_image(reference)
     }
 
+    /// « Remplacer l'image… » (FR-146) : l'image `id` laisse sa place à `nouvelle` (posée à sa
+    /// taille d'origine, comme une image insérée, FR-138) ; le bloc garde son identifiant, son
+    /// alignement et sa légende. L'étape d'annulation est à enregistrer par l'appelant ; faux si
+    /// l'image n'est plus dans la note.
+    pub fn remplacer_image(&mut self, id: &str, mut nouvelle: ImageRef) -> bool {
+        let Some(n) = self.edition.ligne_de_l_image(id) else {
+            // Image d'une cellule de tableau (FR-141).
+            return self.remplacer_image_cellule(id, nouvelle);
+        };
+        if nouvelle.largeur_pc == 0 {
+            nouvelle.largeur_pc = crate::images::taille_origine(&nouvelle, self.pixels_par_point());
+        }
+        let choisie = self.image_choisie(n);
+        let change = self.edition.modifier_image(n, |i| *i = nouvelle);
+        if choisie {
+            self.choisir_image(n);
+        }
+        change
+    }
+
     /// Change la largeur de l'image de la ligne `n` (une étape d'annulation) ; choisie, elle le
     /// reste.
-    fn ecrire_largeur(&mut self, n: usize, largeur_pc: i32, ms: u64) {
+    pub(super) fn ecrire_largeur(&mut self, n: usize, largeur_pc: i32, ms: u64) {
         let choisie = self.image_choisie(n);
         if self.edition.modifier_image(n, |i| i.largeur_pc = largeur_pc) {
             self.edition.enregistrer(ms, false);
@@ -402,8 +444,9 @@ impl Redaction {
         }
     }
 
-    /// Gestes sur l'image de la ligne `n` posée dans `rect` (page seulement) : choisir, menu
-    /// contextuel, déplacer, poignées. `largeur_max` : largeur du texte de la page.
+    /// Gestes sur l'image de la ligne `n` posée dans `rect`, dans une page comme dans une note
+    /// rapide (FR-145 : même composant) : choisir, menu contextuel, déplacer, poignées.
+    /// `largeur_max` : largeur du texte (infinie sans retour à la ligne).
     pub(super) fn gestes_sur_l_image(
         &mut self,
         ui: &mut Ui,
@@ -412,10 +455,6 @@ impl Redaction {
         largeur_max: f32,
         theme: &Theme,
     ) {
-        if self.page.is_none() {
-            self.choisir_image_rapide(ui, n, rect, theme);
-            return;
-        }
         self.rects_images.insert(n, rect);
         self.gestes_image.largeur_max = largeur_max;
         self.gestes_image.pixels_par_point = ui.ctx().pixels_per_point();
@@ -424,10 +463,11 @@ impl Redaction {
             return;
         };
         let corps = ui.interact(rect, Id::new(("36note-image", &bloc)), Sense::click_and_drag());
-        if corps.secondary_clicked() {
-            self.menu_image = Some(n);
+        if corps.secondary_clicked() && !self.gestes_image.en_cours() {
+            // Menu de l'image (FR-146), ouvert par `menu_contextuel` à la fin de l'image egui.
+            let ou = corps.interact_pointer_pos().unwrap_or(rect.center());
+            self.menu_image_demande = Some((n, ou));
         }
-        corps.context_menu(|ui| self.menu_de_l_image(ui, n));
         if !self.gestes_image.en_cours() {
             if corps.double_clicked() {
                 // FR-138 : double-clic sur l'image = taille d'origine (et de là l'automatique).
@@ -535,30 +575,6 @@ impl Redaction {
         }
     }
 
-    /// Notes rapides (FR-136) : un clic sur l'image la choisit — sa ligne est sélectionnée :
-    /// Ctrl+C la copie comme image, Retour arrière et Suppr l'effacent, Ctrl+Z la rend — et un
-    /// cadre d'accent la montre. Ni poignées ni glisser ici. Le clic est lu sans widget : le
-    /// clic droit reste à la zone (menu de FR-137).
-    fn choisir_image_rapide(&mut self, ui: &mut Ui, n: usize, rect: Rect, theme: &Theme) {
-        self.rects_images.insert(n, rect);
-        let clic = ui.input(|i| {
-            i.pointer
-                .primary_clicked()
-                .then(|| i.pointer.interact_pos())
-                .flatten()
-        });
-        if let Some(p) = clic
-            && rect.contains(p)
-            && ui.ctx().layer_id_at(p) == Some(ui.layer_id())
-        {
-            self.choisir_image(n);
-        }
-        if self.image_choisie(n) {
-            ui.painter()
-                .rect_stroke(rect, 0.0, Stroke::new(1.5_f32, theme.accent), StrokeKind::Outside);
-        }
-    }
-
     /// Suite des gestes en cours, après la peinture des lignes (le pointeur est suivi même si
     /// l'image sort de la vue) : largeur de l'aperçu ou place de l'image, défilement près des
     /// bords, trait d'insertion ; au relâchement, une seule écriture ; Échap abandonne.
@@ -661,7 +677,7 @@ impl Redaction {
         );
     }
 
-    /// Touches de l'image choisie (vue complète) : Ctrl+Maj+→ / ← (taille ±10 %), Alt+↑ / ↓
+    /// Touches de l'image choisie (vue complète et notes rapides) : Ctrl+Maj+→ / ← (taille ±10 %), Alt+↑ / ↓
     /// (une ligne plus haut / plus bas). `Some(modifié)` si la touche est prise.
     pub(super) fn touche_image(&mut self, ui: &Ui, evenement: &Event) -> Option<bool> {
         if self.gestes_image.en_cours() {
@@ -700,7 +716,7 @@ impl Redaction {
     }
 
     /// Agrandit (ou réduit) l'image de la ligne `n` de 10 %, dans les bornes.
-    fn changer_de_taille(&mut self, n: usize, agrandir: bool, ms: u64) {
+    pub(super) fn changer_de_taille(&mut self, n: usize, agrandir: bool, ms: u64) {
         let Some(image) = self.image_de(n) else {
             return;
         };
@@ -719,97 +735,6 @@ impl Redaction {
         };
         let largeur = largeur_pc(borner(largeur, self.largeur_max_de(n)));
         self.ecrire_largeur(n, largeur, ms);
-    }
-
-    /// Menu contextuel de l'image de la ligne `n`.
-    pub(super) fn menu_de_l_image(&mut self, ui: &mut Ui, n: usize) {
-        let Some(reference) = self.image_de(n).cloned() else {
-            ui.close();
-            return;
-        };
-        let ms = (ui.input(|i| i.time).max(0.0) * 1000.0) as u64;
-        if ui.button("Copier l’image").clicked() {
-            self.action_image = Some(ActionImage::Copier(reference.clone()));
-            ui.close();
-        }
-        let enregistrer = ui.button("Enregistrer l’image sous…");
-        let enregistrer = if self.note_protegee() {
-            enregistrer.on_hover_text(IMAGE_EN_CLAIR)
-        } else {
-            enregistrer
-        };
-        if enregistrer.clicked() {
-            self.action_image = Some(ActionImage::Enregistrer(reference.clone()));
-            ui.close();
-        }
-        ui.separator();
-        if ui.button("Pivoter à gauche").clicked() {
-            self.action_image = Some(ActionImage::Pivoter(reference.clone(), -1));
-            ui.close();
-        }
-        if ui.button("Pivoter à droite").clicked() {
-            self.action_image = Some(ActionImage::Pivoter(reference.clone(), 1));
-            ui.close();
-        }
-        ui.separator();
-        let actuel = self
-            .edition
-            .doc
-            .ligne(n)
-            .and_then(|v| v.bloc.alignement.as_deref().and_then(Alignement::depuis));
-        for (libelle, alignement) in [
-            ("Aligner à gauche", None),
-            ("Centrer", Some(Alignement::Centre)),
-            ("Aligner à droite", Some(Alignement::Droite)),
-        ] {
-            let choisi = actuel == alignement;
-            if ui.radio(choisi, libelle).clicked() {
-                self.aligner_image(n, alignement, ms);
-                ui.close();
-            }
-        }
-        ui.menu_button("Taille de l’image", |ui| {
-            if ui
-                .add(egui::Button::new("Agrandir").shortcut_text(RACCOURCI_AGRANDIR))
-                .clicked()
-            {
-                self.changer_de_taille(n, true, ms);
-                ui.close();
-            }
-            if ui
-                .add(egui::Button::new("Réduire").shortcut_text(RACCOURCI_REDUIRE))
-                .clicked()
-            {
-                self.changer_de_taille(n, false, ms);
-                ui.close();
-            }
-            let a_l_origine = crate::images::a_la_taille_d_origine(&reference, self.pixels_par_point());
-            if ui
-                .add_enabled(
-                    reference.width > 0 && !a_l_origine,
-                    egui::Button::new(TAILLE_D_ORIGINE),
-                )
-                .clicked()
-            {
-                self.image_a_la_taille_d_origine(n, ms);
-                ui.close();
-            }
-            if ui
-                .add_enabled(reference.largeur_pc != 0, egui::Button::new("Taille automatique"))
-                .clicked()
-            {
-                self.ecrire_largeur(n, 0, ms);
-                ui.close();
-            }
-        });
-        ui.separator();
-        if ui.button("Supprimer l’image").clicked() {
-            if self.edition.supprimer_image(n) {
-                self.edition.enregistrer(ms, false);
-            }
-            self.focus_demande = true;
-            ui.close();
-        }
     }
 
     /// Aligne l'image de la ligne `n` (`Block.alignement`).
@@ -923,13 +848,8 @@ mod tests {
         let police = FontId::proportional(12.0);
         let bulle = pourcentage(120.4);
         assert_eq!(bulle, "120\u{a0}%");
-        for texte in [
-            RACCOURCI_AGRANDIR,
-            RACCOURCI_REDUIRE,
-            TAILLE_D_ORIGINE,
-            AIDE_IMAGE,
-            &bulle,
-        ] {
+        // Libellés du menu de l'image : `menu_image::tests`.
+        for texte in [AIDE_IMAGE, &bulle] {
             assert!(ctx.fonts(|f| f.has_glyphs(&police, texte)), "{texte:?}");
             assert!(crate::typographie::defauts(texte).is_empty(), "{texte:?}");
         }

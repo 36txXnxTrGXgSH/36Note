@@ -11,8 +11,60 @@
 //! d'essai d'un moteur à retour arrière (adresse web, puis courriel, puis téléphone, à chaque
 //! position, sans chevauchement). Comme sur Android (moteur ICU), `\w` comprend les lettres
 //! accentuées.
+//!
+//! Affichage (FR-144) : un lien a la couleur `lien` **sans** souligné ; il n'est souligné qu'au
+//! survol du pointeur ([`souligner`], ligne et colonnes gardées une image dans le contexte egui
+//! par [`poser_survol`]), ou si l'utilisateur l'a souligné lui-même (Ctrl+U).
 
 use std::ops::Range;
+
+use egui::{Color32, Context, Galley, Id, Painter, Pos2, Stroke};
+
+/// Lien sous le pointeur dans la zone `zone` : (ligne, colonnes), ou rien.
+pub(super) fn poser_survol(ctx: &Context, zone: Id, survol: Option<(usize, Range<usize>)>) {
+    ctx.data_mut(|d| d.insert_temp(zone.with("lien-survole"), survol));
+}
+
+/// Lien survolé dans la zone `zone`, posé par [`poser_survol`].
+pub(super) fn survol(ctx: &Context, zone: Id) -> Option<(usize, Range<usize>)> {
+    ctx.data(|d| d.get_temp::<Option<(usize, Range<usize>)>>(zone.with("lien-survole")))
+        .flatten()
+}
+
+/// Souligne les caractères `colonnes` de la ligne `galley` peinte en `coin`, rangée par rangée
+/// (un lien replié est souligné sur chaque rangée), au bas de la boîte des polices de la rangée
+/// — là où `centrage` pose le souligné du texte.
+pub(super) fn souligner(
+    peintre: &Painter,
+    galley: &Galley,
+    coin: Pos2,
+    colonnes: Range<usize>,
+    couleur: Color32,
+) {
+    let mut debut = 0;
+    for rangee in &galley.rows {
+        let mut abscisses: Option<(f32, f32)> = None;
+        for (j, g) in rangee.glyphs.iter().enumerate() {
+            if colonnes.contains(&(debut + j)) {
+                let (a, _) = abscisses.unwrap_or((g.pos.x, 0.0));
+                abscisses = Some((a, g.pos.x + g.advance_width));
+            }
+        }
+        debut += rangee.char_count_including_newline();
+        let Some((a, b)) = abscisses else { continue };
+        let bas = rangee
+            .glyphs
+            .iter()
+            .map(|g| g.pos.y - g.font_ascent + g.font_height)
+            .fold(f32::NEG_INFINITY, f32::max);
+        let y = coin.y + rangee.pos.y + bas.min(rangee.size.y) - 0.5;
+        peintre.hline(
+            (coin.x + rangee.pos.x + a)..=(coin.x + rangee.pos.x + b),
+            y,
+            Stroke::new(1.0_f32, couleur),
+        );
+    }
+}
 
 /// Un lien trouvé dans une ligne.
 #[derive(Debug, Clone, PartialEq, Eq)]

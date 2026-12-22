@@ -75,6 +75,10 @@ fn effacer_blocs(blocs: &mut [Block]) {
         bloc.text.zeroize();
         if let Some(tableau) = bloc.table.as_mut() {
             tableau.rows.iter_mut().flatten().for_each(Zeroize::zeroize);
+            // Clés des images de cellule (FR-141).
+            for image in tableau.cell_images.values_mut().flatten() {
+                image.key.zeroize();
+            }
         }
         if let Some(image) = bloc.image.as_mut() {
             image.key.zeroize();

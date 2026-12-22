@@ -1030,8 +1030,10 @@ fn tableau_html(t: &TableData) -> String {
     for (l, rangee) in t.rows.iter().enumerate() {
         h.push_str("<tr>");
         let balise = if l == 0 && t.header_row { "th" } else { "td" };
-        for cellule in rangee {
-            let _ = write!(h, "<{balise}>{}</{balise}>", echapper(cellule));
+        for (c, cellule) in rangee.iter().enumerate() {
+            // Images de la cellule (FR-141) : marquées, comme à l'export d'Android.
+            let images = note36_core::copie_tableau::marqueurs_images(cellule, t.images_a(l, c).len());
+            let _ = write!(h, "<{balise}>{}{images}</{balise}>", echapper(cellule));
         }
         h.push_str("</tr>");
     }

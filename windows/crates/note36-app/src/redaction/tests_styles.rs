@@ -477,9 +477,8 @@ fn chapeau_plus_haut_en_mode_rapide_et_majuscules_affichees() {
         .collect();
     assert!(textes.iter().any(|t| t == "SALUT tout le monde"), "{textes:?}");
     assert_eq!(r.edition.doc.blocs()[2].text, "salut tout le monde");
-    // Le numéro de la ligne du chapeau est au milieu de sa rangée de 28 px.
-    assert_eq!(r.milieu_numero(1), 14.0);
-    assert_eq!(r.milieu_numero(2), 11.0);
+    // Le numéro de la ligne du chapeau est sur la ligne de base de son texte, dans sa rangée
+    // de 28 px (FR-140 : mesuré dans `tests_centrage`).
 }
 
 #[test]

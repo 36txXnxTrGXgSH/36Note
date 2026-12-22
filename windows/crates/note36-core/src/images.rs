@@ -235,12 +235,25 @@ where
         .count()
 }
 
-/// Identifiants des images référencées par ces blocs, dans l'ordre (`ImageStore.referencees`).
+/// Identifiants des images référencées par ces blocs, dans l'**ordre de la note**
+/// (`ImageStore.referencees`, `idsDesImages` d'Android 1.27) : bloc après bloc, l'image d'un bloc
+/// IMAGE, ou celles des cellules d'un tableau (FR-141, D-064 : ligne, puis colonne en nombres,
+/// puis ordre dans la cellule). Les empreintes de synchro en dépendent : un ordre différent de
+/// celui d'Android ferait changer `imageIds` à chaque enregistrement de l'autre côté.
 pub fn referencees(blocs: &[Block]) -> Vec<String> {
-    blocs
-        .iter()
-        .filter_map(|b| b.image.as_ref().map(|i| i.id.clone()))
-        .collect()
+    references_des_blocs(blocs).map(|i| i.id.clone()).collect()
+}
+
+/// Toutes les références d'images de ces blocs, dans l'ordre de [`referencees`] (`Block.images`
+/// d'Android).
+pub fn references_des_blocs(blocs: &[Block]) -> impl Iterator<Item = &ImageRef> {
+    blocs.iter().flat_map(|b| {
+        b.image.iter().chain(
+            b.table
+                .iter()
+                .flat_map(crate::modele::TableData::images_des_cellules),
+        )
+    })
 }
 
 /// Retire d'un JPEG ses segments APP1 (EXIF, XMP : position, appareil, date) et APP13 (IPTC),

@@ -71,6 +71,56 @@ pub struct Entree {
 /// Toutes les versions, **la plus récente en tête** (ordre d'affichage).
 pub const NOUVEAUTES: &[Entree] = &[
     Entree {
+        version: "0.1.5",
+        date: "22 décembre 2026",
+        lignes: &[
+            Ligne {
+                genre: Genre::Nouveau,
+                texte: "Une image se colle dans une cellule de tableau (Ctrl+V, « Coller » ou \
+                        glisser-déposer), en note rapide comme dans la vue complète. Une cellule \
+                        peut garder son texte et plusieurs images ; les poignées les agrandissent \
+                        et la colonne s’élargit. Même format que 36Note Android 1.27.",
+            },
+            Ligne {
+                genre: Genre::Nouveau,
+                texte: "Notes rapides : le bouton « Tableau » ouvre la même grille que la vue \
+                        complète. Survolez pour choisir « Tableau de L × C », cliquez pour \
+                        l’insérer ; case « Ligne d’en-tête ». La grille se règle aussi au clavier \
+                        (flèches, Entrée, Échap).",
+            },
+            Ligne {
+                genre: Genre::Nouveau,
+                texte: "Notes rapides : souligné (Ctrl+U), couleur du texte, surlignage et \
+                        « Effacer la mise en forme » dans la barre ; « Effacer la mise en forme » \
+                        aussi dans le clic droit.",
+            },
+            Ligne {
+                genre: Genre::Nouveau,
+                texte: "Clic droit sur une image : couper, copier, supprimer, enregistrer sous…, \
+                        taille (d’origine, ajuster à la largeur, 50 %, 200 %), faire pivoter, \
+                        aligner, monter ou descendre d’une ligne, remplacer l’image. Le bas du \
+                        menu donne ses dimensions, son format et son poids. Maj+F10 l’ouvre au \
+                        clavier quand l’image est choisie.",
+            },
+            Ligne {
+                genre: Genre::Ameliore,
+                texte: "Les liens s’affichent dans leur couleur, sans soulignement ; ils se \
+                        soulignent seulement au passage de la souris (ou si vous les avez \
+                        soulignés vous-même).",
+            },
+            Ligne {
+                genre: Genre::Corrige,
+                texte: "Notes rapides : les poignées d’une image la réduisent ou l’agrandissent de \
+                        nouveau ; un double-clic la remet à sa taille d’origine.",
+            },
+            Ligne {
+                genre: Genre::Corrige,
+                texte: "Le texte est centré en hauteur dans sa ligne, au milieu de la bande de \
+                        sélection ; les numéros de ligne restent alignés sur le texte.",
+            },
+        ],
+    },
+    Entree {
         version: "0.1.4",
         date: "21 décembre 2026",
         lignes: &[

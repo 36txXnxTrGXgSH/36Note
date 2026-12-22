@@ -1,9 +1,14 @@
 //! Rendu des mises en forme d'une ligne (FR-033) : `LayoutJob` egui construit d'après les
 //! `StyleSpan` de la ligne (référence Android : `ui/common/TextStyleUi.kt`, `toSpanStyle`).
 //!
-//! Le mode rapide est à taille fixe : tailles (`sizeStep`, `taillePt`), exposant / indice et
-//! alignement sont conservés dans le document mais rendus à la taille normale (rangées de
-//! 22 px) ; un titre T1–T3 (tout le bloc en gras) s'affiche donc en gras.
+//! Le mode rapide est à taille fixe : tailles (`sizeStep`, `taillePt`) et alignement sont
+//! conservés dans le document mais rendus à la taille normale (rangées de 22 px) ; un titre
+//! T1–T3 (tout le bloc en gras) s'affiche donc en gras. Exposant et indice (FR-143) : 70 % de la
+//! taille, sur la même rangée — l'exposant en haut de la boîte du texte, l'indice descendu de
+//! [`DESCENTE_INDICE`].
+//!
+//! Liens (FR-144) : couleur `lien`, **sans** souligné (souligné au survol par la zone, ou si
+//! l'utilisateur l'a souligné lui-même).
 //!
 //! Menu « Styles » (FR-139, D-061) : « Petit » (cran négatif) est plus petit, sur une rangée
 //! de même hauteur ; le code en ligne a son fond (peint sous le texte d'après
@@ -17,7 +22,7 @@
 //! retours à la ligne.
 
 use egui::text::{LayoutJob, TextFormat};
-use egui::{Color32, Stroke};
+use egui::{Align, Color32, Stroke};
 
 use note36_core::lignes::{GenreLigne, LigneVue};
 use note36_core::modele::StyleSpan;
@@ -32,6 +37,8 @@ use crate::theme::{self, Theme};
 pub const DECALAGE_GRAS: f32 = 0.6;
 /// Opacité du surligneur (`alpha = 0.85f` d'Android, surligneur franc depuis la 1.17).
 const OPACITE_SURLIGNEUR: f32 = 0.85;
+/// Indice en note rapide : sa boîte descend d'autant (points à 100 %) sous le haut de la rangée.
+pub const DESCENTE_INDICE: f32 = 5.0;
 
 /// Ce qu'il faut pour afficher une ligne.
 #[derive(Clone)]
@@ -101,11 +108,29 @@ impl Effet {
         }
     }
 
-    /// Un lien : souligné, couleur `lien` (par-dessus la mise en forme, comme `addLink`).
+    /// Un lien : couleur `lien` (par-dessus la mise en forme, comme `addLink`), sans souligné
+    /// (FR-144) — le souligné que l'utilisateur a posé lui-même reste.
     pub fn lien(&mut self, theme: &Theme) {
         self.couleur = Some(theme.lien);
-        self.souligne = true;
         self.barre = false;
+    }
+
+    /// Exposant / indice en note rapide (FR-143) : 70 % de la taille, rangée inchangée.
+    /// L'exposant est posé en haut (`valign` haut : `centrage` garde alors l'arrangement d'egui,
+    /// le haut de sa boîte au haut de celle du texte) ; l'indice en bas d'une boîte plus basse de
+    /// [`DESCENTE_INDICE`], donc décalé d'autant vers le bas.
+    fn positionner(&self, f: &mut TextFormat, p: Gabarit) {
+        if self.position == 0 {
+            return;
+        }
+        f.font_id.size *= super::vue_page::FACTEUR_POSITION;
+        if self.position > 0 {
+            f.valign = Align::TOP;
+        } else {
+            f.valign = Align::BOTTOM;
+            let descente = (DESCENTE_INDICE * p.zoom).round();
+            f.line_height = f.line_height.map(|h| (h - descente).max(1.0));
+        }
     }
 
     pub fn format(&self, theme: &Theme, p: impl Into<Gabarit>) -> TextFormat {
@@ -123,7 +148,7 @@ impl Effet {
             // « Petit » (FR-139) : plus petit, sur une rangée de même hauteur.
             police.size *= super::vue_page::facteur_cran(self.cran);
         }
-        TextFormat {
+        let mut format = TextFormat {
             color: couleur,
             background: self.fond.unwrap_or(Color32::TRANSPARENT),
             italics: self.italique && p.polices == Polices::Hack,
@@ -131,7 +156,9 @@ impl Effet {
             strikethrough: trait_(self.barre),
             font_id: police,
             ..format_de_base(theme, p)
-        }
+        };
+        self.positionner(&mut format, p);
+        format
     }
 
     /// Format du second passage : seul le texte gras y est visible.
@@ -145,6 +172,8 @@ impl Effet {
         if self.cran < 0 && self.taille_pt.is_none() {
             format.font_id.size *= super::vue_page::facteur_cran(self.cran);
         }
+        // Même mise en page que le premier passage.
+        self.positionner(&mut format, p);
         TextFormat {
             color: couleur,
             italics: self.italique,
@@ -509,12 +538,11 @@ mod tests {
     }
 
     #[test]
-    fn tailles_exposants_et_indices_rendus_a_la_taille_normale() {
+    fn tailles_rendues_a_la_taille_normale() {
         let t = theme();
         let s = StyleSpan {
             size_step: 3,
             taille_pt: Some(20),
-            position: 1,
             bold: true,
             ..portion(0, 5)
         };
@@ -526,7 +554,7 @@ mod tests {
     }
 
     #[test]
-    fn liens_soulignes_en_couleur_lien() {
+    fn liens_en_couleur_lien_sans_souligne() {
         let t = theme();
         let d = decoupe(
             "voir www.exemple.fr !",
@@ -540,9 +568,48 @@ mod tests {
             lien,
             Some(Effet {
                 couleur: Some(t.lien),
-                souligne: true,
                 ..Effet::default()
             })
+        );
+        // Souligné par l'utilisateur (Ctrl+U) : il le reste.
+        let d = decoupe(
+            "voir www.exemple.fr !",
+            &[StyleSpan {
+                underline: true,
+                ..portion(5, 19)
+            }],
+        );
+        let lien = d.iter().find(|(x, _)| x == "www.exemple.fr").map(|(_, e)| *e);
+        assert!(lien.is_some_and(|e| e.souligne && e.couleur == Some(t.lien)));
+    }
+
+    #[test]
+    fn exposant_et_indice_plus_petits_sur_la_meme_rangee() {
+        let t = theme();
+        let normal = Effet::default().format(&t, Polices::Hack);
+        let exposant = Effet {
+            position: 1,
+            ..Effet::default()
+        };
+        let indice = Effet {
+            position: -1,
+            ..Effet::default()
+        };
+        let (fe, fi) = (
+            exposant.format(&t, Polices::Hack),
+            indice.format(&t, Polices::Hack),
+        );
+        let petite = normal.font_id.size * super::super::vue_page::FACTEUR_POSITION;
+        assert_eq!((fe.font_id.size, fi.font_id.size), (petite, petite));
+        assert_eq!((fe.valign, fi.valign), (Align::TOP, Align::BOTTOM));
+        assert_eq!(fe.line_height, normal.line_height);
+        assert_eq!(fi.line_height, normal.line_height.map(|h| h - DESCENTE_INDICE));
+        // Second passage du gras : même mise en page.
+        let gras = Effet { gras: true, ..indice };
+        let g = gras.format_gras(&t, Gabarit::from(Polices::Hack));
+        assert_eq!(
+            (g.font_id.size, g.valign, g.line_height),
+            (petite, fi.valign, fi.line_height)
         );
     }
 }

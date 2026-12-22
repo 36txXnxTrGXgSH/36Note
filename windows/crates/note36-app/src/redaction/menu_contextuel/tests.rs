@@ -625,73 +625,226 @@ fn une_cellule_garde_le_menu_du_tableau() {
     assert!(!b.montre("Copier comme Markdown"));
 }
 
-/// Sur une image d'une note rapide : Taille d'origine (FR-138), en une étape d'annulation ;
-/// Copier l'image et Enregistrer l'image sous… passent par le propriétaire de l'onglet qui
-/// traite les gestes d'images (FR-136), grisés sans lui ni dossier de données.
-#[test]
-fn sur_une_image_d_une_note_rapide() {
-    let image = Block {
+/// Bloc IMAGE inventé de 320 × 200.
+fn bloc_image(id: &str) -> Block {
+    Block {
         genre: BlockType::Image,
         image: Some(ImageRef {
             width: 320,
             height: 200,
-            ..ImageRef::nouvelle("img-inventee", "")
+            ..ImageRef::nouvelle(id, "")
         }),
         ..Block::default()
-    };
+    }
+}
+
+/// Note rapide « Photo » (titre), une image, deux lignes ; le menu de l'image s'ouvre par
+/// Maj+F10, le curseur sur sa ligne (FR-146).
+fn note_avec_image() -> Banc {
     let mut b = Banc::rapide(vec![
         bloc("Photo", BlockType::Text),
-        image,
-        bloc("", BlockType::Text),
+        bloc_image("img-inventee"),
+        bloc("sous l’image\nfin", BlockType::Text),
     ]);
     b.r.lignes_images = vec![1];
+    b
+}
+
+impl Banc {
+    /// Ouvre le menu de l'image de la ligne `n` (Maj+F10, curseur sur sa ligne).
+    fn menu_image(&mut self, n: usize) {
+        self.r.lignes_images = (0..self.r.edition.nb_lignes())
+            .filter(|&l| self.r.image_de(l).is_some())
+            .collect();
+        self.r.edition.ancre = None;
+        self.r.edition.curseur = Position::new(n, 0);
+        self.touche(Key::F10, Modifiers::SHIFT);
+    }
+
+    fn largeur(&self, n: usize) -> Option<i32> {
+        self.r.image_de(n).map(|i| i.largeur_pc)
+    }
+
+    fn ligne_image(&self) -> Option<usize> {
+        (0..self.r.edition.nb_lignes()).find(|&n| self.r.image_de(n).is_some())
+    }
+}
+
+/// FR-146 : le menu de l'image remplace celui du texte ; Copier l'image et Enregistrer l'image
+/// sous… passent par le propriétaire de l'onglet qui traite les gestes d'images (FR-136),
+/// grisés sans lui ni dossier de données.
+#[test]
+fn sur_une_image_d_une_note_rapide() {
+    use super::super::menu_image::*;
+    let mut b = note_avec_image();
     assert_eq!(b.r.ligne_image(1), Some(1));
-    let largeur = |b: &Banc| b.r.image_de(1).map(|i| i.largeur_pc);
-    b.r.edition.curseur = Position::new(1, 0);
-    b.touche(Key::F10, Modifiers::SHIFT);
-    for libelle in ["Copier l’image", "Enregistrer l’image sous…", "Taille d’origine"] {
+    b.menu_image(1);
+    for libelle in [
+        COUPER,
+        COPIER,
+        SUPPRIMER,
+        ENREGISTRER,
+        TAILLE,
+        PIVOTER,
+        ALIGNER,
+        MONTER,
+        DESCENDRE,
+        REMPLACER,
+    ] {
         assert!(b.montre(libelle), "« {libelle} » : {:?}", b.textes());
     }
-    // Sans dossier de données (zone sans note), rien n'est copié ; Enregistrer est grisé.
-    let s = b.cliquer("Enregistrer l’image sous…");
+    assert!(!b.montre("Copier comme Markdown"), "pas le menu du texte");
+    // Pied : dimensions et format (pas de fichier : pas de poids).
+    assert!(
+        b.montre("320\u{a0}×\u{a0}200\u{a0}pixels · JPEG"),
+        "{:?}",
+        b.textes()
+    );
+    assert_eq!(b.r.edition.atomiques_pris(), [1], "Maj+F10 choisit l'image");
+    // Sans dossier de données ni propriétaire : rien n'est copié ; Enregistrer est grisé.
+    let s = b.cliquer(ENREGISTRER);
     assert!(copies(&s).is_empty());
     assert!(b.r.action_image.is_none());
     assert!(
         b.r.focus_zone,
         "un clic sur un élément grisé rend le clavier au texte"
     );
-    assert_eq!(largeur(&b), Some(0));
-    b.r.edition.curseur = Position::new(1, 0);
-    b.touche(Key::F10, Modifiers::SHIFT);
-    b.cliquer("Taille d’origine");
+    // Taille › Taille d'origine, en une étape d'annulation.
+    assert_eq!(b.largeur(1), Some(0));
+    b.menu_image(1);
+    b.survoler(TAILLE);
+    b.cliquer(ORIGINE);
     assert_eq!(
-        largeur(&b),
+        b.largeur(1),
         Some(320),
         "un pixel de l'image pour un pixel de l'écran"
     );
-    // Déjà à sa taille d'origine : grisé.
-    b.r.edition.curseur = Position::new(1, 0);
-    b.touche(Key::F10, Modifiers::SHIFT);
-    b.cliquer("Taille d’origine");
-    assert_eq!(largeur(&b), Some(320));
-    b.annuler();
-    assert_eq!(largeur(&b), Some(0), "une étape d'annulation");
+    // 50 %, 200 % de l'origine ; Ajuster à la largeur visible ; Taille automatique.
+    for (libelle, voulue) in [(MOITIE, Some(160)), (DOUBLE, Some(640)), (AUTOMATIQUE, Some(0))] {
+        b.menu_image(1);
+        b.survoler(TAILLE);
+        b.cliquer(libelle);
+        assert_eq!(b.largeur(1), voulue, "{libelle}");
+    }
+    b.menu_image(1);
+    b.survoler(TAILLE);
+    b.cliquer(AJUSTER);
+    let visible = b.r.largeur_visible_images().round() as i32;
+    assert!(visible > 300, "{visible}");
+    assert_eq!(b.largeur(1), Some(visible), "largeur du texte visible");
+    // Chaque taille est une étape : Ctrl+Z revient à l'automatique, puis 640, 160, 320, 0.
+    for voulue in [0, 640, 160, 320, 0] {
+        b.annuler();
+        assert_eq!(b.largeur(1), Some(voulue));
+    }
     // Onglet de note rapide (FR-136) : son propriétaire traite les gestes d'images.
     b.r.brancher_gestes_d_images();
     let attendue = b.r.image_de(1).cloned().expect("image");
     for (libelle, voulue) in [
-        ("Copier l’image", ActionImage::Copier(attendue.clone())),
-        (
-            "Enregistrer l’image sous…",
-            ActionImage::Enregistrer(attendue.clone()),
-        ),
+        (COPIER, ActionImage::Copier(attendue.clone())),
+        (ENREGISTRER, ActionImage::Enregistrer(attendue.clone())),
+        (REMPLACER, ActionImage::Remplacer(attendue.clone())),
     ] {
-        b.r.edition.curseur = Position::new(1, 0);
-        b.touche(Key::F10, Modifiers::SHIFT);
+        b.menu_image(1);
         let s = b.cliquer(libelle);
         assert!(copies(&s).is_empty(), "rien n'est décodé sur le fil d'interface");
         assert_eq!(b.r.action_image.take(), Some(voulue), "{libelle}");
     }
+    for (libelle, quarts) in [(PIVOTER_GAUCHE, -1), (PIVOTER_DROITE, 1)] {
+        b.menu_image(1);
+        b.survoler(PIVOTER);
+        b.cliquer(libelle);
+        assert_eq!(
+            b.r.action_image.take(),
+            Some(ActionImage::Pivoter(attendue.clone(), quarts)),
+            "{libelle}"
+        );
+    }
+}
+
+/// FR-146 : Couper (copie comme image puis efface), Supprimer, Aligner, Monter, Descendre :
+/// chacun une étape d'annulation ; le titre reste en tête.
+#[test]
+fn couper_supprimer_aligner_deplacer_une_image() {
+    use super::super::menu_image::*;
+    let mut b = note_avec_image();
+    b.r.brancher_gestes_d_images();
+    let reference = b.r.image_de(1).cloned().expect("image");
+    // Couper : la copie part par le propriétaire, l'image quitte la note.
+    b.menu_image(1);
+    b.cliquer(COUPER);
+    assert_eq!(
+        b.r.action_image.take(),
+        Some(ActionImage::Copier(reference.clone()))
+    );
+    assert_eq!(b.ligne_image(), None, "coupée");
+    b.annuler();
+    assert_eq!(b.ligne_image(), Some(1), "Ctrl+Z la rend");
+    // Supprimer.
+    b.menu_image(1);
+    b.cliquer(SUPPRIMER);
+    assert_eq!(b.ligne_image(), None);
+    assert!(b.r.action_image.is_none(), "rien n'est copié");
+    b.annuler();
+    assert_eq!(b.ligne_image(), Some(1));
+    // Aligner › Au centre, puis À droite : `Block.alignement`, partagé avec Android.
+    let alignement = |b: &Banc| b.r.edition.doc.ligne(1).and_then(|v| v.bloc.alignement.clone());
+    for (libelle, voulu) in [(ALIGNER_CENTRE, Some("CENTRE")), (ALIGNER_DROITE, Some("DROITE"))] {
+        b.menu_image(1);
+        b.survoler(ALIGNER);
+        b.cliquer(libelle);
+        assert_eq!(alignement(&b).as_deref(), voulu, "{libelle}");
+    }
+    b.menu_image(1);
+    b.survoler(ALIGNER);
+    b.cliquer(ALIGNER_GAUCHE);
+    assert_eq!(alignement(&b), None);
+    b.annuler();
+    assert_eq!(alignement(&b).as_deref(), Some("DROITE"), "une étape par choix");
+    // Monter : grisé sous le titre ; Descendre : sous « sous l'image », puis Monter la rend.
+    b.menu_image(1);
+    b.cliquer(MONTER);
+    assert_eq!(b.ligne_image(), Some(1), "jamais au-dessus du titre");
+    b.menu_image(1);
+    b.cliquer(DESCENDRE);
+    assert_eq!(b.ligne_image(), Some(2));
+    assert_eq!(b.lignes()[1], "sous l’image");
+    assert_eq!(b.r.edition.atomiques_pris(), [2], "l'image reste choisie");
+    b.menu_image(2);
+    b.cliquer(MONTER);
+    assert_eq!(b.ligne_image(), Some(1));
+    b.annuler();
+    assert_eq!(b.ligne_image(), Some(2), "une étape");
+    assert_eq!(b.lignes()[0], "Photo", "le titre n'a pas bougé");
+}
+
+/// Clic droit sur l'image d'une page : le même menu (FR-146), l'image choisie.
+#[test]
+fn le_menu_de_l_image_dans_une_page() {
+    use super::super::menu_image::*;
+    let mut b = Banc::page(vec![
+        bloc("Une page inventée", BlockType::Text),
+        bloc_image("img-page"),
+    ]);
+    b.menu_image(1);
+    for libelle in [
+        COUPER,
+        COPIER,
+        SUPPRIMER,
+        ENREGISTRER,
+        TAILLE,
+        PIVOTER,
+        ALIGNER,
+        REMPLACER,
+    ] {
+        assert!(b.montre(libelle), "« {libelle} » : {:?}", b.textes());
+    }
+    b.survoler(PIVOTER);
+    b.cliquer(PIVOTER_DROITE);
+    assert!(matches!(
+        b.r.action_image.take(),
+        Some(ActionImage::Pivoter(_, 1))
+    ));
 }
 
 /// Vue complète : le même menu, mêmes libellés.
@@ -897,7 +1050,7 @@ fn apercus_menu_png() {
                 super::Cible {
                     ou: Pos2::new(if page { 260.0 } else { 160.0 }, if page { 150.0 } else { 90.0 }),
                     lien,
-                    image: None,
+                    ..Default::default()
                 },
             )
         });

@@ -678,3 +678,65 @@ pour `WM_CONTEXTMENU`, `GetAsyncKeyState`), interdit, ou une nouvelle dépendanc
 **Limite acceptée et documentée** (comme D-033) : **Maj+F10**, le raccourci standard de Windows
 pour le menu contextuel, l'ouvre au curseur ; le clic droit, au pointeur. À réévaluer quand
 egui-winit traduira la touche Menu (aucun autre code à changer que `menu_contextuel::maj_f10`).
+
+## D-064 (2026-12-22) — images dans les cellules d'un tableau : format partagé (FR-141)
+Demande de l'utilisateur : coller une image du presse-papiers dans une cellule de tableau.
+Décision du décisionnaire, telle quelle :
+- champ `cellImages` de `TableData` (JSON camelCase), objet « ligne:colonne » (même clé que
+  `cellSpans`, `TableData::cle_cellule`) → tableau d'`ImageRef` (exactement la même structure
+  que l'`ImageRef` d'un bloc IMAGE : id, clé, version, largeurPc, largeurTelephone, alignement,
+  champs inconnus gardés), dans l'ordre d'affichage ;
+- les images s'affichent sous le texte de la cellule ;
+- champ écrit seulement s'il est non vide, entrée de cellule absente plutôt que tableau vide ;
+- identifiants ajoutés à `Item.imageIds` ;
+- insertion/suppression de lignes/colonnes décale les clés comme `cellSpans` ;
+- fusion de synchro en trois voies par cellule comme `cellSpans` ;
+- taille automatique dans une cellule = taille d'origine bornée à la largeur de la colonne.
+
+Précisions, communes au PC et à Android 1.27 (pour que les empreintes de synchro concordent) :
+- **`Item.imageIds`** : dans l'**ordre de la note**, bloc après bloc — l'image d'un bloc IMAGE,
+  ou les images des cellules d'un tableau, par ligne et par colonne **en nombres** (« 10:0 »
+  après « 2:1 »), puis dans l'ordre de la cellule ; une clé illisible est laissée de côté
+  (`images::referencees`, `TableData::images_des_cellules` ; `idsDesImages` = `Block.images` /
+  `TableData.toutesLesImages` d'Android). *Revue (2026-12-22)* : la première rédaction
+  (« blocs IMAGE d'abord, puis cellules ») ne disait pas ce que fait Android 1.27 ; une note
+  dont un tableau à images précède une image aurait changé d'`imageIds` (et d'empreinte) à
+  chaque enregistrement de l'autre côté. Le PC suit Android ; vecteur `images-de-cellule`
+  refait (tableau d'abord : `["img-2-1-a","img-2-1-b","img-10-0","img-bloc"]`).
+- **Empreinte** (FR-072) : une `ImageRef` de cellule suit la règle de celle d'un bloc —
+  `scale` et `largeurTelephone` écrits comme des `Float` (D-023). Vecteur croisé
+  `images-de-cellule` dans `tests/vecteurs/rust/empreintes.json`.
+- **`alignement`** : l'alignement d'une image est porté par son **bloc** (`Block.alignement`),
+  pas par l'`ImageRef` ; dans une `ImageRef` de cellule, une clé `alignement` est donc un champ
+  inconnu, gardé et réécrit tel quel, des deux côtés. Une image de cellule est toujours à gauche
+  de sa cellule ; son menu n'a ni « Aligner », ni « Monter / Descendre », ni « Ajuster ».
+- **Le tri** et la suppression d'une ligne ou d'une colonne font suivre (ou partir) les images
+  avec leur cellule ; la fusion compare une cellule par son texte, ses portions **et** ses images.
+- **Taille automatique** (`largeurPc` 0) sur le PC : la taille d'origine (D-062) bornée à
+  260 points × zoom, la largeur la plus grande d'une colonne de texte ; une taille choisie
+  (poignées, menu « Taille ») élargit la colonne ; en note rapide, le tableau réduit à la
+  largeur de la zone réduit l'image avec sa colonne. Une image posée dans une cellule part en
+  automatique. `largeurTelephone` n'est jamais touché par le PC (D-054).
+- Note protégée : la clé de l'image est dans le contenu chiffré, comme pour un bloc IMAGE ;
+  `imageIds` (en clair, comme toujours) en porte l'identifiant.
+- Exports : Markdown, la cellule suivie de `*(image : Image)*` par image ; HTML,
+  `<em>[image]</em>` par image ; le texte tabulé n'en dit rien.
+- **Copie de cellules** (décision du décisionnaire, revue) : la copie **interne** (copier puis
+  coller dans 36Note) emporte les images, **en copies** — nouveau fichier, nouvel identifiant,
+  nouvelle clé, octets tels quels, `version` 0 —, collées d'un coup avec texte et portions (une
+  étape d'annulation), comme Android 1.27 (`CopieTableau.derniereCopie`, `ImageStore.dupliquer`,
+  `collerTableau`). Le presse-papiers du système ne porte que le texte tabulé et le HTML (sans
+  marqueur d'image, pour qu'un recollage n'en fasse pas du texte) : **limite documentée**, les
+  images ne passent ni vers une autre application, ni d'une session de 36Note à l'autre, ni du
+  PC au téléphone. La copie gardée (fil d'interface, mémoire seulement, jamais écrite) contient
+  les clés des images copiées, y compris d'une note protégée, jusqu'à la copie suivante — comme
+  sur Android. Sur le PC, elle n'existe qu'en vue complète (seule à choisir des cellules).
+- **Rendu** : une cellule à images **sans texte** ne réserve pas de ligne de texte au-dessus de
+  ses images, sauf pendant sa saisie (revue).
+
+**Android** (vérifié en lecture seule) : jusqu'à la 1.26, `TableData` garde un champ inconnu
+intact (`inconnus`, D-040, `copy()` le conserve) mais ne décale pas ses clés et ne met pas ces
+identifiants dans `imageIds`. **Android 1.27 lit, affiche et écrit `cellImages`** selon cette
+décision (`TableData.cellImages`, `@EncodeDefault(NEVER)`, clés déplacées par
+`TableData.deplacer`, `idsDesImages`, empreinte au niveau `Float`), et relit à l'octet près une
+note écrite par le PC (son essai `ImagesCellulesTest`).

@@ -340,6 +340,29 @@ pub fn enregistrer(dossier: &Path, image: &ImagePreparee) -> Result<ImageRef, Re
         .map_err(|e| RefusImage::Stockage(e.to_string()))
 }
 
+/// Copie d'une image pour des cellules copiées puis collées dans 36Note (D-064,
+/// `ImageStore.dupliquer` d'Android 1.27) : **un nouveau fichier, sous une clé et un identifiant
+/// neufs** — jamais deux références au même fichier, effacer l'une détruirait l'autre. Les octets
+/// déchiffrés sont recopiés tels quels (aucun réencodage : la résolution reste celle de
+/// l'original, D-062) ; tailles et champs inconnus gardés, `version` remise à 0.
+pub fn dupliquer(dossier: &Path, reference: &ImageRef) -> Result<ImageRef, RefusImage> {
+    let octets = stockage::lire(dossier, reference).map_err(|e| RefusImage::Stockage(e.to_string()))?;
+    let neuve = stockage::enregistrer_octets(
+        dossier,
+        &octets,
+        &reference.mime,
+        reference.width,
+        reference.height,
+    )
+    .map_err(|e| RefusImage::Stockage(e.to_string()))?;
+    Ok(ImageRef {
+        id: neuve.id,
+        key: neuve.key,
+        version: 0,
+        ..reference.clone()
+    })
+}
+
 /// Tourne l'image de `reference` et réécrit son fichier **sous le même identifiant et avec la
 /// même clé** ; rend la référence avec largeur et hauteur à jour, le type et `version` + 1.
 /// `largeur_pc` et `largeur_telephone` ne changent pas.

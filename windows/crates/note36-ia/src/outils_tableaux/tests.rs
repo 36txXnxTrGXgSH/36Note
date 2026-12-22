@@ -209,6 +209,7 @@ fn inserer_lire_modifier() {
     assert_eq!(lu["entete"], true);
     assert_eq!(lu["lignes"], json!([["Ville", "Prix"], ["Lyon", ""]]));
     assert_eq!(lu["misesEnForme"], json!({}));
+    assert_eq!(lu["images"], json!({}), "aucune image de cellule (FR-141)");
     let deuxieme = banc.reussir("lire_tableau", json!({ "id": "n", "index": 2 }));
     assert_eq!(
         (deuxieme["bloc"].clone(), deuxieme["entete"].clone()),

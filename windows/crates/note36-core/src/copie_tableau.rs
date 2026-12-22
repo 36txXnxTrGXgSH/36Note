@@ -70,7 +70,7 @@ impl Rectangle {
     }
 }
 
-/// Les cellules du rectangle en tableau autonome : textes et mises en forme recalés en 0:0
+/// Les cellules du rectangle en tableau autonome : textes, mises en forme et images recalés en 0:0
 /// (`extraire`). L'en-tête est gardé si le rectangle part de la première ligne.
 pub fn extraire(table: &TableData, r: Rectangle) -> TableData {
     let l1 = r.l1.min(table.nb_lignes().saturating_sub(1));
@@ -99,6 +99,9 @@ pub fn extraire(table: &TableData, r: Rectangle) -> TableData {
             if !portions.is_empty() {
                 extrait.definir_portions_cellule(l - r.l0, c - r.c0, portions.to_vec());
             }
+            // Les images aussi (D-064), avec leurs références d'origine : qui les colle doit en
+            // faire des copies d'abord ([`coller_tableau`]).
+            extrait.definir_images_cellule(l - r.l0, c - r.c0, table.images_a(l, c).to_vec());
         }
     }
     extrait
@@ -136,6 +139,17 @@ fn echapper(texte: &str) -> String {
         .replace('"', "&quot;")
 }
 
+/// Marqueurs HTML des images d'une cellule (FR-141, D-064), comme Android 1.27
+/// (`HtmlSupport`) : `<em>[image]</em>` par image, après une espace si la cellule a du texte.
+pub fn marqueurs_images(texte: &str, nombre: usize) -> String {
+    let marqueurs = "<em>[image]</em>".repeat(nombre);
+    if marqueurs.is_empty() || texte.is_empty() {
+        marqueurs
+    } else {
+        format!(" {marqueurs}")
+    }
+}
+
 /// `<table>` HTML (`versHtml`). `couleur` donne la teinte CSS d'un index de la palette. La
 /// mise en forme retenue pour une cellule est celle qui couvre tout son texte.
 pub fn vers_html(table: &TableData, couleur: impl Fn(i32) -> String) -> String {
@@ -169,6 +183,7 @@ pub fn vers_html(table: &TableData, couleur: impl Fn(i32) -> String) -> String {
                 }
             }
             h.push_str(&contenu);
+            h.push_str(&marqueurs_images(texte, table.images_a(l, c).len()));
             let _ = write!(h, "</{balise}>");
         }
         h.push_str("</tr>");
@@ -348,6 +363,34 @@ pub fn coller(
             };
             table.rows[l][k] = texte;
             table.definir_portions_cellule(l, k, portions);
+        }
+    }
+    Ok(())
+}
+
+/// Colle les cellules de `source` — un extrait de 36Note ([`extraire`]) : texte, mises en forme
+/// **et images** — à partir de (`ligne`, `colonne`), le tableau s'agrandissant au besoin ; règles
+/// et bornes de [`coller`]. Les cases écrasées prennent tout le contenu de la source, images
+/// comprises (leurs anciennes images ne sont plus citées ; leurs fichiers restent pour Ctrl+Z).
+/// `source` doit déjà porter des **copies** de ses images (un fichier par référence, jamais deux
+/// références au même fichier), comme `CopieTableau.collerTableau` d'Android 1.27 (D-064).
+pub fn coller_tableau(
+    table: &mut TableData,
+    ligne: usize,
+    colonne: usize,
+    source: &TableData,
+) -> Result<(), RefusCollage> {
+    let grille: Vec<Vec<CelluleCollee>> = source
+        .rows
+        .iter()
+        .map(|r| r.iter().map(|t| CelluleCollee::texte(t.as_str())).collect())
+        .collect();
+    coller(table, ligne, colonne, &grille)?;
+    for (r, rangee) in source.rows.iter().enumerate() {
+        for c in 0..rangee.len() {
+            let (l, k) = (ligne + r, colonne + c);
+            table.definir_portions_cellule(l, k, source.portions_a(r, c).to_vec());
+            table.definir_images_cellule(l, k, source.images_a(r, c).to_vec());
         }
     }
     Ok(())

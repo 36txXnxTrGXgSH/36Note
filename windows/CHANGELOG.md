@@ -5,6 +5,28 @@ Tenu par l'agent Package, version par version, en français et du point de vue d
 Chaque version reprend les lignes de son entrée dans `crates/note36-app/src/nouveautes.rs`
 (fenêtre « Nouveautés » de l'application) : les deux sont modifiés ensemble.
 
+## 0.1.5 — 22 décembre 2026
+
+- **Nouveau** : une image se colle dans une cellule de tableau (Ctrl+V, « Coller » ou
+  glisser-déposer), en note rapide comme dans la vue complète. Une cellule peut garder son texte
+  et plusieurs images ; les poignées les agrandissent et la colonne s’élargit. Même format que
+  36Note Android 1.27.
+- **Nouveau** : notes rapides : le bouton « Tableau » ouvre la même grille que la vue complète.
+  Survolez pour choisir « Tableau de L × C », cliquez pour l’insérer ; case « Ligne d’en-tête ».
+  La grille se règle aussi au clavier (flèches, Entrée, Échap).
+- **Nouveau** : notes rapides : souligné (Ctrl+U), couleur du texte, surlignage et « Effacer la
+  mise en forme » dans la barre ; « Effacer la mise en forme » aussi dans le clic droit.
+- **Nouveau** : clic droit sur une image : couper, copier, supprimer, enregistrer sous…, taille
+  (d’origine, ajuster à la largeur, 50 %, 200 %), faire pivoter, aligner, monter ou descendre
+  d’une ligne, remplacer l’image. Le bas du menu donne ses dimensions, son format et son poids.
+  Maj+F10 l’ouvre au clavier quand l’image est choisie.
+- **Amélioré** : les liens s’affichent dans leur couleur, sans soulignement ; ils se soulignent
+  seulement au passage de la souris (ou si vous les avez soulignés vous-même).
+- **Corrigé** : notes rapides : les poignées d’une image la réduisent ou l’agrandissent de
+  nouveau ; un double-clic la remet à sa taille d’origine.
+- **Corrigé** : le texte est centré en hauteur dans sa ligne, au milieu de la bande de
+  sélection ; les numéros de ligne restent alignés sur le texte.
+
 ## 0.1.4 — 21 décembre 2026
 
 - **Nouveau** : menu « Styles », dans le ruban et dans la barre des notes rapides : code en

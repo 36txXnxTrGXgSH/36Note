@@ -31,23 +31,91 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
 use egui::{Event, Key, Rect, Ui};
-use note36_core::modele::ImageRef;
+use note36_core::modele::{ImageRef, TableData};
 
 use super::EditeurPage;
 use crate::redaction::Redaction;
 use crate::redaction::image_page::{self, ImagePreparee, RefusImage};
 use crate::redaction::image_vue::ActionImage;
 
+/// Heure en millisecondes (étapes d'annulation).
+fn maintenant_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
 /// Durée du bandeau d'une image refusée.
 pub const DUREE_AVIS_IMAGE: Duration = Duration::from_secs(6);
+
+/// Où poser une image une fois son fichier écrit.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Destination {
+    /// Après le bloc du curseur (insertion ordinaire).
+    #[default]
+    Curseur,
+    /// À la place de l'image `id` (« Remplacer l'image… », FR-146) : le bloc garde sa place,
+    /// son alignement et sa légende ; l'ancien fichier reste sur le disque (Ctrl+Z le rend).
+    Remplacer(String),
+    /// À la fin de la cellule (`l`, `c`) du tableau `bloc` (FR-141).
+    Cellule { bloc: String, l: usize, c: usize },
+}
+
+impl Destination {
+    fn de(cellule: Option<(String, usize, usize)>) -> Self {
+        cellule.map_or(Destination::Curseur, |(bloc, l, c)| Destination::Cellule {
+            bloc,
+            l,
+            c,
+        })
+    }
+}
 
 /// Écriture d'image à faire sur le fil d'écriture.
 #[derive(Clone, Debug, PartialEq)]
 pub enum TravailImage {
     /// Nouvelle image : chiffrée sous une clé et un identifiant neufs.
-    Poser(ImagePreparee),
+    Poser(ImagePreparee, Destination),
     /// Rotation : fichier réécrit sous le même identifiant et la même clé.
     Pivoter { reference: ImageRef, quarts: i32 },
+    /// Copie d'une image de cellules copiées puis collées (D-064) : un nouveau fichier, sous une
+    /// clé et un identifiant neufs.
+    Dupliquer(ImageRef),
+}
+
+/// Collage de cellules copiées dans 36Note avec leurs images (D-064) : il attend les copies de
+/// leurs fichiers, puis se fait d'un coup (une étape d'annulation), comme sur Android.
+#[derive(Clone, Debug, PartialEq)]
+struct CollageCellules {
+    bloc: String,
+    l: usize,
+    c: usize,
+    source: TableData,
+    /// Identifiants d'origine dont la copie est attendue.
+    attendues: Vec<String>,
+    /// Copies faites : identifiant d'origine → copie.
+    copies: Vec<(String, ImageRef)>,
+}
+
+impl CollageCellules {
+    /// La source avec ses copies à la place des originaux ; une image non copiée (fichier
+    /// illisible) est laissée de côté, comme `mapNotNull` d'Android.
+    fn source_copiee(&self) -> TableData {
+        let mut source = self.source.clone();
+        for liste in source.cell_images.values_mut() {
+            *liste = liste
+                .iter()
+                .filter_map(|i| {
+                    self.copies
+                        .iter()
+                        .find(|(origine, _)| *origine == i.id)
+                        .map(|(_, copie)| copie.clone())
+                })
+                .collect();
+        }
+        source.cell_images.retain(|_, liste| !liste.is_empty());
+        source
+    }
 }
 
 /// Une écriture d'image demandée par [`EditeurPage::a_poser_image`].
@@ -63,17 +131,18 @@ impl DemandeImage {
     /// Fait l'écriture (sur le fil d'écriture) dans le dossier des données `dossier`.
     pub fn executer(&self, dossier: &Path) -> Result<ImageRef, RefusImage> {
         match &self.travail {
-            TravailImage::Poser(image) => image_page::enregistrer(dossier, image),
+            TravailImage::Poser(image, _) => image_page::enregistrer(dossier, image),
             TravailImage::Pivoter { reference, quarts } => {
                 image_page::reecrire_pivotee(dossier, reference, *quarts)
             }
+            TravailImage::Dupliquer(reference) => image_page::dupliquer(dossier, reference),
         }
     }
 }
 
 /// Message d'un fil de préparation.
 enum Message {
-    Prete(ImagePreparee),
+    Prete(ImagePreparee, Destination),
     /// Pixels de « Copier l'image », lus, déchiffrés et décodés hors du fil d'interface
     /// (FR-117) ; mis dans le presse-papiers par le fil d'interface.
     Copie(egui::ColorImage),
@@ -102,6 +171,8 @@ pub struct InsertionImages {
     avis: Option<(String, Instant)>,
     /// Image décodée à mettre dans le presse-papiers à la prochaine image egui.
     a_copier: Option<egui::ColorImage>,
+    /// Collage de cellules qui attend les copies de ses images (D-064).
+    collage: Option<CollageCellules>,
     /// Travaux lancés par [`EditeurPage::lancer`] (essais : prouve qu'un geste passe par un
     /// fil à part).
     #[cfg(test)]
@@ -119,10 +190,28 @@ impl Default for InsertionImages {
             en_vol: None,
             avis: None,
             a_copier: None,
+            collage: None,
             #[cfg(test)]
             lances: 0,
         }
     }
+}
+
+/// Fichier choisi pour « Remplacer l'image… » (FR-146).
+#[cfg(not(test))]
+fn choisir_un_fichier() -> Vec<PathBuf> {
+    crate::dialogues::boite()
+        .set_title("Remplacer l’image")
+        .add_filter("Images", &["jpg", "jpeg", "png", "gif", "webp", "bmp"])
+        .add_filter("Tous les fichiers", &["*"])
+        .pick_file()
+        .into_iter()
+        .collect()
+}
+
+#[cfg(test)]
+fn choisir_un_fichier() -> Vec<PathBuf> {
+    FAUX_FICHIERS.with(|f| f.borrow_mut().drain(..).take(1).collect())
 }
 
 /// Fichiers d'images choisis dans le sélecteur.
@@ -203,6 +292,12 @@ pub fn simuler_presse_papiers(contenu: Option<PressePapiers>) {
     FAUX_PRESSE_IMAGE.with(|f| *f.borrow_mut() = contenu);
 }
 
+/// Simule les fichiers du prochain sélecteur (essais, jamais une vraie boîte de dialogue).
+#[cfg(test)]
+pub fn simuler_fichiers_choisis(fichiers: Vec<PathBuf>) {
+    FAUX_FICHIERS.with(|f| *f.borrow_mut() = fichiers);
+}
+
 #[cfg(test)]
 fn choisir_fichiers() -> Vec<PathBuf> {
     FAUX_FICHIERS.with(|f| std::mem::take(&mut *f.borrow_mut()))
@@ -230,10 +325,10 @@ fn extension(mime: &str) -> &'static str {
 }
 
 /// Prépare chaque fichier ; les fichiers qui ne sont pas des images sont signalés.
-fn preparer_fichiers(chemins: &[PathBuf], envoi: &Sender<Message>) {
+fn preparer_fichiers(chemins: &[PathBuf], envoi: &Sender<Message>, destination: &Destination) {
     for chemin in chemins {
         let message = match image_page::preparer_fichier(chemin) {
-            Ok(image) => Message::Prete(image),
+            Ok(image) => Message::Prete(image, destination.clone()),
             Err(refus) => Message::Refus(refus),
         };
         let _ = envoi.send(message);
@@ -271,29 +366,45 @@ impl InsertionImages {
 
     /// Bouton Image du ruban : sélecteur de fichiers (plusieurs à la fois).
     pub fn choisir(&mut self, ctx: &egui::Context) {
-        self.lancer(ctx, |envoi| preparer_fichiers(&choisir_fichiers(), envoi));
+        self.lancer(ctx, |envoi| {
+            preparer_fichiers(&choisir_fichiers(), envoi, &Destination::Curseur);
+        });
     }
 
     /// Ctrl+V ou « Coller » : une image ou des fichiers du presse-papiers, s'il n'y a pas de
     /// texte (le texte, lui, est collé par la zone d'écriture).
     pub fn coller(&mut self, ctx: &egui::Context) {
-        self.lancer(ctx, |envoi| match contenu_du_presse_papiers() {
+        self.coller_vers(ctx, Destination::Curseur);
+    }
+
+    /// [`InsertionImages::coller`] vers `destination` (une cellule de tableau, FR-141).
+    pub fn coller_vers(&mut self, ctx: &egui::Context, destination: Destination) {
+        self.lancer(ctx, move |envoi| match contenu_du_presse_papiers() {
             Some(PressePapiers::Image(png)) => {
                 let message = match png.and_then(|png| image_page::preparer(&png)) {
-                    Ok(image) => Message::Prete(image),
+                    Ok(image) => Message::Prete(image, destination),
                     Err(refus) => Message::Refus(refus),
                 };
                 let _ = envoi.send(message);
             }
-            Some(PressePapiers::Fichiers(fichiers)) => preparer_fichiers(&fichiers, envoi),
+            Some(PressePapiers::Fichiers(fichiers)) => {
+                preparer_fichiers(&fichiers, envoi, &destination);
+            }
             None => {}
         });
     }
 
     /// Fichiers déposés sur la zone.
     pub fn deposer(&mut self, ctx: &egui::Context, chemins: Vec<PathBuf>) {
+        self.deposer_vers(ctx, chemins, Destination::Curseur);
+    }
+
+    /// [`InsertionImages::deposer`] vers `destination` (une cellule de tableau, FR-141).
+    fn deposer_vers(&mut self, ctx: &egui::Context, chemins: Vec<PathBuf>, destination: Destination) {
         if !chemins.is_empty() {
-            self.lancer(ctx, move |envoi| preparer_fichiers(&chemins, envoi));
+            self.lancer(ctx, move |envoi| {
+                preparer_fichiers(&chemins, envoi, &destination);
+            });
         }
     }
 
@@ -301,7 +412,7 @@ impl InsertionImages {
     /// « Coller » demandé par un menu de la zone, fichiers déposés sur `cadre`. Rend vrai si des
     /// fichiers sont survolés (la zone l'indique).
     pub fn sources(&mut self, ui: &Ui, cadre: Rect, redaction: &mut Redaction) -> bool {
-        let (coller, deposes, survoles) = ui.input(|i| {
+        let (coller, deposes, survoles, sous) = ui.input(|i| {
             let coller = i.events.iter().any(|e| {
                 matches!(e, Event::Key { key: Key::V, pressed: false, modifiers, .. } if modifiers.command && !modifiers.shift)
             });
@@ -311,13 +422,19 @@ impl InsertionImages {
             } else {
                 Vec::new()
             };
-            (coller, deposes, !i.raw.hovered_files.is_empty())
+            (coller, deposes, !i.raw.hovered_files.is_empty(), i.pointer.hover_pos())
         });
         let demande = redaction.prendre_collage_image();
-        if (coller && redaction.a_le_focus()) || demande {
-            self.coller(ui.ctx());
+        // Une cellule en saisie, une image de cellule ou des cellules choisies : l'image va
+        // dans la cellule (FR-141).
+        if (coller && (redaction.a_le_focus() || redaction.cellule_a_le_focus())) || demande {
+            let destination = Destination::de(redaction.destination_image());
+            self.coller_vers(ui.ctx(), destination);
         }
-        self.deposer(ui.ctx(), deposes);
+        if !deposes.is_empty() {
+            let destination = Destination::de(sous.and_then(|p| redaction.cellule_a_l_ecran(p)));
+            self.deposer_vers(ui.ctx(), deposes, destination);
+        }
         survoles
     }
 
@@ -375,6 +492,46 @@ impl InsertionImages {
             Some(ActionImage::Pivoter(reference, quarts)) => {
                 self.file.push_back(TravailImage::Pivoter { reference, quarts });
             }
+            // Cellules copiées avec leurs images (D-064) : sans fil d'écriture, le texte et les
+            // mises en forme seulement (aucune image ne doit citer le fichier d'une autre).
+            Some(ActionImage::CollerCellules {
+                bloc,
+                l,
+                c,
+                mut source,
+            }) if !ecritures || source.cell_images.is_empty() => {
+                source.cell_images.clear();
+                if redaction.coller_cellules_copiees(&bloc, l, c, &source) {
+                    redaction.edition.enregistrer(maintenant_ms(), false);
+                }
+            }
+            Some(ActionImage::CollerCellules { bloc, l, c, source }) => {
+                let originaux: Vec<ImageRef> = source.images_des_cellules().into_iter().cloned().collect();
+                // Un collage plus récent remplace celui qui attendait encore (ses copies déjà
+                // faites restent orphelines, le ménage des images les retire).
+                self.file.retain(|t| !matches!(t, TravailImage::Dupliquer(_)));
+                self.collage = Some(CollageCellules {
+                    bloc,
+                    l,
+                    c,
+                    source,
+                    attendues: originaux.iter().map(|i| i.id.clone()).collect(),
+                    copies: Vec::new(),
+                });
+                self.file
+                    .extend(originaux.into_iter().map(TravailImage::Dupliquer));
+            }
+            Some(ActionImage::Remplacer(..)) if !ecritures => {
+                self.signaler(&RefusImage::Indisponible);
+            }
+            // « Remplacer l'image… » (FR-146) : un fichier choisi, préparé hors du fil
+            // d'interface, prend la place de l'image une fois écrit.
+            Some(ActionImage::Remplacer(reference)) => {
+                let destination = Destination::Remplacer(reference.id);
+                self.lancer(ctx, move |envoi| {
+                    preparer_fichiers(&choisir_un_fichier(), envoi, &destination);
+                });
+            }
             None => {}
         }
         self.relever();
@@ -387,7 +544,9 @@ impl InsertionImages {
     fn relever(&mut self) {
         while let Ok(message) = self.reception.try_recv() {
             match message {
-                Message::Prete(image) => self.file.push_back(TravailImage::Poser(image)),
+                Message::Prete(image, destination) => {
+                    self.file.push_back(TravailImage::Poser(image, destination));
+                }
                 Message::Refus(refus) => self.signaler(&refus),
                 Message::Copie(pixels) => self.a_copier = Some(pixels),
                 Message::Fin => self.en_preparation = self.en_preparation.saturating_sub(1),
@@ -409,7 +568,7 @@ impl InsertionImages {
 
     /// Des images sont-elles en préparation ou à écrire ?
     pub fn en_attente(&self) -> bool {
-        self.en_preparation > 0 || !self.file.is_empty() || self.en_vol.is_some()
+        self.en_preparation > 0 || !self.file.is_empty() || self.en_vol.is_some() || self.collage.is_some()
     }
 
     /// Écriture d'image à faire pour la note ou la page `id`, une à la fois ; elle est « en
@@ -428,7 +587,14 @@ impl InsertionImages {
                     let actuelle = redaction
                         .edition
                         .ligne_de_l_image(&reference.id)
-                        .and_then(|n| redaction.image_de(n).cloned());
+                        .and_then(|n| redaction.image_de(n).cloned())
+                        .or_else(|| {
+                            // Image d'une cellule de tableau (FR-141).
+                            redaction
+                                .edition
+                                .image_de_cellule(&reference.id)
+                                .map(|(.., i)| i.clone())
+                        });
                     if let Some(reference) = actuelle {
                         break TravailImage::Pivoter { reference, quarts };
                     }
@@ -450,14 +616,46 @@ impl InsertionImages {
         let Some(travail) = self.en_vol.take() else {
             return;
         };
-        let ms = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_millis() as u64);
+        let ms = maintenant_ms();
         match (travail, issue) {
+            // Copie d'une image de cellules collées (D-064) : le collage se fait quand la
+            // dernière est là ; une copie ratée laisse l'image de côté et se signale.
+            (TravailImage::Dupliquer(origine), issue) => {
+                if let Err(refus) = &issue {
+                    self.signaler(refus);
+                }
+                let fini = self.collage.as_mut().is_some_and(|collage| {
+                    if let Some(i) = collage.attendues.iter().position(|id| *id == origine.id) {
+                        collage.attendues.remove(i);
+                        if let Ok(copie) = issue {
+                            collage.copies.push((origine.id, copie));
+                        }
+                    }
+                    collage.attendues.is_empty()
+                });
+                if fini && let Some(collage) = self.collage.take() {
+                    let source = collage.source_copiee();
+                    if redaction.coller_cellules_copiees(&collage.bloc, collage.l, collage.c, &source) {
+                        redaction.edition.enregistrer(ms, false);
+                    }
+                }
+            }
             // FR-138 : une image insérée sur le PC arrive à sa taille d'origine.
-            (TravailImage::Poser(_), Ok(reference)) => {
+            (TravailImage::Poser(_, Destination::Curseur), Ok(reference)) => {
                 redaction.poser_image_neuve(reference);
                 redaction.edition.enregistrer(ms, false);
+            }
+            // Dans une cellule de tableau (FR-141) ; tableau disparu entre-temps : rien.
+            (TravailImage::Poser(_, Destination::Cellule { bloc, l, c }), Ok(reference)) => {
+                if redaction.poser_image_cellule(&bloc, l, c, reference) {
+                    redaction.edition.enregistrer(ms, false);
+                }
+            }
+            // Image disparue entre-temps : rien n'est remplacé (le fichier neuf est orphelin).
+            (TravailImage::Poser(_, Destination::Remplacer(id)), Ok(reference)) => {
+                if redaction.remplacer_image(&id, reference) {
+                    redaction.edition.enregistrer(ms, false);
+                }
             }
             // Le fichier est tourné : chaque référence à l'image le suit, dans la page et dans
             // l'historique, sans étape d'annulation (FR-117) ; un bloc supprimé pendant la

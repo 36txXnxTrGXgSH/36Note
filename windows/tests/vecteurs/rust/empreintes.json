@@ -1,7 +1,7 @@
 {
     "format": 1,
     "producteur": "36Note Windows",
-    "versionWindows": "0.1.0",
+    "versionWindows": "0.1.4",
     "description": "Empreintes canoniques d'éléments (FR-072) : SHA-256 en hexadécimal minuscule du JSON canonique de l'élément sans openedAt. Règle complète : docs/ARCHITECTURE.md, section « Empreinte canonique ».",
     "cas": [
         {
@@ -185,6 +185,15 @@
             "champsInconnus": false,
             "formeCanonique": "{\"blocks\":[{\"alignement\":null,\"id\":\"b1\",\"image\":{\"height\":480,\"id\":\"img-image-0-35\",\"key\":\"QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWY=\",\"largeurPc\":320,\"largeurTelephone\":0.5,\"mime\":\"image/png\",\"scale\":0.35,\"version\":3,\"width\":640},\"spans\":[],\"table\":null,\"text\":\"Légende\",\"type\":\"IMAGE\"}],\"colorIndex\":0,\"createdAt\":0,\"encrypted\":null,\"expiresAt\":null,\"id\":\"image-0-35\",\"imageIds\":[\"img-image-0-35\"],\"lock\":null,\"lockOwnerId\":null,\"parentId\":null,\"pinned\":false,\"position\":0,\"title\":\"Photo\",\"type\":\"NOTE\",\"updatedAt\":0}",
             "empreinte": "2346d8ea66227d3482c59ffb978f49144b6122cc9c33634f4956a994abd5ce9b"
+        },
+        {
+            "nom": "images-de-cellule",
+            "description": "Images dans les cellules d'un tableau (FR-141, D-064) : table.cellImages, clé « ligne:colonne » → liste d'ImageRef dans l'ordre d'affichage ; scale et largeurTelephone selon la règle Float, comme l'image d'un bloc. imageIds dans l'ordre de la note : les images des cellules du tableau (premier bloc) par ligne (10 après 2), colonne et ordre dans la cellule, puis l'image du bloc suivant.",
+            "entreeTexte": "{\"id\":\"images-de-cellule\",\"title\":\"Inventaire\",\"imageIds\":[\"img-2-1-a\",\"img-2-1-b\",\"img-10-0\",\"img-bloc\"],\"blocks\":[{\"id\":\"t1\",\"type\":\"TABLE\",\"text\":\"\",\"table\":{\"rows\":[[\"Objet\",\"Photo\"],[\"Lampe\",\"\"],[\"Vase\",\"bleu\"],[\"\",\"\"],[\"\",\"\"],[\"\",\"\"],[\"\",\"\"],[\"\",\"\"],[\"\",\"\"],[\"\",\"\"],[\"Table\",\"\"]],\"headerRow\":true,\"cellSpans\":{},\"cellImages\":{\"10:0\":[{\"id\":\"img-10-0\",\"key\":\"QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWY=\",\"mime\":\"image/webp\",\"width\":80,\"height\":80,\"scale\":1.0,\"version\":0,\"largeurTelephone\":0.33333334,\"largeurPc\":0}],\"2:1\":[{\"id\":\"img-2-1-a\",\"key\":\"QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWY=\",\"mime\":\"image/png\",\"width\":1200,\"height\":900,\"scale\":0.35,\"version\":2,\"largeurTelephone\":0.15,\"largeurPc\":320},{\"id\":\"img-2-1-b\",\"key\":\"QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWY=\",\"mime\":\"image/jpeg\",\"width\":300,\"height\":200,\"scale\":1.0,\"version\":0,\"largeurTelephone\":0.0,\"largeurPc\":0}]}}},{\"id\":\"b2\",\"type\":\"IMAGE\",\"text\":\"Légende\",\"image\":{\"id\":\"img-bloc\",\"key\":\"QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWY=\",\"mime\":\"image/png\",\"width\":640,\"height\":480,\"version\":0,\"largeurPc\":0,\"scale\":1.0,\"largeurTelephone\":0.0}}]}",
+            "entreeComplete": false,
+            "champsInconnus": false,
+            "formeCanonique": "{\"blocks\":[{\"alignement\":null,\"id\":\"t1\",\"image\":null,\"spans\":[],\"table\":{\"cellImages\":{\"10:0\":[{\"height\":80,\"id\":\"img-10-0\",\"key\":\"QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWY=\",\"largeurPc\":0,\"largeurTelephone\":0.33333334,\"mime\":\"image/webp\",\"scale\":1,\"version\":0,\"width\":80}],\"2:1\":[{\"height\":900,\"id\":\"img-2-1-a\",\"key\":\"QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWY=\",\"largeurPc\":320,\"largeurTelephone\":0.15,\"mime\":\"image/png\",\"scale\":0.35,\"version\":2,\"width\":1200},{\"height\":200,\"id\":\"img-2-1-b\",\"key\":\"QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWY=\",\"largeurPc\":0,\"largeurTelephone\":0,\"mime\":\"image/jpeg\",\"scale\":1,\"version\":0,\"width\":300}]},\"cellSpans\":{},\"headerRow\":true,\"rows\":[[\"Objet\",\"Photo\"],[\"Lampe\",\"\"],[\"Vase\",\"bleu\"],[\"\",\"\"],[\"\",\"\"],[\"\",\"\"],[\"\",\"\"],[\"\",\"\"],[\"\",\"\"],[\"\",\"\"],[\"Table\",\"\"]]},\"text\":\"\",\"type\":\"TABLE\"},{\"alignement\":null,\"id\":\"b2\",\"image\":{\"height\":480,\"id\":\"img-bloc\",\"key\":\"QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWY=\",\"largeurPc\":0,\"largeurTelephone\":0,\"mime\":\"image/png\",\"scale\":1,\"version\":0,\"width\":640},\"spans\":[],\"table\":null,\"text\":\"Légende\",\"type\":\"IMAGE\"}],\"colorIndex\":0,\"createdAt\":0,\"encrypted\":null,\"expiresAt\":null,\"id\":\"images-de-cellule\",\"imageIds\":[\"img-2-1-a\",\"img-2-1-b\",\"img-10-0\",\"img-bloc\"],\"lock\":null,\"lockOwnerId\":null,\"parentId\":null,\"pinned\":false,\"position\":0,\"title\":\"Inventaire\",\"type\":\"NOTE\",\"updatedAt\":0}",
+            "empreinte": "041cffe898afea969fb7b3c11aa59b538d8304c77eb92a1060b8da8156066980"
         },
         {
             "nom": "nulls-explicites",

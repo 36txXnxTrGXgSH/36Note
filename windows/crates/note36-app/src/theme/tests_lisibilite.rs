@@ -120,6 +120,8 @@ pub(crate) struct Rendu {
     /// Horloge simulée : chaque image avance d'une demi-seconde, les animations d'egui (fondu
     /// d'ouverture des fenêtres) sont donc finies à l'image suivante.
     temps: f64,
+    /// Taille de la fenêtre simulée (au plus [`ECRAN`], la taille rastérisée).
+    pub(crate) ecran: egui::Vec2,
 }
 
 impl Rendu {
@@ -130,13 +132,24 @@ impl Rendu {
             ctx,
             textures: HashMap::new(),
             temps: 0.0,
+            ecran: ECRAN,
         }
     }
 
     pub(crate) fn image(&mut self, dessin: impl FnMut(&Context)) -> FullOutput {
+        self.image_avec(Vec::new(), dessin)
+    }
+
+    /// Une image qui reçoit ces événements (clic simulé pour ouvrir une fenêtre, FR-142).
+    pub(crate) fn image_avec(
+        &mut self,
+        events: Vec<egui::Event>,
+        dessin: impl FnMut(&Context),
+    ) -> FullOutput {
         self.temps += 0.5;
         let entree = RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, ECRAN)),
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.ecran.min(ECRAN))),
+            events,
             time: Some(self.temps),
             predicted_dt: 0.5,
             ..Default::default()
@@ -229,7 +242,7 @@ pub(crate) fn dessiner(
 }
 
 /// `src` (prémultipliée, comme egui) posée sur `fond`.
-fn poser(src: Color32, fond: Color32) -> Color32 {
+pub(crate) fn poser(src: Color32, fond: Color32) -> Color32 {
     let a = 1.0 - f32::from(src.a()) / 255.0;
     let canal = |s: u8, d: u8| (f32::from(s) + f32::from(d) * a).round().clamp(0.0, 255.0) as u8;
     Color32::from_rgb(

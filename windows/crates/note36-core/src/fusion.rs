@@ -27,7 +27,7 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use crate::lignes::{Morceau, assembler, morceaux};
-use crate::modele::{Block, BlockType, ChampsInconnus, Item, StyleSpan, TableData};
+use crate::modele::{Block, BlockType, ChampsInconnus, ImageRef, Item, StyleSpan, TableData};
 
 /// Côté d'une synchronisation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -327,8 +327,9 @@ fn fusionner_bloc(
 
 // ---------------------------------------------------------------------------------- tableaux
 
-/// Une cellule : texte et portions.
-type Cellule = (String, Vec<StyleSpan>);
+/// Une cellule : texte, portions et images (FR-141, D-064 : fusionnées avec elle, comme ses
+/// portions).
+type Cellule = (String, Vec<StyleSpan>, Vec<ImageRef>);
 
 fn rangees(table: &TableData) -> Vec<Vec<Cellule>> {
     table
@@ -339,7 +340,13 @@ fn rangees(table: &TableData) -> Vec<Vec<Cellule>> {
             ligne
                 .iter()
                 .enumerate()
-                .map(|(c, texte)| (texte.clone(), table.portions_a(l, c).to_vec()))
+                .map(|(c, texte)| {
+                    (
+                        texte.clone(),
+                        table.portions_a(l, c).to_vec(),
+                        table.images_a(l, c).to_vec(),
+                    )
+                })
                 .collect()
         })
         .collect()
@@ -402,13 +409,15 @@ fn fusionner_tableau(
         rows: Vec::new(),
         header_row,
         cell_spans: Default::default(),
+        cell_images: Default::default(),
         extra,
     };
     for (l, ligne) in resultat.into_iter().enumerate() {
         let mut textes = Vec::with_capacity(ligne.len());
-        for (c, (texte, portions)) in ligne.into_iter().enumerate() {
+        for (c, (texte, portions, images)) in ligne.into_iter().enumerate() {
             textes.push(texte);
             table.definir_portions_cellule(l, c, portions);
+            table.definir_images_cellule(l, c, images);
         }
         table.rows.push(textes);
     }

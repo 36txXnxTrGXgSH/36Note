@@ -42,7 +42,7 @@ mod insertion;
 #[allow(unused_imports)]
 pub use insertion::{DemandeImage, InsertionImages, TravailImage};
 #[cfg(test)]
-pub use insertion::{PressePapiers, simuler_presse_papiers};
+pub use insertion::{PressePapiers, simuler_fichiers_choisis, simuler_presse_papiers};
 
 use super::barre;
 use super::ruban::{self, ActionRuban};
@@ -2038,6 +2038,146 @@ mod tests {
         let t0 = Instant::now();
         assert!(p.ecrire_sur_place(&banc.ops(), t0, true));
         assert_eq!(images_de(&banc.item(&id).blocks), [image]);
+    }
+
+    /// FR-141 : en vue complète, « Coller » avec une cellule choisie pose l'image du
+    /// presse-papiers dans la cellule ; elle est enregistrée au format D-064 et exportée en
+    /// Markdown.
+    #[test]
+    fn coller_une_image_dans_une_cellule_choisie_de_la_page() {
+        let banc = Banc::nouveau();
+        let id = banc
+            .ops()
+            .creer_note_rapide(
+                "Inventaire
+objets",
+            )
+            .unwrap();
+        let Some(mut p) = EditeurPage::ouvrir(&banc.item(&id), &banc.trousseau) else {
+            panic!("page en clair")
+        };
+        p.autoriser_images(true);
+        edition(&mut p).aller(Position::new(0, 6), false);
+        let n = edition(&mut p).inserer_tableau_de(2, 2, true);
+        edition(&mut p).enregistrer(1, false);
+        p.redaction.cellules = Some(crate::redaction::tableau_page::SelectionCellules {
+            ligne: n,
+            ancre: (1, 1),
+            fin: (1, 1),
+        });
+        let png = std::fs::read(fichier_png(&banc.dossier.join("source"), "c.png", 30, 20)).unwrap();
+        insertion::FAUX_PRESSE_IMAGE
+            .with(|f| *f.borrow_mut() = Some(insertion::PressePapiers::Image(Ok(png.clone()))));
+        p.redaction.demander_collage_image();
+        let ctx = Context::default();
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let cadre = ui.max_rect();
+                p.sources_d_images(ui, cadre);
+            });
+        });
+        assert!(p.poser_images_sur_place(&banc.dossier));
+        assert!(images_de(&p.blocs()).is_empty(), "aucun bloc IMAGE");
+        let table = edition(&mut p).tableau(n).cloned().unwrap();
+        let image = table.images_a(1, 1)[0].clone();
+        assert_eq!((image.width, image.height, image.largeur_pc), (30, 20, 0));
+        assert_eq!(note36_core::images::lire(&banc.dossier, &image).unwrap(), png);
+        assert!(p.ecrire_sur_place(&banc.ops(), Instant::now(), true));
+        let disque = banc.item(&id);
+        assert_eq!(disque.image_ids, std::slice::from_ref(&image.id));
+        let md = note36_core::markdown::blocs_vers_markdown(&disque.blocks);
+        assert!(md.contains("*(image : Image)*"), "{md}");
+        // Ctrl+Z : l'image part d'un coup.
+        assert!(edition(&mut p).annuler());
+        assert!(edition(&mut p).tableau(n).unwrap().cell_images.is_empty());
+    }
+
+    /// Décision de la revue de FR-141 (comme Android 1.27) : des cellules copiées **dans 36Note**
+    /// se recollent avec leurs images, en copies (nouveau fichier, nouvel identifiant, nouvelle
+    /// clé), d'un coup ; le presse-papiers du système n'en porte que le texte et le HTML.
+    #[test]
+    fn copier_coller_des_cellules_emporte_leurs_images_en_copies() {
+        use crate::redaction::tableau_page::SelectionCellules;
+        let banc = Banc::nouveau();
+        let id = banc.ops().creer_note_rapide("Inventaire\nobjets").unwrap();
+        let Some(mut p) = EditeurPage::ouvrir(&banc.item(&id), &banc.trousseau) else {
+            panic!("page en clair")
+        };
+        p.autoriser_images(true);
+        edition(&mut p).aller(Position::new(0, 6), false);
+        let n = edition(&mut p).inserer_tableau_de(2, 2, true);
+        let png = std::fs::read(fichier_png(&banc.dossier.join("source"), "v.png", 30, 20)).unwrap();
+        let originale =
+            note36_core::images::enregistrer_octets(&banc.dossier, &png, "image/png", 30, 20).unwrap();
+        edition(&mut p).modifier_tableau(n, |t| {
+            t.definir_cellule(1, 1, "vase");
+            assert!(t.ajouter_image_cellule(1, 1, originale.clone()));
+            t.definir_cellule(0, 0, "Objet");
+        });
+        edition(&mut p).enregistrer(1, false);
+        let theme = Prereglage::Sombre.theme(Mode::Complete);
+        let ctx = Context::default();
+        let evenement = |p: &mut EditeurPage, e: Event| {
+            let _ = ctx.run(RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    p.redaction.traiter_cellules(ui, &e, &theme);
+                    p.gestes_d_images(ctx, &banc.dossier);
+                });
+            });
+        };
+        p.redaction.cellules = Some(SelectionCellules {
+            ligne: n,
+            ancre: (1, 1),
+            fin: (1, 1),
+        });
+        evenement(&mut p, Event::Copy);
+        let (html, texte) = super::super::html::FAUX_PRESSE_PAPIERS
+            .with(|f| f.borrow().clone())
+            .unwrap();
+        assert!(!html.contains("[image]"), "aucune image dans le HTML : {html}");
+        assert!(texte.starts_with("vase"));
+        // Collé sur « Objet » (0, 0) : rien avant la copie du fichier, puis tout d'un coup.
+        p.redaction.cellules = Some(SelectionCellules {
+            ligne: n,
+            ancre: (0, 0),
+            fin: (0, 0),
+        });
+        evenement(&mut p, Event::Paste(texte.clone()));
+        assert_eq!(edition(&mut p).tableau(n).unwrap().rows[0][0], "Objet");
+        assert!(p.images_en_attente());
+        assert!(p.poser_images_sur_place(&banc.dossier));
+        let table = edition(&mut p).tableau(n).cloned().unwrap();
+        assert_eq!(table.rows[0][0], "vase");
+        let copie = table.images_a(0, 0)[0].clone();
+        assert_ne!(copie.id, originale.id, "un nouveau fichier");
+        assert_ne!(copie.key, originale.key, "avec sa propre clé");
+        assert_eq!((copie.width, copie.height, copie.version), (30, 20, 0));
+        assert_eq!(note36_core::images::lire(&banc.dossier, &copie).unwrap(), png);
+        assert_eq!(
+            table.images_a(1, 1),
+            std::slice::from_ref(&originale),
+            "l'original reste"
+        );
+        assert!(p.ecrire_sur_place(&banc.ops(), Instant::now(), true));
+        assert_eq!(banc.item(&id).image_ids, [copie.id.clone(), originale.id.clone()]);
+        // Une seule étape d'annulation : texte et image partent ensemble.
+        assert!(edition(&mut p).annuler());
+        let table = edition(&mut p).tableau(n).cloned().unwrap();
+        assert_eq!(table.rows[0][0], "Objet");
+        assert!(table.images_a(0, 0).is_empty());
+        // Un autre texte (venu d'ailleurs, qui a remplacé le HTML) : collage ordinaire, aucune
+        // image.
+        super::super::html::FAUX_PRESSE_PAPIERS.with(|f| *f.borrow_mut() = None);
+        p.redaction.cellules = Some(SelectionCellules {
+            ligne: n,
+            ancre: (0, 1),
+            fin: (0, 1),
+        });
+        evenement(&mut p, Event::Paste("autre".into()));
+        assert!(!p.images_en_attente());
+        let table = edition(&mut p).tableau(n).cloned().unwrap();
+        assert_eq!(table.rows[0][1], "autre");
+        assert!(table.images_a(0, 1).is_empty());
     }
 
     #[test]

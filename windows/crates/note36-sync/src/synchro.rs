@@ -330,14 +330,12 @@ pub struct ImageRecue {
     pub remplacer: bool,
 }
 
-/// Clés des images d'un élément, lues dans ses blocs (en clair, ou déchiffrés si son coffre est
-/// ouvert) ; vide pour une note protégée et fermée.
+/// Clés des images d'un élément, lues dans ses blocs — images des cellules comprises (FR-141) —
+/// (en clair, ou déchiffrés si son coffre est ouvert) ; vide pour une note protégée et fermée.
 fn cles_images(trousseau: &Trousseau, item: &Item) -> HashMap<String, String> {
-    trousseau
-        .blocs_de(item)
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|b| b.image.map(|r| (r.id, r.key)))
+    let blocs = trousseau.blocs_de(item).unwrap_or_default();
+    images::references_des_blocs(&blocs)
+        .map(|r| (r.id.clone(), r.key.clone()))
         .collect()
 }
 

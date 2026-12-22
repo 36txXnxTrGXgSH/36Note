@@ -3,10 +3,10 @@
 //! complète. » et l'accès « Ouvrir dans la vue complète ».
 //!
 //! Proposé en mode rapide (FR-034) : niveaux de titre (gras + 20 / 16 / 14 pt sur tout le bloc,
-//! D-002), listes, gras, italique, barré, liens (détectés dans le texte), tableaux. Tout le reste
-//! est « de la vue complète » : couleur, surligneur, souligné, tailles (`sizeStep`, `taillePt`
-//! hors titre), exposant / indice, alignement, mises en forme de cellules, légende d'une image,
-//! blocs d'une version plus récente. Une image seule n'en est plus (FR-136 : les notes rapides
+//! D-002), listes, gras, italique, barré, liens (détectés dans le texte), tableaux ; depuis
+//! FR-143, souligné, exposant / indice, couleur du texte et surligneur (toutes teintes). Tout le
+//! reste est « de la vue complète » : tailles (`sizeStep`, `taillePt` hors titre), alignement,
+//! mises en forme de cellules, légende d'une image, blocs d'une version plus récente. Une image seule n'en est plus (FR-136 : les notes rapides
 //! les collent et les montrent).
 //!
 //! Le menu « Styles » (FR-139) existe aussi en mode rapide : code en ligne, machine à écrire,
@@ -16,15 +16,10 @@
 use note36_core::lignes::niveau_titre;
 use note36_core::modele::{Block, BlockType, StyleSpan};
 
-use super::menu_styles::{CRAN_PETIT, TEINTE_SURLIGNEUR};
+use super::menu_styles::CRAN_PETIT;
 
 fn portion_hors_rapide(s: &StyleSpan, titre: bool) -> bool {
-    s.color_index.is_some()
-        || s.highlight.is_some_and(|h| h != TEINTE_SURLIGNEUR)
-        || s.underline
-        || (s.size_step != 0 && s.size_step != CRAN_PETIT)
-        || s.position != 0
-        || (s.taille_pt.is_some() && !titre)
+    (s.size_step != 0 && s.size_step != CRAN_PETIT) || (s.taille_pt.is_some() && !titre)
 }
 
 /// Le bloc porte-t-il une mise en forme de la vue complète ?
@@ -102,8 +97,17 @@ mod tests {
             table: Some(TableData::de_taille(2, 2, true)),
             ..Block::default()
         };
+        // FR-143 : souligné, exposant / indice, couleur et surligneur sont proposés ici.
+        let barre_complete = vec![
+            portion(|s| s.underline = true),
+            portion(|s| s.position = 1),
+            portion(|s| s.position = -1),
+            portion(|s| s.color_index = Some(2)),
+            portion(|s| s.highlight = Some(4)),
+        ];
         let blocs = vec![
             texte("abc www.a.fr", vec![gras_italique_barre]),
+            texte("abc", barre_complete),
             titre,
             liste,
             tableau,
@@ -114,11 +118,7 @@ mod tests {
     #[test]
     fn ce_qui_releve_de_la_vue_complete() {
         let cas: Vec<Block> = vec![
-            texte("abc", vec![portion(|s| s.color_index = Some(2))]),
-            texte("abc", vec![portion(|s| s.highlight = Some(4))]),
-            texte("abc", vec![portion(|s| s.underline = true)]),
             texte("abc", vec![portion(|s| s.size_step = 1)]),
-            texte("abc", vec![portion(|s| s.position = 1)]),
             // Une taille en points hors d'un titre (texte pas entièrement en gras).
             texte("abcdef", vec![portion(|s| s.taille_pt = Some(20))]),
             Block {

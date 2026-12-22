@@ -8,8 +8,9 @@
 //!   majuscule fait deux lettres et décalerait le curseur) ; le texte enregistré, copié et
 //!   exporté reste celui d'origine.
 //! - **Mode rapide** : le code en ligne n'a que son fond (tout y est déjà à chasse fixe), le
-//!   chapeau a des rangées plus hautes ([`hauteur_rangee`]) et le numéro de la marge reste au
-//!   milieu de sa première rangée, un bloc de code est une bande continue sur ses lignes.
+//!   chapeau a des rangées plus hautes ([`hauteur_rangee`]) et le numéro de la marge reste sur
+//!   la ligne de base de sa première rangée (FR-140), un bloc de code est une bande continue sur
+//!   ses lignes.
 //! - **Vue complète** : fond arrondi du code en ligne, bande arrondie du bloc de code, qui ne va
 //!   pas à la ligne et défile de côté (molette avec Maj, ou suivi du curseur ; décalage gardé
 //!   par bloc dans la mémoire d'egui).
@@ -260,12 +261,37 @@ impl super::Redaction {
         }
     }
 
-    /// Ordonnée du numéro de la ligne `n` dans sa marge, depuis le haut de la ligne : au milieu
-    /// de sa première rangée.
-    pub(super) fn milieu_numero(&self, n: usize) -> f32 {
+    /// Ligne de base du texte de la ligne `n`, depuis le haut de la ligne : celle de sa première
+    /// rangée mise en page (`affichee`), sinon (ligne vide) celle d'un texte normal, ou de
+    /// chapeau, centré dans une rangée (FR-140). Le numéro de la marge s'y pose.
+    pub(super) fn ligne_de_base(
+        &self,
+        peintre: &Painter,
+        n: usize,
+        affichee: Option<&super::Affichee>,
+    ) -> f32 {
+        if let Some(base) = affichee.and_then(|a| super::centrage::ligne_de_base(&a.galley)) {
+            return base;
+        }
         let chapeau = self.page.is_none()
             && self.edition.doc.style_de_ligne(n) == Some(note36_core::modele::STYLE_CHAPEAU);
-        hauteur_rangee(self.gabarit(), chapeau) / 2.0
+        let g = self.gabarit();
+        let mut police = super::rendu::police(g);
+        if chapeau {
+            police.size = TAILLE_CHAPEAU_RAPIDE * g.zoom;
+        }
+        let hauteur = hauteur_rangee(g, chapeau);
+        let job = egui::text::LayoutJob::single_section(
+            "0".to_owned(),
+            egui::TextFormat {
+                font_id: police,
+                line_height: Some(hauteur),
+                valign: egui::Align::Center,
+                ..Default::default()
+            },
+        );
+        let galley = super::centrage::centree(peintre.ctx(), peintre.layout_job(job));
+        super::centrage::ligne_de_base(&galley).unwrap_or(hauteur / 2.0)
     }
 
     /// Décalage horizontal de la ligne `n` si c'est une ligne de bloc de code en page.

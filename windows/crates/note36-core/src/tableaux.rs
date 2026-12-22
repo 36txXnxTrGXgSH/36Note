@@ -2,12 +2,13 @@
 //!
 //! Les mises en forme des cellules sont indexées « ligne:colonne » (`cellSpans`) : chaque
 //! insertion, suppression ou tri les fait suivre, sans quoi une couleur resterait sur la cellule
-//! d'à côté. Les opérations modifient le tableau en place (Kotlin renvoie une copie).
+//! d'à côté. Les images des cellules (`cellImages`, FR-141, D-064) suivent de même. Les
+//! opérations modifient le tableau en place (Kotlin renvoie une copie).
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
-use crate::modele::{StyleSpan, TableData};
+use crate::modele::{ImageRef, StyleSpan, TableData};
 use crate::styles;
 
 impl TableData {
@@ -27,23 +28,54 @@ impl TableData {
             .map_or(&[], Vec::as_slice)
     }
 
-    /// Réécrit les clés des mises en forme (`moveSpans`) ; `None` retire la mise en forme. Une
-    /// clé illisible est abandonnée, comme sur Android.
+    /// Images d'une cellule, dans l'ordre d'affichage ; vide si elle n'en a pas (D-064).
+    pub fn images_a(&self, ligne: usize, colonne: usize) -> &[ImageRef] {
+        self.cell_images
+            .get(&Self::cle_cellule(ligne, colonne))
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// Fixe les images d'une cellule ; une liste vide retire l'entrée (jamais de tableau vide
+    /// écrit, D-064).
+    pub fn definir_images_cellule(&mut self, ligne: usize, colonne: usize, images: Vec<ImageRef>) {
+        let cle = Self::cle_cellule(ligne, colonne);
+        if images.is_empty() {
+            self.cell_images.remove(&cle);
+        } else {
+            self.cell_images.insert(cle, images);
+        }
+    }
+
+    /// Ajoute une image à la fin d'une cellule du tableau ; faux hors du tableau.
+    pub fn ajouter_image_cellule(&mut self, ligne: usize, colonne: usize, image: ImageRef) -> bool {
+        if self.rows.get(ligne).and_then(|r| r.get(colonne)).is_none() {
+            return false;
+        }
+        self.cell_images
+            .entry(Self::cle_cellule(ligne, colonne))
+            .or_default()
+            .push(image);
+        true
+    }
+
+    /// Toutes les images des cellules dans l'ordre de D-064 (celui d'Android 1.27,
+    /// `toutesLesImages`) : ligne puis colonne (en nombres), puis l'ordre de chaque liste ; une
+    /// clé illisible est laissée de côté, comme sur Android.
+    pub fn images_des_cellules(&self) -> Vec<&ImageRef> {
+        let mut cles: Vec<((usize, usize), &Vec<ImageRef>)> = self
+            .cell_images
+            .iter()
+            .filter_map(|(k, v)| Some((Self::analyser_cle(k)?, v)))
+            .collect();
+        cles.sort_by_key(|(position, _)| *position);
+        cles.into_iter().flat_map(|(_, v)| v).collect()
+    }
+
+    /// Réécrit les clés des mises en forme et des images des cellules (`moveSpans`) ; `None`
+    /// les retire. Une clé illisible est abandonnée, comme sur Android.
     fn deplacer_portions(&mut self, transformer: impl Fn(usize, usize) -> Option<(usize, usize)>) {
-        if self.cell_spans.is_empty() {
-            return;
-        }
-        let anciennes = std::mem::take(&mut self.cell_spans);
-        let mut deplacees = BTreeMap::new();
-        for (cle, portions) in anciennes {
-            let Some((ligne, colonne)) = Self::analyser_cle(&cle) else {
-                continue;
-            };
-            if let Some((l, c)) = transformer(ligne, colonne) {
-                deplacees.insert(Self::cle_cellule(l, c), portions);
-            }
-        }
-        self.cell_spans = deplacees;
+        self.cell_spans = deplacer(std::mem::take(&mut self.cell_spans), &transformer);
+        self.cell_images = deplacer(std::mem::take(&mut self.cell_images), &transformer);
     }
 
     /// Ajoute une ligne vide en bas (`addRow`).
@@ -204,6 +236,23 @@ impl TableData {
     }
 }
 
+/// Réécrit les clés « ligne:colonne » d'une table (`cellSpans`, `cellImages`).
+fn deplacer<T>(
+    anciennes: BTreeMap<String, T>,
+    transformer: &impl Fn(usize, usize) -> Option<(usize, usize)>,
+) -> BTreeMap<String, T> {
+    let mut deplacees = BTreeMap::new();
+    for (cle, valeur) in anciennes {
+        let Some((ligne, colonne)) = TableData::analyser_cle(&cle) else {
+            continue;
+        };
+        if let Some((l, c)) = transformer(ligne, colonne) {
+            deplacees.insert(TableData::cle_cellule(l, c), valeur);
+        }
+    }
+    deplacees
+}
+
 /// Lit une cellule comme un nombre, comme `replace(',', '.').toDoubleOrNull()` de Kotlin :
 /// décimales, signe et exposant acceptés ; « NaN » et « Infinity » (casse exacte) aussi ; aucune
 /// autre lettre.
@@ -345,3 +394,5 @@ pub(crate) fn replier(c: char) -> (std::borrow::Cow<'static, str>, u8) {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_images;

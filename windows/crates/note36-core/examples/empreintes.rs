@@ -340,6 +340,23 @@ fn les_cas() -> Resultat<Vec<Cas>> {
     ));
 
     liste.push(cas(
+        "images-de-cellule",
+        "Images dans les cellules d'un tableau (FR-141, D-064) : table.cellImages, clé « ligne:colonne » \
+         → liste d'ImageRef dans l'ordre d'affichage ; scale et largeurTelephone selon la règle \
+         Float, comme l'image d'un bloc. imageIds dans l'ordre de la note : les images des cellules \
+         du tableau (premier bloc) par ligne (10 après 2), colonne et ordre dans la cellule, puis \
+         l'image du bloc suivant.",
+        concat!(
+            r#"{"id":"images-de-cellule","title":"Inventaire","imageIds":["img-2-1-a","img-2-1-b","img-10-0","img-bloc"],"blocks":["#,
+            r#"{"id":"t1","type":"TABLE","text":"","table":{"rows":[["Objet","Photo"],["Lampe",""],["Vase","bleu"],["",""],["",""],["",""],["",""],["",""],["",""],["",""],["Table",""]],"headerRow":true,"cellSpans":{},"#,
+            r#""cellImages":{"10:0":[{"id":"img-10-0","key":"QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWY=","mime":"image/webp","width":80,"height":80,"scale":1.0,"version":0,"largeurTelephone":0.33333334,"largeurPc":0}],"#,
+            r#""2:1":[{"id":"img-2-1-a","key":"QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWY=","mime":"image/png","width":1200,"height":900,"scale":0.35,"version":2,"largeurTelephone":0.15,"largeurPc":320},"#,
+            r#"{"id":"img-2-1-b","key":"QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWY=","mime":"image/jpeg","width":300,"height":200,"scale":1.0,"version":0,"largeurTelephone":0.0,"largeurPc":0}]}}},"#,
+            r#"{"id":"b2","type":"IMAGE","text":"Légende","image":{"id":"img-bloc","key":"QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWY=","mime":"image/png","width":640,"height":480,"version":0,"largeurPc":0,"scale":1.0,"largeurTelephone":0.0}}]}"#
+        ),
+    ));
+
+    liste.push(cas(
         "nulls-explicites",
         "Valeurs nulles écrites explicitement (parentId, expiresAt, colorIndex et highlight des \
          portions, table, image, alignement).",

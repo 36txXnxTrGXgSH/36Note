@@ -11,7 +11,10 @@
 //!   sous la grille, Maj+molette, la saisie suit la cellule) ;
 //! - **presse-papiers** : copier / couper des cellules (texte tabulé + CF_HTML avec les
 //!   couleurs), coller dans un tableau (grille posée depuis la cellule visée, tableau agrandi,
-//!   couleurs ramenées à la palette) ou hors d'un tableau (nouveau tableau).
+//!   couleurs ramenées à la palette) ou hors d'un tableau (nouveau tableau). Des cellules à
+//!   images copiées **dans 36Note** se recollent avec leurs images, en copies (nouveau fichier,
+//!   nouvelle clé, D-064) : le presse-papiers du système ne porte que le texte et le HTML, la
+//!   copie est gardée en mémoire le temps de la session ([`DERNIERE_COPIE`]).
 //!
 //! Le mode rapide ne change pas : tout est réservé à la page.
 
@@ -23,6 +26,37 @@ use note36_core::styles::Attribut;
 
 use super::{Redaction, html, tableau};
 use crate::theme::Theme;
+
+thread_local! {
+    /// Dernières cellules copiées dans 36Note **avec leurs images** (D-064, comme
+    /// `CopieTableau.derniereCopie` d'Android 1.27) : leur texte tabulé (fins de ligne `\n`, sans
+    /// la dernière) et l'extrait, images d'origine comprises. En mémoire seulement — le fil
+    /// d'interface, seul à copier et coller —, jamais écrites ; `None` si la dernière copie
+    /// n'avait pas d'image (le collage ordinaire suffit alors).
+    static DERNIERE_COPIE: std::cell::RefCell<Option<(String, TableData)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Texte tabulé comparable : `\r\n` en `\n`, sans les fins de ligne finales.
+fn texte_compare(texte: &str) -> String {
+    texte.replace("\r\n", "\n").trim_end_matches('\n').to_owned()
+}
+
+/// Les cellules de [`DERNIERE_COPIE`], si `texte` collé est bien ce qui avait été copié.
+fn copie_correspondant(texte: &str) -> Option<TableData> {
+    let cherche = texte_compare(texte);
+    DERNIERE_COPIE.with(|d| {
+        d.borrow()
+            .as_ref()
+            .filter(|(copie, _)| *copie == cherche)
+            .map(|(_, t)| t.clone())
+    })
+}
+
+/// `texte` est-il celui de la dernière copie de cellules à images (D-064) ?
+pub(super) fn copie_avec_images(texte: &str) -> bool {
+    copie_correspondant(texte).is_some()
+}
 
 /// Hauteur de la barre de défilement d'un tableau large, à 100 %.
 pub const HAUTEUR_BARRE: f32 = 8.0;
@@ -382,6 +416,9 @@ impl Redaction {
                 Some(self.vider_cellules())
             }
             Event::Paste(texte) => {
+                if self.coller_copie_avec_images(ui, n, r.l0, r.c0, texte) {
+                    return Some(false);
+                }
                 self.coller_dans_tableau(ui, n, r.l0, r.c0, texte);
                 Some(true)
             }
@@ -465,9 +502,18 @@ impl Redaction {
         let Some(t) = self.edition.tableau(s.ligne) else {
             return;
         };
-        let extrait = copie_tableau::extraire(t, s.rectangle());
+        let mut extrait = copie_tableau::extraire(t, s.rectangle());
         let texte = copie_tableau::vers_texte(&extrait, "\r\n");
+        // Les images restent dans 36Note (D-064) : gardées pour un collage ici, jamais dans le
+        // HTML (un « [image] » relu par `grille_collee` deviendrait du texte de cellule).
+        let images = std::mem::take(&mut extrait.cell_images);
         let fragment = copie_tableau::vers_html(&extrait, html::css_teinte);
+        DERNIERE_COPIE.with(|d| {
+            *d.borrow_mut() = (!images.is_empty()).then(|| {
+                extrait.cell_images = images;
+                (texte_compare(&texte), extrait)
+            });
+        });
         if !html::ecrire_presse_papiers(&fragment, &texte) {
             ctx.copy_text(texte);
         }
@@ -514,6 +560,66 @@ impl Redaction {
             self.cellule = None;
             self.focus_demande = true;
         }
+    }
+
+    /// `texte` collé dans le tableau de la ligne `n` à partir de (`l`, `c`) est-il une copie de
+    /// cellules à images faite ici (D-064) ? Si oui, le propriétaire en copie les fichiers puis
+    /// les colle d'un coup (`ActionImage::CollerCellules`) — ou, au-delà des bornes, le message
+    /// des bornes s'affiche — et vrai est rendu : le texte ne doit pas être collé en plus.
+    pub(super) fn coller_copie_avec_images(
+        &mut self,
+        ui: &Ui,
+        n: usize,
+        l: usize,
+        c: usize,
+        texte: &str,
+    ) -> bool {
+        let Some(source) = copie_correspondant(texte) else {
+            return false;
+        };
+        let (Some(t), Some(bloc)) = (
+            self.edition.tableau(n),
+            self.edition.doc.ligne(n).map(|v| v.bloc.id.clone()),
+        ) else {
+            return false;
+        };
+        let mut essai = t.clone();
+        if copie_tableau::coller_tableau(&mut essai, l, c, &source).is_err() {
+            self.avis_tableau = Some(ui.input(|i| i.time));
+            return true;
+        }
+        self.action_image = Some(super::image_vue::ActionImage::CollerCellules { bloc, l, c, source });
+        true
+    }
+
+    /// Colle `source` (cellules copiées dans 36Note, leurs images déjà dupliquées, D-064) à
+    /// partir de (`l`, `c`) du tableau `bloc` et choisit les cellules collées ; faux si le
+    /// tableau a disparu ou si le collage dépasse les bornes. L'étape d'annulation est à
+    /// enregistrer par l'appelant.
+    pub fn coller_cellules_copiees(&mut self, bloc: &str, l: usize, c: usize, source: &TableData) -> bool {
+        let Some(n) = self.edition.ligne_du_bloc_id(bloc) else {
+            return false;
+        };
+        if self.edition.tableau(n).is_none() {
+            return false;
+        }
+        let mut colle = false;
+        self.edition.modifier_tableau(n, |t| {
+            colle = copie_tableau::coller_tableau(t, l, c, source).is_ok();
+        });
+        if colle {
+            let hauteur = source.rows.len().max(1) - 1;
+            let largeur = source.rows.iter().map(Vec::len).max().unwrap_or(1).max(1) - 1;
+            self.cellules = Some(SelectionCellules {
+                ligne: n,
+                ancre: (l, c),
+                fin: (l + hauteur, c + largeur),
+            });
+            self.cellule = None;
+            self.image_cellule = None;
+            self.focus_demande = true;
+        }
+        colle
     }
 
     /// Collage d'une grille hors d'un tableau (texte tabulé, comme Android) : un nouveau

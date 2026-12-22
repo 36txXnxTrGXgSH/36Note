@@ -11,7 +11,8 @@
 //! - clés d'objet triées par points de code Unicode, à tous les niveaux ; aucun espace ;
 //! - chaînes : `"` et `\` échappés ; `\b \f \n \r \t` ; autres caractères < U+0020 en
 //!   `\u00xx` (hexadécimal minuscule) ; tout le reste tel quel, en UTF-8 ;
-//! - entiers en décimal ; `scale` et `largeurTelephone` des images (des `Float` Kotlin) selon
+//! - entiers en décimal ; `scale` et `largeurTelephone` des images (des `Float` Kotlin) — celle
+//!   d'un bloc comme celles des cellules d'un tableau (`table.cellImages`, FR-141, D-064) — selon
 //!   D-023 : valeur exacte arrondie (HALF_EVEN) à n = 1, 2… chiffres significatifs, premier n qui
 //!   se relit en le même `f32`, sans exposant, sans zéro final ni point final ; tout autre nombre
 //!   non entier (champs inconnus) de même, pour un `f64` ;
@@ -60,8 +61,28 @@ pub fn forme_canonique(item: &Item) -> String {
         champs.remove(CHAMP_IGNORE);
         if let Some(Canon::Liste(blocs)) = champs.get_mut("blocks") {
             for (bloc, original) in blocs.iter_mut().zip(&item.blocks) {
-                if let (Canon::Objet(bloc), Some(image)) = (bloc, &original.image) {
-                    corriger_flottants(bloc, image);
+                let Canon::Objet(bloc) = bloc else {
+                    continue;
+                };
+                if let Some(image) = &original.image
+                    && let Some(Canon::Objet(champs)) = bloc.get_mut("image")
+                {
+                    corriger_flottants(champs, image);
+                }
+                // Images des cellules (D-064) : la même règle que l'image d'un bloc.
+                if let Some(table) = &original.table
+                    && let Some(Canon::Objet(table_canon)) = bloc.get_mut("table")
+                    && let Some(Canon::Objet(cellules)) = table_canon.get_mut("cellImages")
+                {
+                    for (cle, images) in &table.cell_images {
+                        if let Some(Canon::Liste(liste)) = cellules.get_mut(cle) {
+                            for (canon, image) in liste.iter_mut().zip(images) {
+                                if let Canon::Objet(champs) = canon {
+                                    corriger_flottants(champs, image);
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -79,15 +100,14 @@ pub fn forme_canonique_valeur(valeur: &Value) -> String {
     sortie
 }
 
-/// Remplace `scale` et `largeurTelephone` de l'objet `image` d'un bloc par l'écriture `f32`.
-fn corriger_flottants(bloc: &mut BTreeMap<String, Canon>, image: &ImageRef) {
-    if let Some(Canon::Objet(champs)) = bloc.get_mut("image") {
-        champs.insert("scale".into(), Canon::Litteral(ecrire_f32(image.scale)));
-        champs.insert(
-            "largeurTelephone".into(),
-            Canon::Litteral(ecrire_f32(image.largeur_telephone)),
-        );
-    }
+/// Remplace `scale` et `largeurTelephone` d'un objet image (celle d'un bloc ou d'une cellule)
+/// par l'écriture `f32`.
+fn corriger_flottants(champs: &mut BTreeMap<String, Canon>, image: &ImageRef) {
+    champs.insert("scale".into(), Canon::Litteral(ecrire_f32(image.scale)));
+    champs.insert(
+        "largeurTelephone".into(),
+        Canon::Litteral(ecrire_f32(image.largeur_telephone)),
+    );
 }
 
 /// Arbre JSON prêt à écrire : objets déjà triés (`BTreeMap<String, _>` trie par octets UTF-8,

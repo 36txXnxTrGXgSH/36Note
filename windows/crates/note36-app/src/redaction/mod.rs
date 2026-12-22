@@ -16,13 +16,16 @@
 //! Tableaux (grille, saisie par cellule, menu contextuel) : voir [`tableau`] (FR-036).
 
 pub mod barre;
+mod centrage;
 mod edition;
 mod hors_rapide;
 mod html;
 mod image_page;
 mod image_vue;
+mod images_cellules;
 mod liens;
 pub(crate) mod menu_contextuel;
+mod menu_image;
 pub(crate) mod menu_styles;
 mod mesures;
 mod mise_en_forme;
@@ -63,7 +66,7 @@ pub use page::{
     ChoixSuppression, DemandeEcriture, DemandeImage, EditeurPage, EtatPage, InsertionImages, Recreation,
 };
 #[cfg(test)]
-pub use page::{PressePapiers, simuler_presse_papiers};
+pub use page::{PressePapiers, simuler_fichiers_choisis, simuler_presse_papiers};
 
 use crate::images::{Etat, Images, Proprietaire, Zone, lire_et_decoder, taille_affichee};
 use crate::mode::Mode;
@@ -169,6 +172,21 @@ fn curseur_galley(colonne: usize) -> CCursor {
     }
 }
 
+/// Galeries d'une ligne (texte et second passage du gras), le texte centré verticalement dans
+/// ses rangées (FR-140).
+fn mettre_en_galeries(
+    ui: &Ui,
+    job: egui::text::LayoutJob,
+    gras: Option<egui::text::LayoutJob>,
+) -> (Arc<Galley>, Option<Arc<Galley>>) {
+    let (galley, gras) = ui.fonts(|f| (f.layout_job(job), gras.map(|j| f.layout_job(j))));
+    let ctx = ui.ctx();
+    (
+        centrage::centree(ctx, galley),
+        gras.map(|g| centrage::centree(ctx, g)),
+    )
+}
+
 /// Une ligne mise en page pour l'image en cours.
 struct Affichee {
     galley: Arc<Galley>,
@@ -182,6 +200,18 @@ struct Affichee {
     /// Menu « Styles » (FR-139) : fonds du code, bande d'un bloc de code, chapeau.
     decor: styles_texte::Decor,
 }
+
+/// Clé des grilles des tableaux : génération du document, largeur du texte, zoom, mesures des
+/// cellules, pixels par point et cellule à images en saisie (sa bande de texte, FR-141).
+type CleGrilles = (
+    u64,
+    Option<u32>,
+    u32,
+    u32,
+    u32,
+    u32,
+    Option<(usize, usize, usize)>,
+);
 
 /// La zone de rédaction : état d'édition et mesures en cache.
 pub struct Redaction {
@@ -226,7 +256,7 @@ pub struct Redaction {
     /// Lignes des tableaux, leurs grilles et la clé de ces grilles (FR-036).
     lignes_tableaux: Vec<usize>,
     grilles: HashMap<usize, tableau::Grille>,
-    cle_grilles: Option<(u64, Option<u32>, u32, u32, u32)>,
+    cle_grilles: Option<CleGrilles>,
     /// Avance d'un caractère et hauteur d'une ligne de texte dans une cellule (13 px à 100 %).
     mesures_cellule: tableau::MesuresCellule,
     /// Cellule en cours de saisie.
@@ -249,7 +279,19 @@ pub struct Redaction {
     /// contextuel, image choisie et glisser en cours (taille, déplacement, FR-126), geste à finir
     /// par la page, et focus de la zone à la dernière image.
     rects_images: HashMap<usize, Rect>,
+    /// Image du menu clic droit ouvert (FR-146) et clic droit sur une image à ouvrir à la fin de
+    /// l'image egui (ligne, pointeur).
     menu_image: Option<usize>,
+    menu_image_demande: Option<(usize, Pos2)>,
+    /// Images des cellules (FR-141) : image choisie, glisser d'une poignée, menu clic droit à
+    /// ouvrir, coin de chaque tableau peint (écran), cellule visée par « Coller l'image » du menu
+    /// du tableau, focus du champ de la cellule en saisie.
+    image_cellule: Option<images_cellules::ImageCellule>,
+    geste_cellule: Option<images_cellules::GesteCellule>,
+    menu_cellule_demande: Option<(images_cellules::ImageCellule, Pos2)>,
+    coins_tableaux: HashMap<usize, Pos2>,
+    collage_cellule: Option<(usize, usize, usize)>,
+    focus_cellule: bool,
     gestes_image: image_vue::GestesImage,
     action_image: Option<image_vue::ActionImage>,
     focus_zone: bool,
@@ -409,6 +451,13 @@ impl Redaction {
             largeur_tableaux: None,
             rects_images: HashMap::new(),
             menu_image: None,
+            menu_image_demande: None,
+            image_cellule: None,
+            geste_cellule: None,
+            menu_cellule_demande: None,
+            coins_tableaux: HashMap::new(),
+            collage_cellule: None,
+            focus_cellule: false,
             gestes_image: image_vue::GestesImage::default(),
             action_image: None,
             focus_zone: false,
@@ -539,7 +588,7 @@ impl Redaction {
         if self.page.is_some() {
             let largeur = largeur.unwrap_or(vue_page::LARGEUR_TEXTE_MAX);
             let mise = vue_page::mettre_en_forme_page(vue.as_ref(), theme, largeur, self.zoom);
-            let (galley, gras) = ui.fonts(|f| (f.layout_job(mise.job), mise.gras.map(|j| f.layout_job(j))));
+            let (galley, gras) = mettre_en_galeries(ui, mise.job, mise.gras);
             return Arc::new(Affichee {
                 galley,
                 gras,
@@ -567,7 +616,7 @@ impl Redaction {
             );
         }
         let mise = mise_en_forme::mettre_en_forme(vue.as_ref(), theme, largeur, self.avance, self.gabarit());
-        let (galley, gras) = ui.fonts(|f| (f.layout_job(mise.job), mise.gras.map(|j| f.layout_job(j))));
+        let (galley, gras) = mettre_en_galeries(ui, mise.job, mise.gras);
         Arc::new(Affichee {
             galley,
             gras,
@@ -677,6 +726,8 @@ impl Redaction {
             self.zoom.to_bits(),
             self.mesures_cellule.avance.to_bits(),
             self.mesures_cellule.interligne.to_bits(),
+            self.pixels_par_point().to_bits(),
+            self.saisie_a_images(),
         );
         // En page, les colonnes gardent leur largeur naturelle : un tableau plus large que la
         // page défile seul (FR-061).
@@ -687,7 +738,18 @@ impl Redaction {
             let rangee = tableau::gabarit_cellule(self.polices, self.zoom).hauteur();
             for &n in &self.lignes_tableaux {
                 if let Some(t) = self.edition.tableau(n) {
-                    let grille = tableau::Grille::de(t, self.mesures_cellule, self.zoom, rangee, largeur_max);
+                    let grille = tableau::Grille::avec_images(
+                        t,
+                        self.mesures_cellule,
+                        self.zoom,
+                        rangee,
+                        largeur_max,
+                        self.pixels_par_point(),
+                        self.cellule
+                            .as_ref()
+                            .filter(|cel| cel.ligne == n)
+                            .map(|cel| (cel.l, cel.c)),
+                    );
                     self.grilles.insert(n, grille);
                 }
             }
@@ -708,6 +770,14 @@ impl Redaction {
                 *h = reservee;
             }
         }
+    }
+
+    /// Cellule en saisie (ligne du tableau, ligne, colonne) si elle a des images : sa bande de
+    /// texte n'existe qu'en saisie quand elle est vide (FR-141), les grilles en dépendent.
+    fn saisie_a_images(&self) -> Option<(usize, usize, usize)> {
+        let cel = self.cellule.as_ref()?;
+        let t = self.edition.tableau(cel.ligne)?;
+        (!t.images_a(cel.l, cel.c).is_empty()).then_some((cel.ligne, cel.l, cel.c))
     }
 
     /// Décalage vertical de la grille dans sa première rangée (l'en-tête face au numéro).
@@ -1026,6 +1096,10 @@ impl Redaction {
             pixels_par_point: ui.ctx().pixels_per_point(),
         };
         self.gestes_image.pixels_par_point = zone.pixels_par_point;
+        // « Ajuster à la largeur » (menu de l'image, FR-146) : le texte visible.
+        self.gestes_image.largeur_visible = largeur_texte
+            .unwrap_or(ui.available_width() - marge - INTERIEUR_GAUCHE - INTERIEUR_DROITE - barre)
+            .max(1.0);
         self.largeur_images = 0.0;
         if let Some(n) = &note {
             self.placer_images(n.images, &zone);
@@ -1074,10 +1148,17 @@ impl Redaction {
     fn etat_barre(&self) -> barre::EtatBarre {
         let e = &self.edition;
         let possible = e.mise_en_forme_possible();
+        let portion = possible.then(|| e.portion_courante()).flatten();
         barre::EtatBarre {
             gras: possible && e.porte(Attribut::Gras),
             italique: possible && e.porte(Attribut::Italique),
+            souligne: possible && e.porte(Attribut::Souligne),
             barre: possible && e.porte(Attribut::Barre),
+            exposant: possible && e.porte(Attribut::Exposant),
+            indice: possible && e.porte(Attribut::Indice),
+            couleur: portion.as_ref().and_then(|p| p.color_index),
+            surligneur: portion.as_ref().and_then(|p| p.highlight),
+            effacer: e.effacement_possible(),
             liste: possible && e.en_liste(),
             titre: e.niveau_titre(),
             tableau: possible,
@@ -1095,9 +1176,30 @@ impl Redaction {
         use barre::Action as A;
         let mise_en_forme = matches!(
             action,
-            A::Titre(_) | A::Puces | A::Basculer(_) | A::Lien | A::Tableau | A::Style(_)
+            A::Titre(_) | A::Puces | A::Basculer(_) | A::Lien | A::Style(_)
         );
         self.edition.titre_simple = self.titre_en_gras;
+        // Couleur, surligneur, effacement et grille des tableaux de la barre des notes rapides
+        // (FR-142, FR-143) : ceux du ruban, mêmes règles (cellules visées, une étape).
+        let du_ruban = match action {
+            A::Couleur(c) => Some(ruban::ActionRuban::Couleur(c)),
+            A::Surligneur(s) => Some(ruban::ActionRuban::Surligneur(s)),
+            A::EffacerMiseEnForme => Some(ruban::ActionRuban::EffacerMiseEnForme),
+            A::TableauDe {
+                lignes,
+                colonnes,
+                entete,
+            } => Some(ruban::ActionRuban::Tableau {
+                lignes,
+                colonnes,
+                entete,
+            }),
+            _ => None,
+        };
+        if let Some(r) = du_ruban {
+            self.agir_ruban(ctx, r, maintenant);
+            return;
+        }
         // Cellules choisies ou en saisie (vue complète) : la mise en forme va aux cellules.
         if let A::Basculer(a) = action
             && self.styler_cellules_visees(&note36_core::copie_tableau::StyleCellules::Basculer(a))
@@ -1159,10 +1261,8 @@ impl Redaction {
                 self.edition.basculer(attribut);
             }
             barre::Action::Lien => self.lien = Some((String::new(), true)),
-            barre::Action::Tableau => {
-                let n = self.edition.inserer_tableau();
-                self.ouvrir_cellule(n, 0, 0);
-            }
+            // Passées au ruban plus haut.
+            A::TableauDe { .. } | A::Couleur(_) | A::Surligneur(_) | A::EffacerMiseEnForme => return,
         }
         // Une mise en forme = une étape d'annulation.
         self.edition
@@ -1616,9 +1716,12 @@ impl Redaction {
         let x_texte = cadre.marge + INTERIEUR_GAUCHE;
 
         self.souris_tableaux(ui, &reponse, &plan, origine, x_texte);
-        if !self.appui_tableau {
+        if self.appui_tableau {
+            liens::poser_survol(ui.ctx(), cadre.id, None);
+        } else {
             self.souris(ui, &reponse, &plan, &galleys, theme, origine, visible, cadre);
         }
+        let lien_survole = liens::survol(ui.ctx(), cadre.id);
 
         let peintre = ui.painter_at(visible);
         peintre.rect_filled(visible, 0.0, theme.fond_edition);
@@ -1661,6 +1764,7 @@ impl Redaction {
         let surlignage = theme.accent.gamma_multiply(0.35);
         let mut barre = None;
         self.rects_images.clear();
+        self.coins_tableaux.clear();
         for n in premiere..=derniere {
             let Some(ligne) = galleys.get(&n) else { continue };
             let debut_ligne = pos2(origine.x + x_texte, origine.y + plan.haut(n));
@@ -1706,6 +1810,14 @@ impl Redaction {
                     peintre.clone()
                 };
                 self.peindre_tableau(ui, &peintre_tableau, n, coin, &grille, theme, visible, &selection);
+                // Images des cellules (FR-141), coupées au cadre d'un tableau large.
+                self.coins_tableaux.insert(n, coin);
+                let coupe = if self.tableau_large(&grille) {
+                    cadre_tableau
+                } else {
+                    visible
+                };
+                self.peindre_images_cellules(ui, note.as_deref_mut(), n, coin, &grille, theme, coupe);
                 self.barre_tableau(ui, n, &grille, debut_ligne.x, haut + grille.hauteur(), theme);
                 continue;
             }
@@ -1738,13 +1850,13 @@ impl Redaction {
                     ),
                     None => (self.hauteur() / 2.0, rendu::police(self.gabarit())),
                 };
-                peintre.text(
-                    debut_ligne + vec2(0.0, milieu),
-                    Align2::LEFT_CENTER,
-                    marque,
-                    police,
-                    theme.texte,
-                );
+                // Sur la ligne de base du texte (FR-140) ; ligne vide : au milieu de la rangée.
+                let puce = peintre.layout_no_wrap(marque.clone(), police, theme.texte);
+                let y = match (centrage::ligne_de_base(galley), centrage::ligne_de_base(&puce)) {
+                    (Some(base), Some(base_puce)) => base - base_puce,
+                    _ => milieu - puce.size().y / 2.0,
+                };
+                peintre.galley(debut_ligne + vec2(0.0, y), puce, theme.texte);
             }
             for &(a, b) in surlignees.iter().filter(|(a, _)| a.ligne == n) {
                 peindre_plage(&peintre, galley, coin, a.colonne, b.colonne, false, surlignage);
@@ -1768,6 +1880,9 @@ impl Redaction {
                     gras.clone(),
                     theme.texte,
                 );
+            }
+            if let Some((_, colonnes)) = lien_survole.as_ref().filter(|(l, _)| *l == n) {
+                liens::souligner(&peintre, galley, coin, colonnes.clone(), theme.lien);
             }
             if n == curseur.ligne {
                 let colonne = if self.edition.est_atomique(n) {
@@ -1853,7 +1968,7 @@ impl Redaction {
 
         if cadre.numeros {
             self.peindre_marge(
-                &peintre, &plan, premiere, derniere, origine, visible, theme, cadre,
+                &peintre, &plan, premiere, derniere, &galleys, origine, visible, theme, cadre,
             );
         }
         self.peindre_avis(ui, &peintre, visible, theme);
@@ -1947,15 +2062,24 @@ impl Redaction {
                 return;
             }
             let grille = ui.input_mut(|i| {
-                let k = i
-                    .events
-                    .iter()
-                    .position(|e| matches!(e, Event::Paste(t) if t.contains('\t')))?;
+                let k = i.events.iter().position(|e| {
+                    matches!(e, Event::Paste(t)
+                            if t.contains('\t') || tableau_page::copie_avec_images(t))
+                })?;
                 match i.events.remove(k) {
                     Event::Paste(t) => Some(t),
                     _ => None,
                 }
             });
+            // Cellules copiées ici avec leurs images (D-064) : collées depuis cette cellule par
+            // le propriétaire, qui en copie d'abord les fichiers.
+            if let Some(texte) = &grille
+                && self.page.is_some()
+                && self.coller_copie_avec_images(ui, cel.ligne, cel.l, cel.c, texte)
+            {
+                self.cellule = None;
+                return;
+            }
             if let Some(texte) = grille {
                 self.coller_dans_tableau(ui, cel.ligne, cel.l, cel.c, &texte);
                 self.edition.enregistrer(Self::millisecondes(ui), false);
@@ -1979,7 +2103,10 @@ impl Redaction {
                 }
             });
         }
-        let rect = grille.cellule(cel.l, cel.c).translate(coin.to_vec2()).shrink(1.0);
+        let rect = grille
+            .bande_texte(cel.l, cel.c)
+            .translate(coin.to_vec2())
+            .shrink(1.0);
         let largeur_texte = grille.largeur_texte(cel.c);
         ui.painter().rect_filled(rect, 0.0, theme.fond_edition);
         let mut texte = stocke.clone();
@@ -2011,6 +2138,8 @@ impl Redaction {
                 .text_color(theme.texte)
                 .layouter(&mut mise_en_page),
         );
+        // Ctrl+V d'une image dans la cellule en saisie (FR-141) : le champ a le focus.
+        self.focus_cellule = reponse.has_focus() || cel.focus;
         if cel.focus {
             reponse.request_focus();
             cel.focus = false;
@@ -2087,6 +2216,10 @@ impl Redaction {
         if !ui.input(|i| i.pointer.any_down()) {
             self.appui_tableau = false;
         }
+        // Images des cellules (FR-141) : choix, poignées, clic droit.
+        if self.souris_images_cellules(ui, reponse) {
+            return;
+        }
         let appui = ui.input(|i| i.pointer.primary_pressed()) && appui_sur(reponse);
         if appui && let Some(p) = reponse.interact_pointer_pos() {
             match self.cellule_au_point_local(plan, p - origine, x_texte) {
@@ -2138,6 +2271,14 @@ impl Redaction {
                 .on_disabled_hover_text(raison)
                 .clicked()
         };
+        // Image du presse-papiers dans cette cellule (FR-141), prise par le propriétaire.
+        if ui.button(images_cellules::COLLER_IMAGE).clicked() {
+            self.collage_cellule = Some((n, l, c));
+            self.demander_collage_image();
+            ui.close();
+            return;
+        }
+        ui.separator();
         if entree(
             ui,
             "Insérer une ligne au-dessus",
@@ -2332,6 +2473,7 @@ impl Redaction {
         plan: &Plan,
         premiere: usize,
         derniere: usize,
+        galleys: &HashMap<usize, Arc<Affichee>>,
         origine: Pos2,
         visible: Rect,
         theme: &Theme,
@@ -2356,14 +2498,16 @@ impl Redaction {
             } else {
                 theme.marge_texte
             };
-            peintre.text(
+            // Sur la ligne de base du texte de sa ligne (FR-140).
+            let numero = peintre.layout_no_wrap((n + 1).to_string(), cadre.police_numeros.clone(), couleur);
+            let base = self.ligne_de_base(peintre, n, galleys.get(&n).map(|a| &**a));
+            let base_numero = centrage::ligne_de_base(&numero).unwrap_or(numero.size().y / 2.0);
+            peintre.galley(
                 pos2(
-                    marge.max.x - MARGE_NUMEROS_BORD,
-                    origine.y + plan.haut(n) + self.milieu_numero(n),
+                    marge.max.x - MARGE_NUMEROS_BORD - numero.size().x,
+                    origine.y + plan.haut(n) + base - base_numero,
                 ),
-                Align2::RIGHT_CENTER,
-                (n + 1).to_string(),
-                cadre.police_numeros.clone(),
+                numero,
                 couleur,
             );
         }
@@ -2405,10 +2549,13 @@ impl Redaction {
         let dans_marge = |p: Pos2| cadre.numeros && p.x < visible.min.x + cadre.marge;
         let x_texte = cadre.marge + INTERIEUR_GAUCHE;
         let ctrl = ui.input(|i| i.modifiers.command && !i.modifiers.alt);
+        let mut survole = None;
         if let Some(p) = reponse.hover_pos() {
             let lien = (!dans_marge(p))
-                .then(|| self.lien_au_point(ui, plan, galleys, theme, p - origine, x_texte))
+                .then(|| self.lien_sous_le_point(ui, plan, galleys, theme, p - origine, x_texte))
                 .flatten();
+            // Souligné au survol seulement (FR-144).
+            survole = lien.as_ref().map(|(n, l)| (*n, l.colonnes.clone()));
             let icone = match (dans_marge(p), &lien) {
                 (true, _) => CursorIcon::Default,
                 (false, Some(_)) if ctrl => CursorIcon::PointingHand,
@@ -2421,6 +2568,7 @@ impl Redaction {
                 });
             }
         }
+        liens::poser_survol(ui.ctx(), cadre.id, survole);
         let Some(pointeur) = reponse.interact_pointer_pos() else {
             return;
         };
@@ -2518,6 +2666,20 @@ impl Redaction {
         point: Vec2,
         x_texte: f32,
     ) -> Option<String> {
+        self.lien_sous_le_point(ui, plan, galleys, theme, point, x_texte)
+            .map(|(_, l)| l.adresse())
+    }
+
+    /// Lien sous un point (coordonnées du contenu) et sa ligne, s'il y en a un.
+    fn lien_sous_le_point(
+        &self,
+        ui: &Ui,
+        plan: &Plan,
+        galleys: &HashMap<usize, Arc<Affichee>>,
+        theme: &Theme,
+        point: Vec2,
+        x_texte: f32,
+    ) -> Option<(usize, liens::Lien)> {
         let ligne = plan.ligne_a(point.y);
         let affichee = match galleys.get(&ligne) {
             Some(g) => g.clone(),
@@ -2542,7 +2704,7 @@ impl Redaction {
         dedans
             .then(|| affichee.liens.iter().find(|l| l.colonnes.contains(&caractere)))
             .flatten()
-            .map(liens::Lien::adresse)
+            .map(|l| (ligne, l.clone()))
     }
 
     /// Une rangée plus haut (`haut`) ou plus bas, en suivant les rangées affichées.
@@ -2636,10 +2798,12 @@ impl Redaction {
         page: usize,
         note: Option<&Note<'_>>,
     ) -> bool {
-        // Image choisie ou glisser d'image en cours (vue complète, FR-126).
-        if self.page.is_some()
-            && let Some(modifie) = self.touche_image(ui, evenement)
-        {
+        // Image de cellule choisie ou glisser de sa poignée (FR-141).
+        if let Some(modifie) = self.touche_image_cellule(ui, evenement, note) {
+            return modifie;
+        }
+        // Image choisie ou glisser d'image en cours (vue complète, FR-126 ; notes rapides, FR-145).
+        if let Some(modifie) = self.touche_image(ui, evenement) {
             return modifie;
         }
         // Cellules choisies (vue complète, FR-061) : flèches, copier / coller, Suppr, frappe.
@@ -2830,9 +2994,10 @@ impl Redaction {
                 ui.input(|i| i.time),
             ),
             Key::K if ctrl && !m.shift => self.agir(ui.ctx(), barre::Action::Lien, ui.input(|i| i.time)),
-            // Vue complète (FR-059, FR-060) : Souligné, Indice (Ctrl+= ; l'exposant, Ctrl+Maj+=,
-            // est pris avant le zoom), alignements de Word.
-            Key::U if ctrl && !m.shift && self.page.is_some() => self.agir(
+            // Souligné (Ctrl+U, aussi en note rapide depuis FR-143) ; vue complète (FR-059,
+            // FR-060) : Indice (Ctrl+= ; l'exposant, Ctrl+Maj+=, est pris avant le zoom),
+            // alignements de Word.
+            Key::U if ctrl && !m.shift => self.agir(
                 ui.ctx(),
                 barre::Action::Basculer(Attribut::Souligne),
                 ui.input(|i| i.time),
@@ -2976,7 +3141,11 @@ fn peindre_plage(
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_barre_rapide;
+#[cfg(test)]
 mod tests_caracteres;
+#[cfg(test)]
+mod tests_centrage;
 #[cfg(test)]
 mod tests_saisie;
 #[cfg(test)]

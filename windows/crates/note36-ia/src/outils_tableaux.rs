@@ -259,7 +259,8 @@ pub(crate) fn inserer_bloc(
 
 // ---------------------------------------------------------------- lire_tableau
 
-/// `lire_tableau {id, bloc?, index?}` → `{bloc, entete, lignes, misesEnForme}`.
+/// `lire_tableau {id, bloc?, index?}` → `{bloc, entete, lignes, misesEnForme, images}` ;
+/// `images` : nombre d'images par cellule « ligne:colonne » (FR-141), jamais leurs clés.
 pub struct LireTableau;
 
 impl Outil for LireTableau {
@@ -272,8 +273,9 @@ impl Outil for LireTableau {
     fn description(&self) -> &'static str {
         "Lit un tableau d'une note : par l'id de son bloc (« bloc »), ou le n-ième tableau de la \
          note (« index », compté depuis 1, 1 par défaut). Rend l'id du bloc, l'en-tête, les lignes \
-         et les mises en forme des cellules (clés \"ligne:colonne\", positions en unités UTF-16). \
-         Impossible pour une note protégée."
+         les mises en forme des cellules (clés \"ligne:colonne\", positions en unités UTF-16) et \
+         le nombre d'images des cellules qui en ont (« images », mêmes clés). Impossible pour une \
+         note protégée."
     }
     fn schema(&self) -> Value {
         json!({
@@ -340,6 +342,11 @@ pub(crate) fn rendre_tableau(
         "entete": table.header_row,
         "lignes": table.rows,
         "misesEnForme": serde_json::to_value(&table.cell_spans).map_err(interne)?,
+        "images": table
+            .cell_images
+            .iter()
+            .map(|(cle, liste)| (cle.clone(), json!(liste.len())))
+            .collect::<serde_json::Map<_, _>>(),
     })))
 }
 

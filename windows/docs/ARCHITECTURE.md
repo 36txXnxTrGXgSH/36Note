@@ -444,8 +444,22 @@ note36-installeur (binaire 36note-installeur, publié 36Note-Setup-<version>.exe
   fixe d'egui, licence MIT + Bitstream Vera) avec gras et italique synthétiques — jamais un
   mélange, les chasses diffèrent. Le choix est rangé dans le contexte egui
   (`polices::courantes`), donc valable pour toute zone de rédaction. 14 px ; rangées de **22 px**
-  avec les deux polices (`TextFormat::line_height`, glyphes centrés) ; numéros en 12 px. L'avance d'un caractère est mesurée sur une mise en page
+  avec les deux polices (`TextFormat::line_height`, glyphes centrés par `centrage`, FR-140) ; numéros en 12 px. L'avance d'un caractère est mesurée sur une mise en page
   réelle (`rendu::avance`), `glyph_width` ignorant l'arrondi au pixel.
+- `centrage.rs` (FR-140) : egui 0.32 pose le haut de la police en haut de la boîte de
+  `line_height` (tout l'espace en plus tombait sous le texte ; `valign` ne répartit que l'écart
+  entre boîtes d'une même rangée). `centrage::centrer`, appliqué à chaque galerie de ligne (texte
+  et second passage du gras, notes rapides et page), descend après coup les glyphes de chaque
+  rangée (positions et quadrilatères du maillage, au pixel physique) pour centrer la boîte de
+  ses polices ; texte tout centré (notes rapides) d'abord posé sur une seule ligne de base
+  (« Petit »). Rangées, abscisses et fonds inchangés (clic, sélection, curseur) ; souligné
+  remonté au bas de la boîte des polices (un seul niveau par rangée, émoji compris), barré au
+  milieu du texte. La galerie d'egui (partagée avec son cache) n'est jamais modifiée : la copie
+  centrée est gardée par adresse tant qu'elle sert (`centrage::centree`, cache de la mémoire
+  d'egui), donc pas de recopie à chaque image ni de nouvel examen par les polices de secours. Numéros de la marge et puces posés sur la ligne de base de la première rangée
+  (`centrage::ligne_de_base` ; un glyphe sous 80 % de la plus grande hauteur de police de la
+  rangée — un indice — n'y compte pas, « Petit » et la chasse fixe si). Tests : `tests_centrage.rs` (galeries peintes, zooms 50–300 %,
+  écran à 219 %, Hack, chapeau, japonais, page ; captures avec `NOTE36_APERCUS`).
 - `mesures.rs` : constantes de la maquette (barre d'état 22 px, texte 14/22, numéros 12, marge
   ≥ 40 px élargie dès 4 chiffres, intérieur 12 px à gauche et 6 px en haut) ; le test vérifie
   aussi la barre de titre (32, `barre_titre`) et la barre d'outils (28, `barre_outils_rapide`).
@@ -473,8 +487,9 @@ note36-installeur (binaire 36note-installeur, publié 36Note-Setup-<version>.exe
   liens ; pour chaque morceau, les portions qui le couvrent s'appliquent dans l'ordre de la liste,
   la dernière l'emportant pour ce qu'elle fixe (`SpanStyle.merge`). Couleur = palette des 29 ;
   surligneur = palette à 85 %, texte `theme::TEXTE_SURLIGNE` (#1B1D21) s'il n'a pas de couleur ;
-  souligné, barré. Taille fixe en mode rapide : `sizeStep`, `taillePt`, exposant / indice et
-  alignement sont conservés mais rendus en 14 / 22 ; un titre T1–T3 (bloc tout en gras) est gras.
+  souligné, barré. Exposant / indice à 70 % sur la même rangée (exposant en haut, indice en bas,
+  `DESCENTE_INDICE`, FR-143). Taille fixe en mode rapide : `sizeStep`, `taillePt` et alignement
+  sont conservés mais rendus en 14 / 22 ; un titre T1–T3 (bloc tout en gras) est gras.
   Avec Consolas, vrais styles ; avec Hack (repli), **gras et italique synthétiques** : italique = inclinaison
   d'egui (`TextFormat::italics`), gras = second passage du texte gras décalé de 0,6 px (les autres
   morceaux y sont transparents ; même chasse, donc mêmes retours à la ligne).
@@ -483,17 +498,20 @@ note36-installeur (binaire 36note-installeur, publié 36Note-Setup-<version>.exe
   clics en tiennent compte.
 - `liens.rs` : motif de `ui/common/LinkText.kt` (http(s), www., courriel, téléphone strict de la
   1.13) déroulé à la main (pas de crate d'expressions régulières), même ordre d'essai qu'un moteur
-  à retour arrière ; `\w` comprend les lettres accentuées (moteur ICU d'Android). Liens soulignés
-  en couleur `lien` ; infobulle « Ctrl+clic pour ouvrir » ; Ctrl+clic → `Context::open_url`
+  à retour arrière ; `\w` comprend les lettres accentuées (moteur ICU d'Android). Liens en couleur
+  `lien`, **sans soulignement** (FR-144) : un trait de 1 px sous la boîte des polices de la
+  rangée seulement au survol (`liens::poser_survol` / `survol` / `souligner`, peint après le
+  texte, notes rapides et pages) ou si l'utilisateur l'a souligné ; copiés en HTML, ils ne sont
+  plus soulignés ; infobulle « Ctrl+clic pour ouvrir » ; Ctrl+clic → `Context::open_url`
   (`normalizeLink` : `https://`, `mailto:`, `tel:`), ouvert par le système (`webbrowser`
   d'egui-winit) : l'application ne se connecte à rien.
-- **Vue complète en mode rapide (FR-038)** — rien ne se perd : couleurs, surligneur, souligné
-  affichés (FR-033) ; tailles, exposant / indice, alignement, cellules, images et blocs inconnus
+- **Vue complète en mode rapide (FR-038)** — rien ne se perd : couleurs, surligneur, souligné,
+  exposant / indice affichés (FR-033, FR-143) ; tailles, alignement, cellules, images et blocs inconnus
   gardés tels quels (test `document_android_sans_perte_apres_une_saisie` sur le document des
   vecteurs : autres blocs identiques en JSON, seules les bornes des portions recalées).
-  `hors_rapide.rs` dit si une note porte une mise en forme non proposée ici (couleur,
-  surligneur, souligné, `sizeStep`, `taillePt` hors titre, exposant / indice, alignement, cellules
-  mises en forme, légende d'une image, bloc inconnu ; une image seule n'en est plus depuis
+  `hors_rapide.rs` dit si une note porte une mise en forme non proposée ici (`sizeStep` autre
+  que « Petit », `taillePt` hors titre, alignement, cellules mises en forme — couleur, surligneur,
+  souligné et exposant / indice n'en sont plus depuis FR-143 —, légende d'une image, bloc inconnu ; une image seule n'en est plus depuis
   FR-136) → bandeau de 22 px « Cette note contient des mises en forme
   de la vue complète. » + « Ouvrir dans la vue complète » (id de la note posé dans le contexte
   egui : `prendre_demande_vue_complete` fait basculer `app.rs` (FR-018), `note_pour_vue_complete`
@@ -513,9 +531,22 @@ note36-installeur (binaire 36note-installeur, publié 36Note-Setup-<version>.exe
 
 - **Barre de mise en forme (FR-034)** — `barre.rs`, appelé par `barre_outils_rapide` dans le
   panneau de 28 px : menus Fichier / Modifier / Affichage grisés (« Bientôt disponible »,
-  FR-035), « Niveau de titre » (Titre 1 à 3, Texte), Liste à puces, Gras « G », Italique « I »,
-  Barré « S », Lien, Tableau (FR-036), puis à droite la pastille « Pas de synchronisation »
-  (jusqu'en M4) et ⚙. La barre est dessinée avant la zone et ne touche pas au document : la zone
+  FR-035), « Niveau de titre » (Titre 1 à 3, Texte), Liste à puces, puis **les boutons de police
+  du ruban** (FR-143, mêmes icônes `ruban::bouton_icone` en 24 × 22, mêmes palettes
+  `ruban::palette` / `teinte`) : Gras « G », Italique « I », Souligné « S », Barré « ab »,
+  Exposant, Indice (sans raccourci ici : Ctrl+= zoome), Couleur du texte (A + palette,
+  « Automatique »), Surligneur (+ palette, « Aucun »), Effacer la mise en forme (A₀) ; Lien,
+  Tableau (**grille 10 × 10 du ruban**, `ruban::grille`, FR-142 : survol, clic, flèches + Entrée,
+  case « Ligne d'en-tête »), Styles (D-061), puis à droite la pastille « Pas de synchronisation »
+  (jusqu'en M4) et ⚙. **Fenêtre étroite** (revue de FR-143) : le texte de la synchro passe
+  d'abord en infobulle, puis les éléments de la fin qui ne tiennent plus (`barre::Element`,
+  largeurs calculées avant le dessin, `repartir`) passent, dans l'ordre, dans le menu « » »
+  posé en fin de barre : mêmes actions (une étape chacune), raccourcis montrés, Couleur,
+  Surligneur, Tableau (grille, case « Ligne d'en-tête », clavier), Styles et Niveau de titre en
+  sous-menus (`ruban::contenu_palette`, `ruban::contenu_grille`, `menu_styles::liste`) ; le
+  menu défile au lieu de remonter sur la barre. Rien n'est jamais coupé (testé à 400, 600, 760
+  et 1200 points, à 100 % et 219 %). Couleur, surligneur, effacement et tableau passent par
+  les actions du ruban (`agir_ruban`) : une étape d'annulation chacune. La barre est dessinée avant la zone et ne touche pas au document : la zone
   affichée publie son état (`EtatBarre`, image courante) dans le contexte egui, la barre dépose
   l'action cliquée que la zone prend et applique dans la même image ; sans zone affichée (note
   verrouillée, aucun onglet) tout est grisé. Boutons enfoncés selon `entierementEn`.
@@ -531,7 +562,7 @@ note36-installeur (binaire 36note-installeur, publié 36Note-Setup-<version>.exe
   visé ; Lien reste permis (`EtatBarre::lien`) ; le gras du titre (D-030) n'est qu'un rendu.
   Copie (FR-038) : une sélection étendue vers le bas jusqu'à une ligne atomique la prend en
   entier (le curseur passe au début de la ligne suivante ; dernière ligne : prise aussi).
-  Raccourcis : Ctrl+B, Ctrl+I, Ctrl+K, Ctrl+Maj+X (qui arrive en
+  Raccourcis : Ctrl+B, Ctrl+I, Ctrl+U, Ctrl+K, Ctrl+Maj+X (qui arrive en
   `Event::Cut` : egui-winit prend tout Ctrl+X pour couper ; Maj tenue → Barré).
 
 - **Annuler / rétablir (FR-041)** — `note36-core::historique` (portage d'`EditorHistory.kt`,
@@ -742,11 +773,9 @@ note36-installeur (binaire 36note-installeur, publié 36Note-Setup-<version>.exe
   vide après le bloc du curseur, paragraphe vide ajouté au besoin, une étape d'annulation ;
   rotation : dimensions, type, version mis à jour). Le bloc n'est posé qu'après l'écriture du
   fichier ; `non_ecrite` attend les images ; bandeau « Image : … » 6 s en cas d'échec ;
-  `poser_images_sur_place` pour un propriétaire sans fil. `image_vue.rs` (page) : menu
-  contextuel du widget de l'image (Copier l'image, Enregistrer l'image sous… en octets
-  déchiffrés, Pivoter à gauche / à droite, Aligner à gauche / Centrer / Aligner à droite via
-  `Edition::aligner`, Taille de l'image, Supprimer l'image) ; taille et déplacement à la souris :
-  FR-126 ci-dessous ; `largeurTelephone` jamais touchée. `Edition::inserer_image`, `modifier_image`,
+  `poser_images_sur_place` pour un propriétaire sans fil. `image_vue.rs` : gestes de l'image (les
+  deux modes depuis FR-145), menu clic droit : FR-146 ci-dessous ; taille et déplacement à la
+  souris : FR-126 ci-dessous ; `largeurTelephone` jamais touchée. `Edition::inserer_image`, `modifier_image`,
   `supprimer_image`, `ligne_de_l_image`. Dépendances : fonctionnalités `bmp` d'`image` et
   `image-data` d'arboard (déjà compilées par egui-winit, verrou inchangé).
   FR-117 : budget **total** de 1,5 Gio (`memoire_preparation` : fichier lu gardé, décodage
@@ -810,9 +839,9 @@ note36-installeur (binaire 36note-installeur, publié 36Note-Setup-<version>.exe
   bouton droit) ou par Maj+F10 (au curseur) ; `Popup` d'egui de genre menu, id `zone.with("menu-texte")`,
   ancré par `PopupAnchor::Position` (la cible — lien, image — est gardée dans le contexte egui
   à l'ouverture) ; Échap et un clic ailleurs le ferment ; tant qu'il est ouvert, la frappe ne
-  va pas au texte. Une cellule de tableau (FR-036) et une image de page (FR-064) gardent leur
-  menu. La touche Menu du clavier n'arrive pas à egui (egui-winit 0.32 ne traduit pas
-  `NamedKey::ContextMenu`) : Maj+F10 la remplace (D-063). Les actions déjà connues passent par `Redaction::agir` ; les
+  va pas au texte. Une cellule de tableau (FR-036) garde son menu. La touche Menu du clavier n'arrive pas à egui (egui-winit 0.32 ne traduit pas
+  `NamedKey::ContextMenu`) : Maj+F10 la remplace (D-063). « Effacer la mise en forme » (FR-143,
+  libellé `ruban::LIBELLE_EFFACER`) suit le bouton A₀. Les actions déjà connues passent par `Redaction::agir` ; les
   nouvelles (`redaction/edition/operations.rs`, textes purs dans `edition/textes.rs`) : casse
   caractère par caractère, seulement à longueur UTF-16 égale (les portions restent exactes) ;
   tri en ordre français (`tableaux::comparer_francais`, nombres selon leur valeur), doublons, lignes vides, inversion :
@@ -826,6 +855,64 @@ note36-installeur (binaire 36note-installeur, publié 36Note-Setup-<version>.exe
   étape d'annulation. « Rechercher dans toutes les notes » dépose sa requête dans le contexte
   egui (`menu_contextuel::prendre_recherche_partout`), prise par la liste ▾ (`onglets::session`)
   ou la recherche globale (`vue_complete::organisation`).
+
+- **Menu clic droit d'une image (FR-146, `redaction/menu_image.rs`)** — le même dans les notes
+  rapides et les pages, dans le `Popup` du menu du texte (FR-137) : clic droit sur l'image (son
+  corps, `gestes_sur_l_image`, la choisit et dépose `menu_image_demande`, ouvert par
+  `menu_contextuel` à la fin de l'image egui) ou Maj+F10 le curseur sur sa ligne (l'image est
+  choisie). `Cible.image` présent → `menu_image::afficher` (`EtatImage` → `ChoixImage`,
+  `Redaction::appliquer_choix_image`) au lieu du menu du texte ; `Redaction::menu_image` = image
+  du menu ouvert. Contenu : Couper l'image (copie comme image puis bloc retiré), Copier l'image,
+  Supprimer l'image · Enregistrer l'image sous… (note protégée : infobulle « en clair ») ·
+  Taille › Taille d'origine (100 %), Ajuster à la largeur (texte visible,
+  `GestesImage::largeur_visible`), 50 %, 200 % (de la taille d'origine, D-062), Agrandir,
+  Réduire, Taille automatique · Faire pivoter › à gauche, à droite (`ActionImage::Pivoter` :
+  même id, même clé, `version` + 1, comme `ImageStore.pivoter` ; tous les formats affichables
+  s'y prêtent — un GIF garde sa première image et repart en JPEG, comme Android) · Aligner › à
+  gauche, au centre, à droite (`Block.alignement`) · Monter / Descendre d'une ligne
+  (`Edition::deplacer_atomique`, jamais au-dessus du titre) · Remplacer l'image… (sélecteur
+  d'un fichier, `ActionImage::Remplacer` → `page/insertion.rs` : `Destination::Remplacer(id)`
+  portée par `TravailImage::Poser` ; une fois le fichier écrit, `Redaction::remplacer_image`
+  change la référence du bloc, qui garde id, alignement et légende ; image neuve à sa taille
+  d'origine ; l'ancien fichier reste, Ctrl+Z le rend) · pied « 1 920 × 1 080 pixels · PNG ·
+  245 Ko » (poids d'après la taille du fichier chiffré, `octets_d_apres_le_fichier`, lu à
+  l'ouverture). Chaque choix = une étape d'annulation ; disque et décodage par le propriétaire
+  (`InsertionImages::gestes`), entrées grisées sans lui (« Indisponible ici »). Glyphes et
+  typographie testés (D-052, FR-119).
+- **Images des cellules de tableau (FR-141, D-064, `redaction/images_cellules.rs`)** — modes
+  rapide et page. `tableau::Grille::avec_images` (pixels par point dans la clé du cache des
+  grilles) : `taille_image_cellule` (automatique = origine bornée à `IMAGE_AUTO_MAX` = 260 ×
+  zoom, sinon `largeurPc` × zoom), colonne élargie pour l'image, image réduite avec sa colonne
+  quand le tableau est réduit à la zone ; `Grille::images` (rectangles depuis le coin),
+  `bande_texte` (le texte d'une cellule à images est centré dans sa bande, en haut ; le champ de
+  saisie s'y pose ; **sans texte et hors saisie, pas de bande** : l'image part de la marge du
+  haut — la cellule en saisie à images entre dans la clé du cache, `CleGrilles`),
+  `image_au_point`. Peinture après la grille (`Images::peindre_a`, coupée au
+  cadre d'un tableau large) ; `coins_tableaux` garde le coin (écran) de chaque tableau peint
+  pour le pointeur. `souris_images_cellules` (avant `souris_tableaux`) : clic → image choisie
+  (cadre, poignées des coins ; la saisie de la cellule se ferme, le clavier va à la zone),
+  poignée tirée → `GesteCellule` (`largeur_tiree`, bornes de D-062, Échap abandonne) →
+  `largeurPc` au relâchement, une étape ; clic droit → `menu_cellule_demande` → `Cible.
+  image_cellule` → `menu_image::afficher` avec `EtatImage.cellule` (sans Ajuster, Aligner,
+  Monter / Descendre) → `appliquer_choix_image_cellule`. Clavier (`touche_image_cellule`, avant
+  `touche_image`) : Suppr / Retour arrière, Ctrl+C / Ctrl+X (`ActionImage::Copier` par le
+  propriétaire), Ctrl+Maj+→ / ←, Échap. Arrivée : `InsertionImages::sources` — Ctrl+V quand la
+  zone **ou le champ de la cellule** a le clavier, « Coller l'image » du menu du tableau
+  (`collage_cellule`), fichier déposé sur une cellule (`cellule_a_l_ecran`) →
+  `Destination::Cellule { bloc, l, c }` → `poser_image_cellule` (automatique, choisie, une
+  étape). Rotation et remplacement retrouvent l'image dans les cellules
+  (`Edition::image_de_cellule`, `suivre_fichier_image`, `remplacer_image_cellule`). **Copie
+  interne de cellules** (revue, comme Android 1.27) : `copier_cellules` met le texte tabulé et
+  le HTML (sans images) au presse-papiers et garde l'extrait à images dans `DERNIERE_COPIE`
+  (`tableau_page.rs`, `thread_local` du fil d'interface, mémoire seulement) ; un collage
+  (cellules choisies, ou grille collée dans une cellule en saisie) dont le texte est celui de
+  cette copie devient `ActionImage::CollerCellules` → `InsertionImages` : un
+  `TravailImage::Dupliquer` par image sur le fil d'écriture (`image_page::dupliquer` : nouveau
+  fichier, identifiant et clé neufs, octets tels quels), puis `coller_cellules_copiees`
+  (`copie_tableau::coller_tableau`) d'un coup, une étape ; sans fil d'écriture, texte et
+  portions seulement. Essais :
+  `onglets/images_rapides/tests.rs` (4, de bout en bout) et `page.rs`
+  (`coller_une_image_dans_une_cellule_choisie_de_la_page`).
 
 ### `note36-app::images` — décodage et affichage des images (FR-037) — référence Android : `data/Models.kt` (`ImageRef`), `data/ImageStore.kt`
 - `taille.rs` : `taille_affichee(largeurPc, origine, Zone)` d'après `ImageRef.width`/`height`,
@@ -942,10 +1029,21 @@ note36-installeur (binaire 36note-installeur, publié 36Note-Setup-<version>.exe
   note s'enregistre comme après une frappe. Onglet fermé ou reverrouillé entre-temps : rien
   n'est posé. `en_attente` de la session attend aussi les images. Note protégée : la clé de
   l'image n'est que dans le bloc, donc dans le contenu chiffré.
-- **Dans la zone** (`image_vue.rs`) : un clic sur l'image (lu sans widget, le clic droit reste
-  au menu de FR-137) sélectionne sa ligne, cadre d'accent ; Retour arrière, Suppr, Couper
-  (image seule) l'effacent en une étape (`Redaction::traiter` : les tableaux et blocs inconnus
-  restent protégés, FR-038) ; Ctrl+Z la rend. Ni poignées ni glisser en note rapide.
+- **Dans la zone** (`image_vue.rs`, FR-145) : **le même composant que la vue complète**
+  (`gestes_sur_l_image`, FR-126) — un clic choisit l'image (sa ligne est sélectionnée, cadre
+  d'accent et six poignées), tirer une poignée la redimensionne (proportions gardées, jusqu'à
+  4 × la taille d'origine ou la largeur du texte, D-062 ; aperçu en direct, `largeurPc` écrite
+  au relâchement en une étape ; Échap abandonne), double-clic = taille d'origine ↔
+  automatique, glisser le corps la déplace entre deux lignes, Ctrl+Maj+→ / ← et Alt+↑ / ↓
+  (`touche_image`, désormais dans les deux modes). Le titre (ligne 0, D-001) reste en tête :
+  `Edition::deplacer_atomique` et `montrer_deplacement` ne posent jamais une image avant lui
+  (`titre_simple`). Pendant un glisser, l'onglet n'écrit rien (`Contenu::echeance` attend la fin,
+  comme `EditeurPage::a_ecrire`). Une image plus large que la vue fait défiler la zone de côté
+  (`largeur_images`, FR-138). Retour arrière, Suppr, Couper (image seule) l'effacent en une
+  étape (`Redaction::traiter` : les tableaux et blocs inconnus restent protégés, FR-038) ;
+  Ctrl+Z la rend. Avant FR-145, le clic était lu sans widget et le clic droit sur l'image
+  n'ouvrait rien : le widget de l'image (`Images::afficher`, `Sense::click`) le prenait avant la
+  zone ; le corps de l'image (`Sense::click_and_drag`, posé par-dessus) le reçoit désormais.
 - Tests : `onglets/images_rapides/tests.rs` (presse-papiers simulé par
   `redaction::simuler_presse_papiers`, jamais le vrai).
 
@@ -1239,6 +1337,19 @@ note36-installeur (binaire 36note-installeur, publié 36Note-Setup-<version>.exe
   ligne et une colonne toujours gardées), `definir_portions_cellule`, `definir_cellule` (portions
   recalées par `styles::recaler`), `trier_par_colonne`. Les `cellSpans` suivent chaque opération ;
   une clé illisible est abandonnée au premier décalage, comme sur Android.
+- **Images des cellules (FR-141, D-064)** : `TableData.cell_images` (`cellImages`, « l:c » →
+  `Vec<ImageRef>`, `skip_serializing_if` vide : une note sans image de cellule ne change pas
+  d'un octet), `images_a`, `definir_images_cellule` (liste vide = entrée retirée),
+  `ajouter_image_cellule`, `images_des_cellules` (ordre de `imageIds` : ligne puis colonne en
+  nombres). Insertions, suppressions et tri les déplacent avec les portions
+  (`deplacer_portions` → `deplacer`). Elles entrent dans `images::referencees` (ordre de la
+  note, bloc après bloc : l'image d'un bloc IMAGE ou les images des cellules d'un tableau —
+  `idsDesImages` d'Android 1.27), donc dans `imageIds`, l'export `.36note`, le
+  ménage des orphelins et la synchro (`images_de`, `cles_images`) ; leurs clés sont effacées
+  par le trousseau ; la fusion (`fusion::fusionner_tableau`) compare une cellule par texte,
+  portions et images ; exports : `*(image : Image)*` (Markdown), `<em>[image]</em>` (HTML,
+  `copie_tableau::marqueurs_images`). Essais : `tableaux/tests_images.rs` (vecteur d'Android
+  relu et réécrit à l'octet près, vecteur croisé `images-de-cellule`).
 - Tri : en-tête en place, colonne numérique si toutes les cellules non vides se lisent comme des
   nombres (`lire_nombre` : virgule acceptée, mêmes formes que `toDoubleOrNull`), cellules vides
   en bas en tri croissant et en haut en tri décroissant (`comparator.reversed()` d'Android), tri
@@ -1372,7 +1483,8 @@ ouverture). Les octets des images n'en font pas partie : `ImageRef.version` (rot
 5. Nombres entiers (tous les champs `Int`/`Long` du modèle, et dans les champs inconnus tout
    littéral sans `.` ni exposant qui tient dans un entier 64 bits signé ou non signé) : en
    décimal, `-` éventuel, sans zéro initial ni `+`.
-6. `ImageRef.scale` et `ImageRef.largeurTelephone` (des `Float` Kotlin, `f32`) — **D-023** :
+6. `ImageRef.scale` et `ImageRef.largeurTelephone` (des `Float` Kotlin, `f32`) — l'image d'un
+   bloc comme celles des cellules (`table.cellImages`, FR-141, D-064) — **D-023** :
    pour n = 1, 2, … 9, arrondir la **valeur binaire exacte** du `f32` à n chiffres
    significatifs, **au plus proche, égalité au chiffre pair** (HALF_EVEN) ; retenir le
    **premier n** dont le décimal obtenu se relit (arrondi correct) en le même `f32`. L'écrire en
@@ -2278,7 +2390,8 @@ Protection par mot de passe : `setLock`, `removeLock`, `moveItem`, `unlock`, `re
   `{id, bloc, modifie}` : `bloc_tableau` complète les lignes courtes ; insertion par
   `Operations::modifier_contenu` (position au-delà du nombre de blocs → refus `Demande`).
 - `lire_tableau {id, bloc? | index? (depuis 1, défaut 1)}` → `{id, bloc, entete, lignes,
-  misesEnForme}` (`cellSpans` tels que stockés) ; sans écriture.
+  misesEnForme, images}` (`cellSpans` tels que stockés ; `images` : nombre d'images par cellule
+  « ligne:colonne », FR-141, jamais leurs clés) ; sans écriture.
 - `modifier_cellule {id, bloc, ligne, colonne, texte, agrandir?}` : portions de la cellule
   recalées par `styles::recaler` ; hors du tableau → refus, ou extension de cellules vides avec
   `agrandir` (bornes 5 000 × 100).

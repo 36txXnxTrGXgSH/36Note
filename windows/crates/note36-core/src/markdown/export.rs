@@ -119,6 +119,20 @@ pub fn blocs_vers_markdown_en(blocs: &[Block], mise_en_forme: MiseEnForme) -> St
     format!("{}\n", md.trim_end())
 }
 
+/// Le texte d'une cellule suivi d'un `marqueur` par image de la cellule, séparés par une espace
+/// (`avecImages` d'Android) ; sans image, le texte tel quel.
+fn avec_images(texte: &str, nombre: usize, marqueur: &str) -> String {
+    if nombre == 0 {
+        return texte.to_owned();
+    }
+    let mut morceaux: Vec<&str> = Vec::with_capacity(nombre + 1);
+    if !texte.is_empty() {
+        morceaux.push(texte);
+    }
+    morceaux.extend(std::iter::repeat_n(marqueur, nombre));
+    morceaux.join(" ")
+}
+
 fn ecrire_tableau(md: &mut String, tableau: &TableData, mise_en_forme: MiseEnForme) {
     let colonnes = tableau.nb_colonnes();
     for (l, ligne) in tableau.rows.iter().enumerate() {
@@ -128,7 +142,13 @@ fn ecrire_tableau(md: &mut String, tableau: &TableData, mise_en_forme: MiseEnFor
             .map(|(c, cellule)| {
                 let portions = tableau.cell_spans.get(&TableData::cle_cellule(l, c));
                 let texte = texte_en(cellule, portions.map_or(&[][..], Vec::as_slice), mise_en_forme);
-                let echappe = texte.replace('|', "\\|");
+                // Images de la cellule (D-064) : le marqueur d'un bloc image, comme Android 1.27
+                // (`avecImages`).
+                let echappe = avec_images(
+                    &texte.replace('|', "\\|"),
+                    tableau.images_a(l, c).len(),
+                    "*(image : Image)*",
+                );
                 if est_blanc(&echappe) {
                     " ".to_owned()
                 } else {

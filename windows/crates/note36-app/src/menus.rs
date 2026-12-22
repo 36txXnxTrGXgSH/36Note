@@ -68,6 +68,8 @@ pub enum Commande {
     OngletPrecedent,
     Gras,
     Italique,
+    /// Ctrl+U, aussi en note rapide depuis FR-143.
+    Souligne,
     Barre,
     Lien,
 }
@@ -370,6 +372,7 @@ pub const TABLE: &[Entree] = &[
     ),
     e(C::Gras, Aucun, 0, "Gras", &[r(CTRL, Key::B)], Red, true),
     e(C::Italique, Aucun, 0, "Italique", &[r(CTRL, Key::I)], Red, true),
+    e(C::Souligne, Aucun, 0, "Souligné", &[r(CTRL, Key::U)], Red, true),
     e(C::Barre, Aucun, 0, "Barré", &[r(CTRL_MAJ, Key::X)], Red, true),
     e(C::Lien, Aucun, 0, "Lien", &[r(CTRL, Key::K)], Red, true),
 ];

@@ -102,6 +102,11 @@ impl Contenu {
         if self.presse || self.fermeture {
             return Some(maintenant);
         }
+        // Glisser d'une image en cours (poignée ou déplacement, FR-145) : une seule écriture, au
+        // relâchement, comme dans une page (FR-126).
+        if self.redaction.geste_image_en_cours() {
+            return None;
+        }
         let apres_frappe = self.derniere_frappe.map(|t| t + DELAI_FRAPPE);
         let apres_echec = self.echec.map(|t| t + DELAI_NOUVEL_ESSAI);
         match (apres_frappe, apres_echec) {

@@ -10,8 +10,8 @@
 
 use egui::text::LayoutJob;
 use egui::{
-    Color32, Context, CornerRadius, FontFamily, FontId, Id, Margin, Pos2, Rect, Response, Sense, Stroke,
-    StrokeKind, TextFormat, Ui, pos2, vec2,
+    Color32, Context, CornerRadius, FontFamily, FontId, Id, Key, Margin, Modifiers, Pos2, Rect, Response,
+    Sense, Stroke, StrokeKind, TextFormat, Ui, pos2, vec2,
 };
 use note36_core::copie_tableau::StyleCellules;
 use note36_core::modele::{Alignement, TAILLES_POINTS};
@@ -47,6 +47,8 @@ pub const AIDE_EXPOSANT: &str = "Exposant (Ctrl+Maj+=)";
 pub const AIDE_INDICE: &str = "Indice (Ctrl+=)";
 pub const AIDE_COULEUR: &str = "Couleur du texte";
 pub const AIDE_SURLIGNEUR: &str = "Surligneur";
+/// Libellé d'« Effacer la mise en forme » (menu clic droit, FR-143).
+pub const LIBELLE_EFFACER: &str = "Effacer la mise en forme";
 pub const AIDE_EFFACER: &str = "Effacer la mise en forme (sans sélection : la mise en forme sous le curseur)";
 pub const AIDE_NUMEROS: &str = "Numérotation";
 pub const AIDE_GAUCHE: &str = "Aligner à gauche (Ctrl+L)";
@@ -394,11 +396,6 @@ fn police(ui: &mut Ui, theme: &Theme, e: &EtatRuban, action: &mut Option<ActionR
         }
     }
     // Couleur du texte et surligneur : pastilles de la palette.
-    let teinte = |i: Option<i32>, defaut: Color32| {
-        i.and_then(|i| usize::try_from(i).ok())
-            .and_then(|i| PALETTE.get(i).copied())
-            .unwrap_or(defaut)
-    };
     let couleur = teinte(e.couleur, theme.texte);
     let reponse = bouton(ui, theme, Icone::Couleur(couleur), actif, false, AIDE_COULEUR);
     if let Some(choix) = palette(&reponse, theme, e.couleur, "Automatique") {
@@ -423,40 +420,64 @@ fn police(ui: &mut Ui, theme: &Theme, e: &EtatRuban, action: &mut Option<ActionR
     }
 }
 
+/// Teinte de la palette d'index `i`, sinon `defaut` (barre de couleur des boutons Couleur du
+/// texte et Surligneur).
+pub(super) fn teinte(i: Option<i32>, defaut: Color32) -> Color32 {
+    i.and_then(|i| usize::try_from(i).ok())
+        .and_then(|i| PALETTE.get(i).copied())
+        .unwrap_or(defaut)
+}
+
 /// Fenêtre des 29 teintes sous le bouton `reponse` ; `Some(None)` pour « Automatique » ou
-/// « Aucun ».
-fn palette(reponse: &Response, theme: &Theme, actuelle: Option<i32>, neutre: &str) -> Option<Option<i32>> {
+/// « Aucun ». Partagée avec la barre des notes rapides (FR-143).
+pub(super) fn palette(
+    reponse: &Response,
+    theme: &Theme,
+    actuelle: Option<i32>,
+    neutre: &str,
+) -> Option<Option<i32>> {
+    egui::Popup::menu(reponse)
+        .show(|ui| contenu_palette(ui, theme, actuelle, neutre))
+        .and_then(|r| r.inner)
+}
+
+/// Contenu de la fenêtre des teintes, dans un menu déjà ouvert (sous-menu du débordement de la
+/// barre des notes rapides, FR-143).
+pub(super) fn contenu_palette(
+    ui: &mut Ui,
+    theme: &Theme,
+    actuelle: Option<i32>,
+    neutre: &str,
+) -> Option<Option<i32>> {
     let mut choix = None;
-    egui::Popup::menu(reponse).show(|ui| {
-        ui.set_min_width(10.0 * (PASTILLE + 4.0));
-        if ui.selectable_label(actuelle.is_none(), neutre).clicked() {
-            choix = Some(None);
-        }
-        ui.add_space(4.0);
-        for rangee in PALETTE.chunks(10).enumerate() {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
-                for (k, teinte) in rangee.1.iter().enumerate() {
-                    let i = rangee.0 * 10 + k;
-                    let (rect, r) = ui.allocate_exact_size(vec2(PASTILLE, PASTILLE), Sense::click());
-                    let r = r.on_hover_text(NOMS_TEINTES[i]);
-                    ui.painter().rect_filled(rect, CornerRadius::same(3), *teinte);
-                    let choisie = actuelle.and_then(|a| usize::try_from(a).ok()) == Some(i);
-                    if choisie || r.hovered() {
-                        ui.painter().rect_stroke(
-                            rect.expand(1.5),
-                            CornerRadius::same(4),
-                            Stroke::new(1.5_f32, theme.texte),
-                            StrokeKind::Outside,
-                        );
-                    }
-                    if r.clicked() {
-                        choix = Some(i32::try_from(i).ok());
-                    }
+    ui.set_min_width(10.0 * (PASTILLE + 4.0));
+    if ui.selectable_label(actuelle.is_none(), neutre).clicked() {
+        choix = Some(None);
+    }
+    ui.add_space(4.0);
+    for rangee in PALETTE.chunks(10).enumerate() {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
+            for (k, teinte) in rangee.1.iter().enumerate() {
+                let i = rangee.0 * 10 + k;
+                let (rect, r) = ui.allocate_exact_size(vec2(PASTILLE, PASTILLE), Sense::click());
+                let r = r.on_hover_text(NOMS_TEINTES[i]);
+                ui.painter().rect_filled(rect, CornerRadius::same(3), *teinte);
+                let choisie = actuelle.and_then(|a| usize::try_from(a).ok()) == Some(i);
+                if choisie || r.hovered() {
+                    ui.painter().rect_stroke(
+                        rect.expand(1.5),
+                        CornerRadius::same(4),
+                        Stroke::new(1.5_f32, theme.texte),
+                        StrokeKind::Outside,
+                    );
                 }
-            });
-        }
-    });
+                if r.clicked() {
+                    choix = Some(i32::try_from(i).ok());
+                }
+            }
+        });
+    }
     choix
 }
 
@@ -537,61 +558,113 @@ fn id_entete() -> Id {
     Id::new("36note-ruban-ligne-d-en-tete")
 }
 
+/// Déplacement demandé au clavier dans la grille ouverte : flèches (taille choisie, à partir de
+/// 1 × 1), Entrée (insérer). Les touches sont prises : elles ne vont pas au texte.
+fn clavier_grille(ui: &mut Ui) -> ((i32, i32), bool) {
+    ui.input_mut(|i| {
+        let mut d = (0, 0);
+        for (touche, dl, dc) in [
+            (Key::ArrowDown, 1, 0),
+            (Key::ArrowUp, -1, 0),
+            (Key::ArrowRight, 0, 1),
+            (Key::ArrowLeft, 0, -1),
+        ] {
+            while i.consume_key(Modifiers::NONE, touche) {
+                d = (d.0 + dl, d.1 + dc);
+            }
+        }
+        (d, i.consume_key(Modifiers::NONE, Key::Enter))
+    })
+}
+
 /// Grille de choix du tableau (jusqu'à 10 × 10) et case « Ligne d'en-tête » ; rend
-/// (lignes, colonnes, en-tête) au clic sur une case.
-fn grille(reponse: &Response, theme: &Theme) -> Option<(usize, usize, bool)> {
-    let ctx = reponse.ctx.clone();
-    let mut entete = ctx.data(|d| d.get_temp::<bool>(id_entete())).unwrap_or(true);
-    let mut choix = None;
+/// (lignes, colonnes, en-tête) au clic sur une case, ou à Entrée après les flèches. Partagée
+/// avec la barre des notes rapides (FR-142) : même rendu, mêmes limites, même clavier.
+pub(super) fn grille(reponse: &Response, theme: &Theme) -> Option<(usize, usize, bool)> {
+    if reponse.clicked() {
+        oublier_taille_grille(&reponse.ctx);
+    }
     egui::Popup::menu(reponse)
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-        .show(|ui| {
-            let id_survol = Id::new("36note-ruban-grille-survol");
-            let survol: Option<(usize, usize)> = ui.data(|d| d.get_temp(id_survol)).flatten();
-            let titre = match survol {
-                Some((l, c)) => format!("Tableau de {} × {}", l + 1, c + 1),
-                None => "Taille du tableau".to_owned(),
-            };
-            ui.label(titre);
-            let pas = CASE + 2.0;
-            let (zone, _) = ui.allocate_exact_size(
-                vec2(pas * GRILLE_MAX as f32, pas * GRILLE_MAX as f32),
-                Sense::hover(),
-            );
-            let mut nouveau_survol = None;
-            for l in 0..GRILLE_MAX {
-                for c in 0..GRILLE_MAX {
-                    let rect = Rect::from_min_size(
-                        zone.min + vec2(c as f32 * pas, l as f32 * pas),
-                        vec2(CASE, CASE),
-                    );
-                    let r = ui.interact(rect, id_survol.with((l, c)), Sense::click());
-                    if r.hovered() {
-                        nouveau_survol = Some((l, c));
-                    }
-                    if r.clicked() {
-                        choix = Some((l + 1, c + 1));
-                    }
-                    let prise = survol.is_some_and(|(sl, sc)| l <= sl && c <= sc);
-                    ui.painter().rect(
-                        rect,
-                        CornerRadius::same(2),
-                        if prise {
-                            theme.selection
-                        } else {
-                            theme.fond_edition
-                        },
-                        Stroke::new(1.0_f32, if prise { theme.accent } else { theme.bordure }),
-                        StrokeKind::Inside,
-                    );
-                }
-            }
-            ui.data_mut(|d| d.insert_temp(id_survol, nouveau_survol));
-            ui.checkbox(&mut entete, "Ligne d’en-tête");
-            if choix.is_some() {
-                ui.close();
-            }
+        .show(|ui| contenu_grille(ui, theme))
+        .and_then(|r| r.inner)
+}
+
+fn id_survol_grille() -> Id {
+    Id::new("36note-ruban-grille-survol")
+}
+
+/// Grille rouverte : aucune taille choisie (celle du clavier n'est pas gardée).
+pub(super) fn oublier_taille_grille(ctx: &Context) {
+    ctx.data_mut(|d| d.remove_temp::<Option<(usize, usize)>>(id_survol_grille()));
+}
+
+/// Contenu de la grille, dans un menu déjà ouvert (sous-menu du débordement de la barre des
+/// notes rapides, FR-142) ; ferme le menu au choix.
+pub(super) fn contenu_grille(ui: &mut Ui, theme: &Theme) -> Option<(usize, usize, bool)> {
+    let ctx = ui.ctx().clone();
+    let mut entete = ctx.data(|d| d.get_temp::<bool>(id_entete())).unwrap_or(true);
+    let mut choix = None;
+    let id_survol = id_survol_grille();
+    let mut survol: Option<(usize, usize)> = ui.data(|d| d.get_temp(id_survol)).flatten();
+    let (d, entree) = clavier_grille(ui);
+    if d != (0, 0) {
+        let (l, c) = survol.unwrap_or((0, 0));
+        let borne = |x: usize, dx: i32| (x as i32 + dx).clamp(0, GRILLE_MAX as i32 - 1) as usize;
+        survol = Some(match survol {
+            // Première flèche : 1 × 1, puis la taille grandit ou diminue.
+            None => (0, 0),
+            Some(_) => (borne(l, d.0), borne(c, d.1)),
         });
+    }
+    if entree && let Some((l, c)) = survol {
+        choix = Some((l + 1, c + 1));
+    }
+    let titre = match survol {
+        Some((l, c)) => format!("Tableau de {} × {}", l + 1, c + 1),
+        None => "Taille du tableau".to_owned(),
+    };
+    ui.label(titre);
+    let pas = CASE + 2.0;
+    let (zone, _) = ui.allocate_exact_size(
+        vec2(pas * GRILLE_MAX as f32, pas * GRILLE_MAX as f32),
+        Sense::hover(),
+    );
+    let mut nouveau_survol = None;
+    // Le pointeur ne remet la taille à zéro que s'il bouge (le clavier la garde).
+    let bouge = ui.input(|i| i.pointer.delta() != egui::Vec2::ZERO);
+    for l in 0..GRILLE_MAX {
+        for c in 0..GRILLE_MAX {
+            let rect = Rect::from_min_size(zone.min + vec2(c as f32 * pas, l as f32 * pas), vec2(CASE, CASE));
+            let r = ui.interact(rect, id_survol.with((l, c)), Sense::click());
+            if r.hovered() {
+                nouveau_survol = Some((l, c));
+            }
+            if r.clicked() {
+                choix = Some((l + 1, c + 1));
+            }
+            let prise = survol.is_some_and(|(sl, sc)| l <= sl && c <= sc);
+            ui.painter().rect(
+                rect,
+                CornerRadius::same(2),
+                if prise {
+                    theme.selection
+                } else {
+                    theme.fond_edition
+                },
+                Stroke::new(1.0_f32, if prise { theme.accent } else { theme.bordure }),
+                StrokeKind::Inside,
+            );
+        }
+    }
+    if nouveau_survol.is_some() || bouge {
+        survol = nouveau_survol.or(if bouge { None } else { survol });
+    }
+    ui.data_mut(|d| d.insert_temp(id_survol, survol));
+    ui.checkbox(&mut entete, "Ligne d’en-tête");
+    if choix.is_some() {
+        ui.close();
+    }
     ctx.data_mut(|d| d.insert_temp(id_entete(), entete));
     choix.map(|(l, c)| (l, c, entete))
 }
@@ -606,19 +679,24 @@ const LARGEUR_TITRE: f32 = 76.0;
 /// jamais d'elle-même à la ligne dans une mise en page qui s'enroule : elle sortait du ruban, et
 /// la page avec lui, dans une fenêtre étroite. Même calcul de largeur que la `ComboBox`.
 fn place_pour_liste(ui: &mut Ui, texte: &str, largeur: f32) {
-    let espacement = ui.spacing().clone();
+    let besoin = largeur_liste(ui, texte, largeur);
+    let en_debut_de_rangee = ui.cursor().min.x <= ui.max_rect().min.x + 0.5;
+    if !en_debut_de_rangee && ui.available_size_before_wrap().x < besoin {
+        ui.end_row();
+    }
+}
+
+/// Largeur d'une `ComboBox` d'au moins `largeur` points qui montre `texte` (calcul d'egui) ;
+/// aussi pour la barre des notes rapides (débordement, FR-143).
+pub(super) fn largeur_liste(ui: &Ui, texte: &str, largeur: f32) -> f32 {
+    let espacement = ui.spacing();
     let marge = espacement.button_padding.x;
     let police = egui::TextStyle::Button.resolve(ui.style());
     let texte = ui
         .fonts(|f| f.layout_no_wrap(texte.to_owned(), police, Color32::TRANSPARENT))
         .size()
         .x;
-    let besoin =
-        (texte + espacement.icon_spacing + espacement.icon_width).max(largeur - 2.0 * marge) + 2.0 * marge;
-    let en_debut_de_rangee = ui.cursor().min.x <= ui.max_rect().min.x + 0.5;
-    if !en_debut_de_rangee && ui.available_size_before_wrap().x < besoin {
-        ui.end_row();
-    }
+    (texte + espacement.icon_spacing + espacement.icon_width).max(largeur - 2.0 * marge) + 2.0 * marge
 }
 
 fn separateur(ui: &mut Ui, theme: &Theme) {
@@ -630,8 +708,9 @@ fn separateur(ui: &mut Ui, theme: &Theme) {
     );
 }
 
+/// Icône d'un bouton (partagée avec la barre des notes rapides, FR-143).
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Icone {
+pub(super) enum Icone {
     Coller,
     Couper,
     Copier,
@@ -653,6 +732,8 @@ enum Icone {
     Image,
     Lien,
     Date,
+    /// « » » : menu des boutons qui ne tiennent plus dans la barre des notes rapides (FR-143).
+    Debordement,
 }
 
 /// Fond et couleur d'un bouton selon son état.
@@ -683,8 +764,23 @@ fn reponse_aidee(reponse: Response, actif: bool, aide: &str) -> Response {
 }
 
 fn bouton(ui: &mut Ui, theme: &Theme, icone: Icone, actif: bool, enfonce: bool, aide: &str) -> Response {
+    bouton_icone(ui, theme, BOUTON, icone, actif, enfonce, aide)
+}
+
+/// Bouton à icône de `taille` points (le ruban : [`BOUTON`] ; la barre des notes rapides, plus
+/// basse, le sien) : fond enfoncé ou survolé, icône grisée et infobulle « indisponible ici »
+/// quand il est inactif.
+pub(super) fn bouton_icone(
+    ui: &mut Ui,
+    theme: &Theme,
+    taille: egui::Vec2,
+    icone: Icone,
+    actif: bool,
+    enfonce: bool,
+    aide: &str,
+) -> Response {
     let sens = if actif { Sense::click() } else { Sense::hover() };
-    let (rect, reponse) = ui.allocate_exact_size(BOUTON, sens);
+    let (rect, reponse) = ui.allocate_exact_size(taille, sens);
     let reponse = reponse_aidee(reponse, actif, aide);
     let (fond, couleur) = teintes(theme, actif, enfonce, reponse.hovered());
     if let Some(fond) = fond {
@@ -753,7 +849,7 @@ fn lettre(
     r
 }
 
-fn peindre(ui: &Ui, rect: Rect, icone: Icone, couleur: Color32, actif: bool) {
+pub(super) fn peindre(ui: &Ui, rect: Rect, icone: Icone, couleur: Color32, actif: bool) {
     let p = ui.painter();
     let c = rect.center();
     let t = Stroke::new(1.4_f32, couleur);
@@ -898,6 +994,18 @@ fn peindre(ui: &Ui, rect: Rect, icone: Icone, couleur: Color32, actif: bool) {
             p.hline(cadre.x_range(), cadre.top() + 3.5, t);
             for dx in [-3.0_f32, 3.0] {
                 p.vline(c.x + dx, (cadre.top() - 2.0)..=(cadre.top() + 1.0), t);
+            }
+        }
+        Icone::Debordement => {
+            // Deux chevrons peints (aucun glyphe à chercher dans les polices, D-052).
+            for dx in [-3.0_f32, 2.0] {
+                let x = c.x + dx;
+                let chevron = vec![
+                    pos2(x - 2.0, c.y - 4.0),
+                    pos2(x + 2.0, c.y),
+                    pos2(x - 2.0, c.y + 4.0),
+                ];
+                p.add(egui::Shape::line(chevron, t));
             }
         }
     }
