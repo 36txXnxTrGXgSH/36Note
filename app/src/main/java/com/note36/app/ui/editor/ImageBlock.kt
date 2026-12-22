@@ -77,9 +77,7 @@ internal fun ImageBlockView(
 ) {
     val context = LocalContext.current
     val reference = block.image
-    // Clé = identifiant ET version : après une rotation, le fichier change sous le même identifiant.
-    var image by remember(reference?.id, reference?.version) { mutableStateOf<ImageBitmap?>(null) }
-    var echec by remember(reference?.id, reference?.version) { mutableStateOf(false) }
+    val chargement = rememberImageDechiffree(reference)
     var menu by remember { mutableStateOf(false) }
     var rotation by remember { mutableStateOf(false) }
     val portee = rememberCoroutineScope()
@@ -93,24 +91,6 @@ internal fun ImageBlockView(
      */
     var glissee by remember(reference?.id) { mutableStateOf<Float?>(null) }
     var enCoursDeTaille by remember { mutableStateOf(false) }
-
-    LaunchedEffect(reference?.id, reference?.version) {
-        val ref = reference ?: return@LaunchedEffect
-        val decodee = withContext(Dispatchers.Default) {
-            val octets = ImageStore.lire(context, ref) ?: return@withContext null
-            runCatching {
-                // L'original est gardé à sa résolution (1.24). Au-delà de 4096 px de côté, il est
-                // décodé sous-échantillonné : un bitmap plus grand ne se dessine plus (plafond
-                // du rendu Android, ~100 Mo) et coûterait une mémoire que l'écran n'affiche pas.
-                val mesure = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeByteArray(octets, 0, octets.size, mesure)
-                var echantillon = 1
-                while (maxOf(mesure.outWidth, mesure.outHeight) / echantillon > 4096) echantillon *= 2
-                BitmapFactory.decodeByteArray(octets, 0, octets.size, BitmapFactory.Options().apply { inSampleSize = echantillon })
-            }.getOrNull()
-        }
-        if (decodee == null) echec = true else image = decodee.asImageBitmap()
-    }
 
     // Le rapport enregistré dans le bloc réserve la place avant même le décodage.
     val rapport = if (reference != null && reference.width > 0 && reference.height > 0) {
@@ -161,7 +141,8 @@ internal fun ImageBlockView(
                         .combinedClickable(onClick = onRequestEdit, onLongClick = { if (reference != null) menu = true }),
                     contentAlignment = Alignment.Center
                 ) {
-                    val chargee = image
+                    val chargee = chargement.image
+                    val echec = chargement.echec
                     when {
                         chargee != null -> Image(
                             bitmap = chargee,
@@ -310,4 +291,37 @@ internal fun ImageBlockView(
             }
         }
     }
+}
+
+/** Image déchiffrée et décodée, ou l'échec de son chargement. */
+internal class ImageChargee(val image: ImageBitmap?, val echec: Boolean)
+
+/**
+ * Déchiffre et décode [reference] sur un fil de calcul — partagé par les blocs image et les
+ * images des cellules de tableau (1.27, D-064). Clé = identifiant ET version : après une
+ * rotation, le fichier change sous le même identifiant.
+ */
+@Composable
+internal fun rememberImageDechiffree(reference: ImageRef?): ImageChargee {
+    val context = LocalContext.current
+    var image by remember(reference?.id, reference?.version) { mutableStateOf<ImageBitmap?>(null) }
+    var echec by remember(reference?.id, reference?.version) { mutableStateOf(false) }
+    LaunchedEffect(reference?.id, reference?.version) {
+        val ref = reference ?: return@LaunchedEffect
+        val decodee = withContext(Dispatchers.Default) {
+            val octets = ImageStore.lire(context, ref) ?: return@withContext null
+            runCatching {
+                // L'original est gardé à sa résolution (1.24). Au-delà de 4096 px de côté, il est
+                // décodé sous-échantillonné : un bitmap plus grand ne se dessine plus (plafond
+                // du rendu Android, ~100 Mo) et coûterait une mémoire que l'écran n'affiche pas.
+                val mesure = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(octets, 0, octets.size, mesure)
+                var echantillon = 1
+                while (maxOf(mesure.outWidth, mesure.outHeight) / echantillon > 4096) echantillon *= 2
+                BitmapFactory.decodeByteArray(octets, 0, octets.size, BitmapFactory.Options().apply { inSampleSize = echantillon })
+            }.getOrNull()
+        }
+        if (decodee == null) echec = true else image = decodee.asImageBitmap()
+    }
+    return ImageChargee(image, echec)
 }

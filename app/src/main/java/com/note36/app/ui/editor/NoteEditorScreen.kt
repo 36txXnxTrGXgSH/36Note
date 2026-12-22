@@ -710,7 +710,8 @@ fun NoteEditorScreen(viewModel: NotesViewModel, noteId: String, activity: Fragme
                         couleurs = couleurs,
                         onChange = { updated -> commit(blocks.map { if (it.id == block.id) updated else it }, block.id) },
                         onDelete = {
-                            block.image?.let { ImageStore.effacer(context, listOf(it.id)) }
+                            // Le fichier de l'image reste jusqu'à la fermeture de la note (1.27) :
+                            // l'annulation peut la rendre (`NotesViewModel.menageImages`).
                             commit(blocks.filterNot { it.id == block.id })
                         },
                         onMove = { direction ->

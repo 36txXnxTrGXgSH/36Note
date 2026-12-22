@@ -31,8 +31,9 @@ import kotlinx.serialization.json.JsonPrimitive
  * - chaînes : `"` et `\` échappés, `\b \f \n \r \t`, les autres caractères < U+0020 en `\u00xx`
  *   minuscule, tout le reste tel quel (UTF-8) ;
  * - entiers en décimal ; nombres à virgule par la **plus courte écriture** qui se relit en la
- *   même valeur (`Float` pour `scale` et `largeurTelephone` de l'image d'un bloc, seuls champs
- *   `Float` du modèle ; `Double` pour tout autre nombre, champs inconnus compris), sans exposant,
+ *   même valeur (`Float` pour `scale` et `largeurTelephone` d'une image — celle d'un bloc ou celles
+ *   des cellules d'un tableau, `table.cellImages` (D-064) —, seuls champs `Float` du modèle ;
+ *   `Double` pour tout autre nombre, champs inconnus compris), sans exposant,
  *   sans zéro final ni point final, `-0` écrit `0`.
  * - les champs inconnus gardés par l'élément (FR-089) en font partie, comme sur le PC.
  *
@@ -92,15 +93,19 @@ object Empreinte {
     // ---------------------------------------------------------------- écriture
 
     /**
-     * Où l'on est dans l'arbre d'un [Item] encodé : seuls `scale` et `largeurTelephone` de
-     * l'image d'un bloc sont des `Float` ; tout autre nombre à virgule (champ inconnu compris) est
-     * un `Double` — la même règle que `note36-core::empreinte`.
+     * Où l'on est dans l'arbre d'un [Item] encodé : seuls `scale` et `largeurTelephone` d'une
+     * image (celle d'un bloc, ou une image de cellule : `table.cellImages.<clé>[i]`, D-064) sont
+     * des `Float` ; tout autre nombre à virgule (champ inconnu compris) est un `Double` — la même
+     * règle que `note36-core::empreinte`, où ces champs sont typés `f32` dans les deux cas.
      */
-    private enum class Niveau { ITEM, BLOCS, BLOC, IMAGE, FLOTTANT, AUTRE }
+    private enum class Niveau { ITEM, BLOCS, BLOC, TABLE, CELLULES, IMAGES, IMAGE, FLOTTANT, AUTRE }
 
     private fun niveauDe(parent: Niveau, cle: String): Niveau = when {
         parent == Niveau.ITEM && cle == "blocks" -> Niveau.BLOCS
         parent == Niveau.BLOC && cle == "image" -> Niveau.IMAGE
+        parent == Niveau.BLOC && cle == "table" -> Niveau.TABLE
+        parent == Niveau.TABLE && cle == "cellImages" -> Niveau.CELLULES
+        parent == Niveau.CELLULES -> Niveau.IMAGES
         parent == Niveau.IMAGE && (cle == "scale" || cle == "largeurTelephone") -> Niveau.FLOTTANT
         else -> Niveau.AUTRE
     }
@@ -114,7 +119,11 @@ object Empreinte {
                 else -> sortie.append(ecrireNombre(element.content, flottants = niveau == Niveau.FLOTTANT))
             }
             is JsonArray -> {
-                val enfant = if (niveau == Niveau.BLOCS) Niveau.BLOC else Niveau.AUTRE
+                val enfant = when (niveau) {
+                    Niveau.BLOCS -> Niveau.BLOC
+                    Niveau.IMAGES -> Niveau.IMAGE
+                    else -> Niveau.AUTRE
+                }
                 sortie.append('[')
                 element.forEachIndexed { indice, valeur ->
                     if (indice > 0) sortie.append(',')

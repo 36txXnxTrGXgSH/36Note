@@ -171,7 +171,7 @@ class NoteAccess(private val repo: NotesRepository) {
 
         // La liste des images est recalculée à chaque écriture : c'est le seul endroit par où
         // passe tout changement de contenu, donc le seul où elle ne peut pas se désynchroniser.
-        val images = blocks.mapNotNull { it.image?.id }
+        val images = idsDesImages(blocks)
 
         if (owner == null) {
             repo.updateItem(noteId) { it.copy(blocks = blocks, encrypted = null, imageIds = images) }

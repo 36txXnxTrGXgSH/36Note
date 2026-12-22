@@ -28,7 +28,11 @@ object CopieTableau {
         }
     }
 
-    /** Les cellules du rectangle, en tableau autonome : textes et mises en forme recalés en 0:0. */
+    /**
+     * Les cellules du rectangle, en tableau autonome : textes, mises en forme et images (D-064)
+     * recalés en 0:0. Les images gardent ici leurs références d'origine : qui les colle ailleurs
+     * doit d'abord en faire des copies ([ImageStore.dupliquer]), un fichier par référence.
+     */
     fun extraire(table: TableData, r: Rectangle): TableData {
         val l1 = r.l1.coerceAtMost(table.rowCount - 1)
         val c1 = r.c1.coerceAtMost(table.colCount - 1)
@@ -40,7 +44,30 @@ object CopieTableau {
                 if (s.isNotEmpty()) put(TableData.cellKey(l - r.l0, c - r.c0), s)
             }
         }
-        return TableData(rows = lignes, headerRow = table.headerRow && r.l0 == 0, cellSpans = portions)
+        val images = buildMap {
+            for (l in r.l0..l1) for (c in r.c0..c1) {
+                val i = table.imagesAt(l, c)
+                if (i.isNotEmpty()) put(TableData.cellKey(l - r.l0, c - r.c0), i)
+            }
+        }
+        return TableData(rows = lignes, headerRow = table.headerRow && r.l0 == 0, cellSpans = portions, cellImages = images)
+    }
+
+    /**
+     * Dernières cellules copiées depuis 36Note sur ce téléphone, **avec leurs images** (D-064).
+     *
+     * Le presse-papiers du système ne transporte que du texte et du HTML ; les images d'une
+     * cellule ne peuvent pas y voyager. On garde donc ici, le temps de la session, le tableau
+     * copié : si le texte collé est exactement celui de cette copie, le collage reprend aussi
+     * mises en forme et images ([collerTableau]). Sinon, c'est un collage de texte ordinaire.
+     */
+    @Volatile var derniereCopie: TableData? = null
+
+    /** Les cellules gardées par [derniereCopie], si [texte] est bien ce qui avait été copié. */
+    fun copieCorrespondant(texte: String?): TableData? {
+        val copie = derniereCopie ?: return null
+        val normalise = texte?.replace("\r\n", "\n")?.trimEnd('\n') ?: return null
+        return copie.takeIf { versTexte(it).trimEnd('\n') == normalise }
     }
 
     /**
@@ -135,6 +162,28 @@ object CopieTableau {
             }
         }
         return table.copy(rows = lignes, cellSpans = portions)
+    }
+
+    /**
+     * Colle les cellules de [source] (texte, mises en forme et images) à partir de ([ligne],
+     * [colonne]), le tableau s'agrandissant s'il le faut. Les cases écrasées prennent le contenu
+     * de la source, images comprises : leurs anciennes images sont rendues par [remplacees], pour
+     * que l'appelant sache quels fichiers ne sont plus cités. [source] doit déjà porter des
+     * **copies** des images (voir [extraire]).
+     */
+    fun collerTableau(table: TableData, ligne: Int, colonne: Int, source: TableData): Pair<TableData, List<ImageRef>> {
+        if (source.rows.isEmpty()) return table to emptyList()
+        var resultat = coller(table, ligne, colonne, source.rows)
+        val remplacees = mutableListOf<ImageRef>()
+        source.rows.forEachIndexed { r, cellules ->
+            cellules.indices.forEach { c ->
+                val l = ligne + r
+                val k = colonne + c
+                remplacees += resultat.imagesAt(l, k)
+                resultat = resultat.setCellSpans(l, k, source.spansAt(r, c)).setCellImages(l, k, source.imagesAt(r, c))
+            }
+        }
+        return resultat to remplacees
     }
 
     /** Un nouveau tableau fait d'une grille collée dans un paragraphe. */

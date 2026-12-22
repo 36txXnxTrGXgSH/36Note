@@ -7,6 +7,7 @@ import com.note36.app.data.Coffres
 import com.note36.app.data.Crypto
 import com.note36.app.data.Empreinte
 import com.note36.app.data.ImageStore
+import com.note36.app.data.idsDesImages
 import com.note36.app.data.Item
 import com.note36.app.data.NoteAccess
 import com.note36.app.data.NotesRepository
@@ -390,7 +391,7 @@ class SyncApi(context: Context) {
     private fun poserImages(recues: Map<String, String>, ecrits: List<Item>): List<Resultat> {
         val citees = ecrits.flatMap { imagesDe(it) }.toSet()
         val cles = ecrits.flatMap { access.blocksOf(it) ?: emptyList() }
-            .mapNotNull { it.image }
+            .flatMap { it.images }
             .associate { it.id to it.key }
         return recues.map { (id, contenu) ->
             when {
@@ -483,7 +484,7 @@ class SyncApi(context: Context) {
 
     /** Images d'un élément : `imageIds` (lisible même chiffré) et les blocs en clair. */
     private fun imagesDe(item: Item): List<String> =
-        item.imageIds + item.blocks.mapNotNull { it.image?.id }
+        item.imageIds + idsDesImages(item.blocks)
 
     private fun chiffreValide(contenu: String): Boolean = try {
         contenu.length <= IMAGE_MAX && Crypto.unb64(contenu).size >= CHIFFRE_MIN
@@ -494,7 +495,7 @@ class SyncApi(context: Context) {
     /** Ce qui interdit d'écrire cet élément (bornes du pont), ou `null`. */
     private fun defaut(item: Item): String? {
         val ids = listOfNotNull(item.parentId, item.lockOwnerId) + item.imageIds +
-            item.blocks.map { it.id } + item.blocks.mapNotNull { it.image?.id }
+            item.blocks.map { it.id } + idsDesImages(item.blocks)
         return when {
             ids.any { !ID.matches(it) } -> "Identifiant invalide"
             item.parentId == item.id -> "Élément parent de lui-même"
@@ -506,8 +507,10 @@ class SyncApi(context: Context) {
                 val table = bloc.table
                 table != null && (table.rows.size > WebApi.LIGNES_MAX ||
                     table.rows.any { it.size > WebApi.COLONNES_MAX || it.any { c -> c.length > WebApi.CELLULE_MAX } } ||
-                    table.cellSpans.size > WebApi.CELLULES_STYLE_MAX)
+                    table.cellSpans.size > WebApi.CELLULES_STYLE_MAX ||
+                    table.cellImages.size > WebApi.CELLULES_STYLE_MAX)
             } -> "Tableau trop grand"
+            idsDesImages(item.blocks).size > WebApi.BLOCS_MAX -> "Trop d'images"
             item.imageIds.size > WebApi.BLOCS_MAX -> "Trop d'images"
             (item.encrypted?.length ?: 0) > WebApi.TOTAL_MAX * 4 -> "Contenu chiffré trop long"
             // Un élément protégé voyage chiffré (D-004) : du texte en clair dans une note protégée

@@ -75,7 +75,20 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import com.note36.app.data.CopieTableau
+import com.note36.app.data.ImageRef
+import com.note36.app.data.ImageStore
 import com.note36.app.data.TableData
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import com.note36.app.util.AppForeground
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.note36.app.ui.theme.Palette
 import com.note36.app.ui.common.LinkifiedText
 import com.note36.app.ui.common.SpanVisualTransformation
@@ -152,6 +165,72 @@ fun TableBlockEditor(
     val focusManager = LocalFocusManager.current
     val teinteChoix = accent.copy(alpha = 0.35f)
 
+    /*
+     * Images des cellules (1.27, D-064). [imageChoisie] : celle qui montre ses coins et sa croix ;
+     * [tailleEnCours] : largeur d'une image dont on tire un coin (la colonne s'élargit avec elle).
+     *
+     * Les opérations qui attendent un fichier (galerie, presse-papiers, copie, rotation) relisent
+     * le tableau **à leur retour** ([tableCourante]) : la saisie a pu continuer entre-temps, et
+     * repartir du tableau d'avant l'attente l'effacerait.
+     */
+    var imageChoisie by remember { mutableStateOf<String?>(null) }
+    var tailleEnCours by remember { mutableStateOf<Pair<String, Float>?>(null) }
+    var celluleImage by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    val tableCourante by rememberUpdatedState(table)
+    val changer by rememberUpdatedState(onChange)
+    val portee = rememberCoroutineScope()
+
+    fun poserImage(ligne: Int, colonne: Int, reference: ImageRef?) {
+        if (reference == null) {
+            Toast.makeText(contexte, "Image illisible : format inconnu ou fichier abîmé.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val actuelle = tableCourante
+        if (ligne !in 0 until actuelle.rowCount || colonne !in 0 until actuelle.colCount) return
+        onCellSelection(null, TextRange.Zero)
+        ancre = null
+        bout = null
+        imageChoisie = reference.id
+        changer(actuelle.ajouterImage(ligne, colonne, reference))
+    }
+
+    val selecteurImage = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        val cible = celluleImage
+        celluleImage = null
+        if (uri == null || cible == null) return@rememberLauncherForActivityResult
+        portee.launch {
+            val reference = withContext(Dispatchers.IO) { ImageStore.enregistrer(contexte, uri) }
+            poserImage(cible.first, cible.second, reference)
+        }
+    }
+
+    /** Bouton « Image » du bandeau : une image de la galerie ou des fichiers, dans la cellule. */
+    fun choisirImage(ligne: Int, colonne: Int) {
+        celluleImage = ligne to colonne
+        selecteurImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+        AppForeground.expectExternalActivity()
+    }
+
+    fun pivoterImage(reference: ImageRef, quarts: Int) {
+        portee.launch {
+            val tournee = withContext(Dispatchers.IO) { ImageStore.pivoter(contexte, reference, quarts) }
+            if (tournee == null) {
+                Toast.makeText(contexte, "Rotation impossible : image illisible", Toast.LENGTH_SHORT).show()
+            } else {
+                changer(tableCourante.modifierImage(reference.id) { tournee })
+            }
+        }
+    }
+
+    /**
+     * Retire l'image de sa cellule. Son fichier n'est pas effacé tout de suite : l'annulation doit
+     * pouvoir la rendre. Le ménage se fait à la fermeture de la note (`NotesViewModel.menageImages`).
+     */
+    fun supprimerImage(id: String) {
+        if (imageChoisie == id) imageChoisie = null
+        changer(tableCourante.retirerImage(id))
+    }
+
     fun celluleSous(position: Offset): Pair<Int, Int>? {
         val coordonnees = grille ?: return null
         if (!coordonnees.isAttached) return null
@@ -161,6 +240,8 @@ fun TableBlockEditor(
 
     fun copier(r: CopieTableau.Rectangle) {
         val sous = CopieTableau.extraire(table, r)
+        // Les images ne voyagent pas par le presse-papiers : on garde la copie pour le collage.
+        CopieTableau.derniereCopie = sous
         val presse = contexte.getSystemService(ClipboardManager::class.java) ?: return
         presse.setPrimaryClip(
             ClipData.newHtmlText("Tableau 36Note", CopieTableau.versTexte(sous), CopieTableau.versHtml(sous, ::couleurCss))
@@ -173,7 +254,41 @@ fun TableBlockEditor(
 
     fun coller(r: CopieTableau.Rectangle) {
         val presse = contexte.getSystemService(ClipboardManager::class.java) ?: return
-        val texte = presse.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(contexte)?.toString()
+        val clip = presse.primaryClip?.takeIf { it.itemCount > 0 }
+        /*
+         * Une image dans le presse-papiers (« Copier l'image », capture d'écran) : elle va dans la
+         * cellule (1.27). Seulement s'il n'y a pas de texte — une application qui copie du texte
+         * peut y joindre une image, et c'est alors le texte qu'on veut, comme dans le navigateur.
+         */
+        val image = clip?.let { c -> (0 until c.itemCount).firstNotNullOfOrNull { c.getItemAt(it).uri } }
+            ?.takeIf { uri ->
+                clip.description.hasMimeType("image/*") ||
+                    runCatching { contexte.contentResolver.getType(uri) }.getOrNull()?.startsWith("image/") == true
+            }
+        if (clip != null && image != null && (0 until clip.itemCount).all { clip.getItemAt(it).text.isNullOrBlank() }) {
+            portee.launch {
+                val reference = withContext(Dispatchers.IO) { ImageStore.enregistrer(contexte, image) }
+                poserImage(r.l0, r.c0, reference)
+            }
+            return
+        }
+        val texte = clip?.getItemAt(0)?.coerceToText(contexte)?.toString()
+        // Des cellules copiées ici avec leurs images : le collage les reprend, en copies.
+        val riche = CopieTableau.copieCorrespondant(texte)?.takeIf { it.cellImages.isNotEmpty() }
+        if (riche != null) {
+            onCellSelection(null, TextRange.Zero)
+            portee.launch {
+                val copies = withContext(Dispatchers.IO) {
+                    riche.copy(cellImages = riche.cellImages
+                        .mapValues { (_, images) -> images.mapNotNull { ImageStore.dupliquer(contexte, it) } }
+                        .filterValues { it.isNotEmpty() })
+                }
+                changer(CopieTableau.collerTableau(tableCourante, r.l0, r.c0, copies).first)
+            }
+            ancre = r.l0 to r.c0
+            bout = (r.l0 + riche.rowCount - 1) to (r.c0 + riche.rows.maxOf { it.size } - 1)
+            return
+        }
         if (texte.isNullOrEmpty()) {
             Toast.makeText(contexte, "Rien à coller", Toast.LENGTH_SHORT).show()
             return
@@ -220,7 +335,34 @@ fun TableBlockEditor(
         val available = maxWidth - actionWidth - 8.dp
         val columns = table.colCount.coerceAtLeast(1)
         val cellWidth = maxOf(MIN_CELL_WIDTH, available / columns)
-        val totalWidth = cellWidth * columns + actionWidth
+        /*
+         * Largeur de chaque colonne : la largeur commune, élargie si une image de la colonne est
+         * plus large (taille choisie jusqu'à l'origine, ou coin en cours de glissement).
+         */
+        val densite = LocalDensity.current.density
+        val hauteurMax = LocalConfiguration.current.screenHeightDp * ImageRef.PART_HAUTEUR
+        val base = (cellWidth - MARGE_CELLULE * 2).value
+        val largeurImage: (ImageRef) -> Float = { ref ->
+            tailleEnCours?.takeIf { it.first == ref.id }?.second ?: ref.largeurSurTelephone(base, hauteurMax, densite)
+        }
+        val largeurs = List(columns) { cellWidth }.toMutableList()
+        table.cellImages.forEach { (cle, images) ->
+            val colonne = TableData.parseKey(cle)?.second ?: return@forEach
+            if (colonne !in largeurs.indices) return@forEach
+            images.forEach { largeurs[colonne] = maxOf(largeurs[colonne], (largeurImage(it) + 0.5f).dp + MARGE_CELLULE * 2) }
+        }
+        val imagesCellules = ImagesDuTableau(
+            base = base,
+            hauteurMax = hauteurMax,
+            largeur = largeurImage,
+            choisie = imageChoisie,
+            onToucher = { l, c, id -> if (editing) imageChoisie = if (imageChoisie == id) null else id else ouvrirCellule(l, c) },
+            onGlisser = { id, largeur -> tailleEnCours = largeur?.let { id to it } },
+            onTaille = { id, fraction -> changer(tableCourante.modifierImage(id) { it.copy(largeurTelephone = fraction.coerceAtLeast(0f)) }) },
+            onPivoter = { ref, quarts -> pivoterImage(ref, quarts) },
+            onSupprimer = { id -> supprimerImage(id) }
+        )
+        val totalWidth = largeurs.fold(0.dp) { a, b -> a + b } + actionWidth
         val virtualize = table.rowCount > VIRTUALIZE_THRESHOLD
 
         Column(Modifier.fillMaxWidth()) {
@@ -231,6 +373,7 @@ fun TableBlockEditor(
                     peutColler = editing,
                     onCopier = { copier(choix) },
                     onColler = { coller(choix) },
+                    onImage = { choisirImage(choix.l0, choix.c0) },
                     onTout = {
                         ancre = 0 to 0
                         bout = (table.rowCount - 1) to (table.colCount - 1)
@@ -277,7 +420,7 @@ fun TableBlockEditor(
                 if (editing) {
                     ColumnToolsRow(
                         table = table,
-                        cellWidth = cellWidth,
+                        largeurs = largeurs,
                         sortedColumn = sortedColumn,
                         ascending = ascending,
                         onSort = { sortOn(it) },
@@ -295,7 +438,8 @@ fun TableBlockEditor(
                             table = table,
                             rowIndex = 0,
                             editing = editing,
-                            cellWidth = cellWidth,
+                            largeurs = largeurs,
+                            images = imagesCellules,
                             borderColor = borderColor,
                             headerBackground = headerBackground,
                             sortedColumn = sortedColumn,
@@ -324,7 +468,8 @@ fun TableBlockEditor(
                                 table = table,
                                 rowIndex = offset + dataStart,
                                 editing = editing,
-                                cellWidth = cellWidth,
+                                largeurs = largeurs,
+                                images = imagesCellules,
                                 borderColor = borderColor,
                                 headerBackground = headerBackground,
                                 sortedColumn = sortedColumn,
@@ -348,7 +493,8 @@ fun TableBlockEditor(
                             table = table,
                             rowIndex = rowIndex,
                             editing = editing,
-                            cellWidth = cellWidth,
+                            largeurs = largeurs,
+                            images = imagesCellules,
                             borderColor = borderColor,
                             headerBackground = headerBackground,
                             sortedColumn = sortedColumn,
@@ -427,6 +573,7 @@ private fun BarreChoix(
     peutColler: Boolean,
     onCopier: () -> Unit,
     onColler: () -> Unit,
+    onImage: () -> Unit,
     onTout: () -> Unit,
     onFermer: () -> Unit
 ) {
@@ -445,6 +592,8 @@ private fun BarreChoix(
         )
         TextButton(onClick = onCopier) { Text("Copier") }
         if (peutColler) TextButton(onClick = onColler) { Text("Coller") }
+        // Une image dans la cellule (en haut à gauche du choix), sous son texte (1.27).
+        if (peutColler) TextButton(onClick = onImage) { Text("Image") }
         TextButton(onClick = onTout) { Text("Tout") }
         IconButton(onClick = onFermer, modifier = Modifier.size(32.dp)) {
             Icon(Icons.Default.Close, contentDescription = "Fermer le choix de cellules", modifier = Modifier.size(16.dp))
@@ -485,7 +634,7 @@ private fun PlusInsertion(modifier: Modifier = Modifier) {
 @Composable
 private fun ColumnToolsRow(
     table: TableData,
-    cellWidth: Dp,
+    largeurs: List<Dp>,
     sortedColumn: Int,
     ascending: Boolean,
     onSort: (Int) -> Unit,
@@ -504,7 +653,7 @@ private fun ColumnToolsRow(
         repeat(table.colCount) { column ->
             Box(
                 modifier = Modifier
-                    .width(cellWidth)
+                    .width(largeurs.getOrElse(column) { largeurs.lastOrNull() ?: MIN_CELL_WIDTH })
                     .fillMaxHeight()
             ) {
                 // Moitié gauche : insérer avant cette colonne. Moitié droite : après.
@@ -576,7 +725,8 @@ private fun TableRow(
     table: TableData,
     rowIndex: Int,
     editing: Boolean,
-    cellWidth: Dp,
+    largeurs: List<Dp>,
+    images: ImagesDuTableau,
     borderColor: Color,
     headerBackground: Color,
     sortedColumn: Int,
@@ -644,7 +794,7 @@ private fun TableRow(
         row.forEachIndexed { colIndex, cell ->
             Box(
                 modifier = Modifier
-                    .width(cellWidth)
+                    .width(largeurs.getOrElse(colIndex) { largeurs.lastOrNull() ?: MIN_CELL_WIDTH })
                     .heightIn(min = ROW_HEIGHT)
                     .border(0.5.dp, borderColor)
                     .background(if (isHeader) headerBackground else Color.Transparent)
@@ -661,9 +811,10 @@ private fun TableRow(
                             else -> Modifier
                         }
                     )
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                    .padding(horizontal = MARGE_CELLULE, vertical = 6.dp),
                 contentAlignment = Alignment.CenterStart
             ) {
+              Column {
                 when {
                     editing -> StyledCellField(
                         table = table,
@@ -704,6 +855,26 @@ private fun TableRow(
                         onTextClick = { onCellTap(rowIndex, colIndex) }
                     )
                 }
+                // Images de la cellule, sous son texte, dans l'ordre (D-064).
+                table.imagesAt(rowIndex, colIndex).forEach { reference ->
+                    androidx.compose.runtime.key(reference.id) {
+                        ImageCellule(
+                            reference = reference,
+                            largeur = images.largeur(reference),
+                            base = images.base,
+                            hauteurMax = images.hauteurMax,
+                            editing = editing,
+                            choisie = images.choisie == reference.id,
+                            accent = MaterialTheme.colorScheme.primary,
+                            onToucher = { images.onToucher(rowIndex, colIndex, reference.id) },
+                            onGlisser = { images.onGlisser(reference.id, it) },
+                            onTaille = { images.onTaille(reference.id, it) },
+                            onPivoter = { images.onPivoter(reference, it) },
+                            onSupprimer = { images.onSupprimer(reference.id) }
+                        )
+                    }
+                }
+              }
             }
         }
 
@@ -785,3 +956,18 @@ private fun StyledCellField(
             .onFocusChanged { state -> if (state.isFocused) onCellSelection(key, field.selection) }
     )
 }
+
+/** Ce que les lignes du tableau savent des images de cellules (1.27, D-064). */
+internal class ImagesDuTableau(
+    /** Largeur de base d'une colonne, sans ses marges, en dp. */
+    val base: Float,
+    val hauteurMax: Float,
+    /** Largeur affichée d'une image, en dp (geste en cours compris). */
+    val largeur: (ImageRef) -> Float,
+    val choisie: String?,
+    val onToucher: (ligne: Int, colonne: Int, id: String) -> Unit,
+    val onGlisser: (id: String, largeur: Float?) -> Unit,
+    val onTaille: (id: String, fraction: Float) -> Unit,
+    val onPivoter: (ImageRef, Int) -> Unit,
+    val onSupprimer: (id: String) -> Unit
+)

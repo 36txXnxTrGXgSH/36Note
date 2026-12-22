@@ -124,6 +124,17 @@ data class TableData(
     val headerRow: Boolean = true,
     /** Mises en forme des cellules, indexées « ligne:colonne ». */
     val cellSpans: Map<String, List<StyleSpan>> = emptyMap(),
+    /**
+     * Images des cellules (1.27, décision D-064 partagée avec 36Note pour Windows), indexées
+     * « ligne:colonne » comme [cellSpans] : pour chaque cellule, ses images **dans l'ordre
+     * d'affichage**, posées sous son texte. Chaque [ImageRef] a exactement la forme de celle d'un
+     * bloc `IMAGE` — son propre fichier chiffré, sa propre clé, ses deux largeurs.
+     *
+     * ⚠️ Écrit **seulement s'il n'est pas vide** (`@EncodeDefault(NEVER)`), et une cellule sans
+     * image n'a pas d'entrée (jamais de liste vide, voir [setCellImages]) : une note sans images
+     * de cellule ne change pas d'un octet, ni son empreinte de synchronisation.
+     */
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val cellImages: Map<String, List<ImageRef>> = emptyMap(),
     /** Champs inconnus d'une version plus récente, réécrits tels quels (FR-089). */
     @Transient val inconnus: JsonObject = AUCUN_INCONNU
 ) {
@@ -136,19 +147,75 @@ data class TableData(
 
     fun spansAt(row: Int, col: Int): List<StyleSpan> = cellSpans[cellKey(row, col)].orEmpty()
 
+    /** Images de la cellule, dans l'ordre d'affichage (D-064). */
+    fun imagesAt(row: Int, col: Int): List<ImageRef> = cellImages[cellKey(row, col)].orEmpty()
 
-    /** Réécrit les clés des mises en forme après un déplacement de lignes ou de colonnes. */
-    private fun moveSpans(transform: (row: Int, col: Int) -> Pair<Int, Int>?): Map<String, List<StyleSpan>> {
-        if (cellSpans.isEmpty()) return cellSpans
-        val moved = mutableMapOf<String, List<StyleSpan>>()
-        cellSpans.forEach { (key, spans) ->
+    /**
+     * Toutes les images des cellules : par ligne, puis par colonne, puis dans l'ordre de la
+     * cellule. C'est l'ordre dans lequel elles entrent dans `Item.imageIds`.
+     */
+    fun toutesLesImages(): List<ImageRef> {
+        if (cellImages.isEmpty()) return emptyList()
+        return cellImages.entries
+            .mapNotNull { (cle, images) -> parseKey(cle)?.let { it to images } }
+            .sortedWith(compareBy({ it.first.first }, { it.first.second }))
+            .flatMap { it.second }
+    }
+
+    /** Pose les images d'une cellule ; une liste vide retire l'entrée (jamais de `[]` écrit). */
+    fun setCellImages(row: Int, col: Int, images: List<ImageRef>): TableData {
+        val updated = cellImages.toMutableMap()
+        if (images.isEmpty()) updated.remove(cellKey(row, col)) else updated[cellKey(row, col)] = images
+        return copy(cellImages = updated)
+    }
+
+    /** Ajoute une image à la fin de la cellule (sous son texte et ses autres images). */
+    fun ajouterImage(row: Int, col: Int, image: ImageRef): TableData =
+        setCellImages(row, col, imagesAt(row, col) + image)
+
+    /** Retire l'image [id], où qu'elle soit dans le tableau. */
+    fun retirerImage(id: String): TableData {
+        if (cellImages.values.none { liste -> liste.any { it.id == id } }) return this
+        val updated = cellImages.mapValues { (_, liste) -> liste.filterNot { it.id == id } }.filterValues { it.isNotEmpty() }
+        return copy(cellImages = updated)
+    }
+
+    /** Remplace l'image [id] par ce que rend [transformation] (taille, rotation). */
+    fun modifierImage(id: String, transformation: (ImageRef) -> ImageRef): TableData {
+        if (cellImages.values.none { liste -> liste.any { it.id == id } }) return this
+        return copy(cellImages = cellImages.mapValues { (_, liste) -> liste.map { if (it.id == id) transformation(it) else it } })
+    }
+
+    /** L'image [id] et sa cellule, si elle est dans ce tableau. */
+    fun trouverImage(id: String): Pair<Pair<Int, Int>, ImageRef>? {
+        cellImages.forEach { (cle, liste) ->
+            val image = liste.firstOrNull { it.id == id } ?: return@forEach
+            val position = parseKey(cle) ?: return@forEach
+            return position to image
+        }
+        return null
+    }
+
+    /**
+     * Réécrit les clés d'une carte « ligne:colonne » après un déplacement de lignes ou de
+     * colonnes ; `null` = la cellule disparaît. Sert aux mises en forme ET aux images (D-064) :
+     * une insertion qui ne décalerait que l'une des deux laisserait l'image sur la mauvaise case.
+     */
+    private fun <V> deplacerCles(carte: Map<String, V>, transform: (row: Int, col: Int) -> Pair<Int, Int>?): Map<String, V> {
+        if (carte.isEmpty()) return carte
+        val moved = mutableMapOf<String, V>()
+        carte.forEach { (key, valeur) ->
             val (row, col) = parseKey(key) ?: return@forEach
             transform(row, col)?.let { (newRow, newCol) ->
-                moved[cellKey(newRow, newCol)] = spans
+                moved[cellKey(newRow, newCol)] = valeur
             }
         }
         return moved
     }
+
+    /** Mises en forme et images déplacées ensemble. */
+    private fun deplacer(rows: List<List<String>>, transform: (row: Int, col: Int) -> Pair<Int, Int>?): TableData =
+        copy(rows = rows, cellSpans = deplacerCles(cellSpans, transform), cellImages = deplacerCles(cellImages, transform))
 
     fun addRow(): TableData = copy(rows = rows + listOf(List(colCount.coerceAtLeast(1)) { "" }))
 
@@ -167,19 +234,17 @@ data class TableData(
     fun insertRow(index: Int): TableData {
         val position = index.coerceIn(0, rowCount)
         val vide = List(colCount.coerceAtLeast(1)) { "" }
-        return copy(
-            rows = rows.toMutableList().apply { add(position, vide) },
-            cellSpans = moveSpans { row, col -> (if (row >= position) row + 1 else row) to col }
-        )
+        return deplacer(rows.toMutableList().apply { add(position, vide) }) { row, col ->
+            (if (row >= position) row + 1 else row) to col
+        }
     }
 
     /** Insère une colonne vide à la position [index], mises en forme décalées comprises. */
     fun insertColumn(index: Int): TableData {
         val position = index.coerceIn(0, colCount)
-        return copy(
-            rows = rows.map { ligne -> ligne.toMutableList().apply { add(position.coerceAtMost(size), "") } },
-            cellSpans = moveSpans { row, col -> row to (if (col >= position) col + 1 else col) }
-        )
+        return deplacer(rows.map { ligne -> ligne.toMutableList().apply { add(position.coerceAtMost(size), "") } }) { row, col ->
+            row to (if (col >= position) col + 1 else col)
+        }
     }
 
     /**
@@ -193,30 +258,24 @@ data class TableData(
 
     fun removeRow(index: Int): TableData = when {
         rowCount <= 1 -> this
-        else -> copy(
-            rows = rows.filterIndexed { i, _ -> i != index },
-            cellSpans = moveSpans { row, col ->
-                when {
-                    row == index -> null
-                    row > index -> (row - 1) to col
-                    else -> row to col
-                }
+        else -> deplacer(rows.filterIndexed { i, _ -> i != index }) { row, col ->
+            when {
+                row == index -> null
+                row > index -> (row - 1) to col
+                else -> row to col
             }
-        )
+        }
     }
 
     fun removeColumn(index: Int): TableData = when {
         colCount <= 1 -> this
-        else -> copy(
-            rows = rows.map { row -> row.filterIndexed { i, _ -> i != index } },
-            cellSpans = moveSpans { row, col ->
-                when {
-                    col == index -> null
-                    col > index -> row to (col - 1)
-                    else -> row to col
-                }
+        else -> deplacer(rows.map { row -> row.filterIndexed { i, _ -> i != index } }) { row, col ->
+            when {
+                col == index -> null
+                col > index -> row to (col - 1)
+                else -> row to col
             }
-        )
+        }
     }
 
     fun setCellSpans(row: Int, col: Int, spans: List<StyleSpan>): TableData {
@@ -275,12 +334,9 @@ data class TableData(
             (firstDataRow + entry.index) to (firstDataRow + position)
         }
 
-        return copy(
-            rows = header + sorted.map { it.value },
-            cellSpans = moveSpans { row, col ->
-                if (row < firstDataRow) row to col else newRowOf[row]?.let { it to col }
-            }
-        )
+        return deplacer(header + sorted.map { it.value }) { row, col ->
+            if (row < firstDataRow) row to col else newRowOf[row]?.let { it to col }
+        }
     }
 
     fun setCell(row: Int, col: Int, value: String): TableData {
@@ -449,6 +505,13 @@ data class Block(
     /** Chapeau (D-061) : paragraphe ou liste au style [STYLE_CHAPEAU]. */
     val estChapeau: Boolean get() = style == STYLE_CHAPEAU && type != BlockType.TABLE && type != BlockType.IMAGE
 
+    /**
+     * Toutes les images de ce bloc : celle d'un bloc `IMAGE`, et celles des cellules d'un tableau
+     * (D-064). C'est la liste que suivent `Item.imageIds`, l'export `.36note`, la synchronisation
+     * et le ménage des fichiers : oublier les cellules ici, c'est une sauvegarde sans leurs images.
+     */
+    val images: List<ImageRef> get() = listOfNotNull(image) + (table?.toutesLesImages().orEmpty())
+
     companion object {
         /** Style de paragraphe « Chapeau » : paragraphe d'introduction, un peu plus grand. */
         const val STYLE_CHAPEAU = "chapeau"
@@ -550,6 +613,13 @@ data class Item(
     val isNote: Boolean get() = type == ItemType.NOTE
     val isProtected: Boolean get() = lock != null || lockOwnerId != null
 }
+
+/**
+ * Identifiants des images de ces blocs — blocs `IMAGE` et cellules de tableau —, dans l'ordre de
+ * la note. C'est le contenu de `Item.imageIds` ; sans image de cellule, la même liste qu'avant la
+ * 1.27 (aucun dédoublonnage : une note relue ne doit pas changer d'empreinte).
+ */
+fun idsDesImages(blocs: List<Block>): List<String> = blocs.flatMap { b -> b.images.map { it.id } }
 
 /** Résultat de l'analyse d'un contenu importé (Markdown, HTML, Word…). */
 data class ParsedNote(val title: String?, val blocks: List<Block>)

@@ -111,6 +111,8 @@ object HtmlSupport {
                         row.forEachIndexed { col, cell ->
                             sb.append("<").append(tag).append(">")
                                 .append(enLigneHtml(cell, table.spansAt(index, col)))
+                                // Images de la cellule (D-064) : le même marqueur que celui d'un bloc image.
+                                .append("<em>[image]</em>".repeat(table.imagesAt(index, col).size).let { if (it.isEmpty() || cell.isEmpty()) it else " $it" })
                                 .append("</").append(tag).append(">")
                         }
                         sb.append("</tr>\n")

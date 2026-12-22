@@ -458,7 +458,7 @@ class PartageActivity : FragmentActivity() {
             createdAt = maintenant,
             updatedAt = maintenant,
             blocks = blocs,
-            imageIds = blocs.mapNotNull { it.image?.id }
+            imageIds = com.note36.app.data.idsDesImages(blocs)
         )
         app.repository.upsert(note)
         app.repository.flush()

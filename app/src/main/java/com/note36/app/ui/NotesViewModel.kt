@@ -126,10 +126,35 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun closeNote() {
+        val fermee = openNoteId
         openNoteId = null
         flushPendingEncrypt()
+        // Avant le reverrouillage : une note protégée doit encore être lisible pour son ménage.
+        fermee?.let { menageImages(it) }
         repo.flush()
         enforceAutoRelock()
+    }
+
+    /**
+     * Images vues dans chaque note pendant qu'on l'éditait sur ce téléphone (1.27).
+     *
+     * Retirer une image (bloc, cellule de tableau, ligne ou colonne supprimée) n'efface plus son
+     * fichier sur-le-champ : l'annulation doit pouvoir la rendre. Le ménage se fait à la fermeture
+     * de la note ([menageImages]) : les images vues ici et que la note ne cite plus.
+     */
+    private val imagesVues = mutableMapOf<String, MutableSet<String>>()
+
+    /**
+     * Efface les fichiers des images vues pendant l'édition de [noteId] que la note ne cite plus.
+     * Rien si la note est illisible (verrouillée) : mieux vaut un fichier orphelin qu'une image
+     * effacée à tort (voir `ImageStore.effacer`).
+     */
+    private fun menageImages(noteId: String) {
+        val vues = imagesVues.remove(noteId) ?: return
+        val item = repo.find(noteId) ?: return
+        val blocs = access.blocksOf(item) ?: return
+        val orphelines = vues - ImageStore.referencees(blocs).toSet() - item.imageIds.toSet()
+        if (orphelines.isNotEmpty()) ImageStore.effacer(getApplication(), orphelines)
     }
 
     /** Remonte d'un niveau. Retourne false s'il n'y a plus de niveau au-dessus. */
@@ -440,6 +465,10 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
     private var pendingEncryptJob: Job? = null
 
     fun updateBlocks(noteId: String, blocks: List<Block>) {
+        // Images d'avant et d'après : celles qui partent seront effacées à la fermeture.
+        val vues = imagesVues.getOrPut(noteId) { mutableSetOf() }
+        repo.find(noteId)?.let { item -> access.blocksOf(item)?.let { vues += ImageStore.referencees(it) } }
+        vues += ImageStore.referencees(blocks)
         // Sérialiser puis chiffrer toute la note à chaque frappe coûte cher sur une note longue :
         // on regroupe les frappes rapprochées. Le cache en clair reste la source affichée, et
         // tout point de sortie (fermeture, verrouillage, déplacement…) force l'écriture avant

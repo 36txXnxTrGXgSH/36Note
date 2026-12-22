@@ -209,6 +209,26 @@ object ImageStore {
         }
     }
 
+    /**
+     * Copie d'une image, pour des cellules copiées puis collées (1.27, D-064) : **un nouveau
+     * fichier, avec sa propre clé**, jamais deux références au même fichier — effacer l'une
+     * détruirait l'autre. Les octets déchiffrés sont recopiés tels quels (aucun réencodage, la
+     * résolution reste celle de l'original). `null` si l'original est illisible.
+     */
+    fun dupliquer(context: Context, reference: ImageRef): ImageRef? = try {
+        val octets = lire(context, reference)
+        if (octets == null) null
+        else {
+            val cle = ByteArray(32).also { SecureRandom().nextBytes(it) }
+            val id = UUID.randomUUID().toString()
+            fichier(context, id).writeText(Crypto.encrypt(Crypto.keyFromBytes(cle), octets))
+            reference.copy(id = id, key = Crypto.b64(cle), version = 0)
+        }
+    } catch (t: Throwable) {
+        Log.e(TAG, "Copie de l'image ${reference.id} impossible", t)
+        null
+    }
+
     /** Efface tout : réservé à « Supprimer toutes les notes et dossiers ». */
     fun toutEffacer(context: Context) {
         runCatching { dossier(context).listFiles()?.forEach { it.delete() } }
@@ -273,9 +293,8 @@ object ImageStore {
         return m
     }
 
-    /** Identifiants des images référencées par ces blocs. */
-    fun referencees(blocs: List<Block>): List<String> =
-        blocs.mapNotNull { it.image?.id }
+    /** Identifiants des images référencées par ces blocs, cellules de tableau comprises (D-064). */
+    fun referencees(blocs: List<Block>): List<String> = idsDesImages(blocs)
 
     // ---------------------------------------------------------------- redimensionnement
 

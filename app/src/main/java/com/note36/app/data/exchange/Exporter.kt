@@ -36,7 +36,14 @@ object Exporter {
 
     // ---------------------------------------------------------------- Markdown
 
-/** Légende d'une image, ou un mot par défaut : un marqueur vide ne dirait rien au lecteur. */
+    /**
+     * Le texte d'une cellule suivi d'un [marqueur] par image de la cellule (D-064), séparés par
+     * une espace ; sans image, le texte tel quel (les exports d'avant la 1.27 ne changent pas).
+     */
+    internal fun avecImages(texte: String, nombre: Int, marqueur: String): String =
+        if (nombre <= 0) texte else (listOf(texte).filter { it.isNotEmpty() } + List(nombre) { marqueur }).joinToString(" ")
+
+    /** Légende d'une image, ou un mot par défaut : un marqueur vide ne dirait rien au lecteur. */
     private fun legende(bloc: Block): String = bloc.text.trim().ifBlank { "Image" }
 
     /**
@@ -144,7 +151,11 @@ object Exporter {
                         sb.append("| ")
                             .append(
                                 row.withIndex().joinToString(" | ") { (col, cellule) ->
-                                    texteMarkdown(cellule, table.spansAt(index, col)).replace("|", "\\|").ifBlank { " " }
+                                    // Images de la cellule (D-064) : le même marqueur que celui d'un bloc image.
+                                    avecImages(
+                                        texteMarkdown(cellule, table.spansAt(index, col)).replace("|", "\\|"),
+                                        table.imagesAt(index, col).size, "*(image : Image)*"
+                                    ).ifBlank { " " }
                                 }
                             )
                             .append(" |\n")
@@ -230,10 +241,14 @@ object Exporter {
                 BlockType.TABLE -> {
                     val table = block.table ?: return@forEach
                     if (table.rows.isEmpty()) return@forEach
-                    val widths = IntArray(table.colCount) { column ->
-                        table.rows.maxOf { row -> row.getOrElse(column) { "" }.length }
+                    // Une image de cellule (D-064) se signale comme une image de la note : « 🖼 ».
+                    val textes = table.rows.mapIndexed { l, row ->
+                        row.mapIndexed { c, cell -> avecImages(cell, table.imagesAt(l, c).size, "🖼") }
                     }
-                    table.rows.forEachIndexed { rowIndex, row ->
+                    val widths = IntArray(table.colCount) { column ->
+                        textes.maxOf { row -> row.getOrElse(column) { "" }.length }
+                    }
+                    textes.forEachIndexed { rowIndex, row ->
                         val line = row.mapIndexed { column, cell ->
                             cell.padEnd(widths.getOrElse(column) { cell.length })
                         }.joinToString("  |  ").trimEnd()
