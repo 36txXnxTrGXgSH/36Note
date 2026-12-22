@@ -10,7 +10,7 @@ plus récent.
 
 > 🇫🇷 Application en français uniquement. 🤖 Entièrement réalisée avec Claude.
 
-**Version 0.1.6 du 22 décembre 2026.** L'avancement est suivi dans [`backlog/`](backlog/)
+**Version 0.1.7 du 22 décembre 2026.** L'avancement est suivi dans [`backlog/`](backlog/)
 (une fiche par fonction) ; les choix sont consignés dans [`docs/DECISIONS.md`](docs/DECISIONS.md),
 les versions dans [`CHANGELOG.md`](CHANGELOG.md).
 
@@ -76,12 +76,12 @@ retrouve sa taille, sa place et son thème de couleurs.
 
 ## Télécharger
 
-Dans la page de version **`windows-v0.1.6`** de ce dépôt (rubrique *Releases*), deux fichiers,
+Dans la page de version **`windows-v0.1.7`** de ce dépôt (rubrique *Releases*), deux fichiers,
 au choix :
 
-- **`36Note-Setup-0.1.6.exe`** : l'installeur, conseillé. Un seul fichier qui pose 36Note
+- **`36Note-Setup-0.1.7.exe`** : l'installeur, conseillé. Un seul fichier qui pose 36Note
   pour votre compte Windows.
-- **`36Note-Portable-0.1.6.exe`** : la version portable, sans installation, à poser où vous
+- **`36Note-Portable-0.1.7.exe`** : la version portable, sans installation, à poser où vous
   voulez (clé USB).
 
 `SHA256SUMS.txt`, à côté, donne leurs empreintes SHA-256. Il n'y a plus d'archive zip (la
@@ -89,19 +89,19 @@ version 0.1.0 était livrée en archive avec `installer.bat`).
 
 ## Installer
 
-Lancez `36Note-Setup-0.1.6.exe` : une petite fenêtre montre le dossier d'installation, une case
+Lancez `36Note-Setup-0.1.7.exe` : une petite fenêtre montre le dossier d'installation, une case
 « Raccourci sur le bureau » (cochée), « Installer », puis « Lancer 36Note ». Aucun droit
 d'administrateur, rien de téléchargé.
 
 - Les programmes vont dans `%LOCALAPPDATA%\Programs\36Note` ; les raccourcis « 36Note » (vue
   complète) et « 36Note Rapide » (notes rapides) apparaissent dans le menu Démarrer, et sur le
-  bureau si la case est cochée. Sans fenêtre : `36Note-Setup-0.1.6.exe --silencieux
+  bureau si la case est cochée. Sans fenêtre : `36Note-Setup-0.1.7.exe --silencieux
   [--sans-bureau]`.
 - **Mettre à jour** : fermez 36Note (et le client IA qui utilise le connecteur), puis lancez le
   `36Note-Setup-<version>.exe` de la nouvelle version, par-dessus l'ancienne. Tant que l'un
   d'eux tourne, la mise à jour est refusée et rien n'est changé ; sinon les programmes sont
   remplacés d'un coup.
-- **Installé avec l'archive de la version 0.1.0 ?** Lancez simplement `36Note-Setup-0.1.6.exe` :
+- **Installé avec l'archive de la version 0.1.0 ?** Lancez simplement `36Note-Setup-0.1.7.exe` :
   il reprend l'installation faite par `installer.bat` (même dossier), remplace les programmes,
   les raccourcis et l'entrée « Applications installées », et retire les anciens scripts
   (`desinstaller.ps1`, `commun.ps1`). Si vous gardiez l'archive décompressée dans un dossier à
@@ -123,7 +123,7 @@ Le détail est dans le `LISEZ-MOI.txt` posé avec les programmes
 
 ## Version portable
 
-`36Note-Portable-0.1.6.exe` est un seul fichier, sans installation : posez-le où vous voulez
+`36Note-Portable-0.1.7.exe` est un seul fichier, sans installation : posez-le où vous voulez
 (clé USB, dossier à vous) et lancez-le.
 
 - Notes, réglages et taille des fenêtres vont dans `36Note-donnees\` à côté de lui (créé au
@@ -143,9 +143,9 @@ Le détail est dans le `LISEZ-MOI.txt` posé avec les programmes
 
 36Note n'est **pas signé** : au premier lancement de l'un des deux `.exe`, Windows peut afficher
 « Windows a protégé votre ordinateur ». Cliquez sur « Informations complémentaires », puis
-« Exécuter quand même », si le fichier vient bien de la page de version `windows-v0.1.6` de ce
+« Exécuter quand même », si le fichier vient bien de la page de version `windows-v0.1.7` de ce
 dépôt ; vérifiez au besoin son empreinte avec `SHA256SUMS.txt`
-(`Get-FileHash .\36Note-Setup-0.1.6.exe` dans PowerShell).
+(`Get-FileHash .\36Note-Setup-0.1.7.exe` dans PowerShell).
 
 ## 36Note et NVIDIA App
 

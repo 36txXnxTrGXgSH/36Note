@@ -25,7 +25,7 @@ use note36_core::operations::Operations;
 use note36_core::rapide::VersionRapide;
 use note36_core::trousseau::Trousseau;
 
-use super::{Dialogue, NOUVEL_ESSAI_MEMOIRE, NOUVELLE_PAGE, NOUVELLE_SECTION, VueComplete};
+use super::{Dialogue, NOUVEAU_GROUPE, NOUVEL_ESSAI_MEMOIRE, NOUVELLE_PAGE, NOUVELLE_SECTION, VueComplete};
 use crate::coffres_ui::deverrouillage;
 use crate::onglets::ecrivain::{Demande, Reponse};
 use crate::redaction::Recreation;
@@ -43,6 +43,11 @@ pub enum OperationVue {
         cle_portefeuille: String,
         titre: String,
         couleur: i32,
+    },
+    /// Nouveau groupe de pages : un dossier dans la section ou le groupe `parent` (FR-149).
+    CreerGroupe {
+        parent: String,
+        titre: String,
     },
     /// Nouvelle page dans `parent` ; `mere` : sous-page de cette page (FR-055).
     CreerPage {
@@ -101,6 +106,8 @@ pub enum IssueVue {
         id: String,
     },
     PageCreee(String),
+    /// Groupe de pages créé (FR-149) : proposé au renommage.
+    GroupeCree(String),
     /// Page supprimée ailleurs recréée : `ancienne` → `nouvelle`, écrite avec `version`.
     PageRecreee {
         ancienne: String,
@@ -132,6 +139,10 @@ pub fn executer(
         } => ops
             .creer_dossier(Some(&portefeuille), &titre, couleur)
             .map(|id| IssueVue::SectionCreee { cle_portefeuille, id })
+            .map_err(|e| texte(&e)),
+        OperationVue::CreerGroupe { parent, titre } => ops
+            .creer_dossier(Some(&parent), &titre, 0)
+            .map(IssueVue::GroupeCree)
             .map_err(|e| texte(&e)),
         // Une sous-page naît dans le dossier de sa mère, avec sa relation, en une transaction.
         OperationVue::CreerPage { parent, mere, titre } => match &mere {
@@ -295,6 +306,13 @@ impl VueComplete {
                 self.dialogue = Some(Dialogue::Renommer {
                     id,
                     titre: NOUVELLE_SECTION.to_owned(),
+                });
+            }
+            Ok(IssueVue::GroupeCree(id)) => {
+                self.rafraichir();
+                self.dialogue = Some(Dialogue::Renommer {
+                    id,
+                    titre: NOUVEAU_GROUPE.to_owned(),
                 });
             }
             // Rendue par `noter_recreation` (jeton retenu dans `recreations`).

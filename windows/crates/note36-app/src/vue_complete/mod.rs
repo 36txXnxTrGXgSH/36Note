@@ -122,6 +122,8 @@ pub enum Action {
         couleur: i32,
     },
     NouvelleSection,
+    /// Nouveau groupe de pages dans cette section ou ce groupe (FR-149).
+    NouveauGroupe(String),
     NouvellePage,
     NouvelleSousPage(String),
     DemanderRenommage {
@@ -661,6 +663,7 @@ impl VueComplete {
                 Ok(())
             }
             Action::NouvelleSection => self.nouvelle_section(),
+            Action::NouveauGroupe(parent) => self.nouveau_groupe(parent),
             Action::NouvellePage => self.nouvelle_page(None),
             Action::NouvelleSousPage(mere) => self.nouvelle_page(Some(mere)),
             Action::DemanderRenommage { id, titre } => {
@@ -748,6 +751,17 @@ impl VueComplete {
             cle_portefeuille: cle_p,
             titre: NOUVELLE_SECTION.to_owned(),
             couleur,
+        });
+        Ok(())
+    }
+
+    fn nouveau_groupe(&mut self, parent: String) -> Result<(), String> {
+        if self.verrouille(&parent) {
+            return Err("Ce dossier est protégé et verrouillé. Déverrouillez-le d’abord.".to_owned());
+        }
+        self.ecrire(OperationVue::CreerGroupe {
+            parent,
+            titre: NOUVEAU_GROUPE.to_owned(),
         });
         Ok(())
     }
@@ -1027,6 +1041,8 @@ fn champ_du_dialogue(ui: &mut Ui, texte: &mut String, aide: Option<&str>, premie
 
 /// Titre d'une section créée (proposée au renommage).
 pub(super) const NOUVELLE_SECTION: &str = "Nouvelle section";
+/// Titre d'un groupe de pages créé (proposé au renommage, FR-149).
+pub(super) const NOUVEAU_GROUPE: &str = "Nouveau groupe";
 /// Titre d'une page créée (proposée au renommage).
 pub(super) const NOUVELLE_PAGE: &str = "Nouvelle page";
 

@@ -71,6 +71,30 @@ pub struct Entree {
 /// Toutes les versions, **la plus récente en tête** (ordre d'affichage).
 pub const NOUVEAUTES: &[Entree] = &[
     Entree {
+        version: "0.1.7",
+        date: "22 décembre 2026",
+        lignes: &[
+            Ligne {
+                genre: Genre::Nouveau,
+                texte: "Vue complète : clic droit sur un dossier, une section ou un groupe de \
+                        pages, « Déplacer vers » : une section devient un dossier de la \
+                        colonne de gauche, un dossier devient la section d’un autre, ou un groupe \
+                        de pages dans une section. Tout son contenu suit.",
+            },
+            Ligne {
+                genre: Genre::Nouveau,
+                texte: "Vue complète : « Nouveau groupe de pages » dans le clic droit \
+                        d’une section ou d’un groupe. Les groupes se replient dans la colonne des \
+                        pages et peuvent contenir d’autres groupes, sans limite de niveaux.",
+            },
+            Ligne {
+                genre: Genre::Nouveau,
+                texte: "Les groupes de pages ont leur clic droit : renommer, couleur, \
+                        déplacer, protéger, supprimer.",
+            },
+        ],
+    },
+    Entree {
         version: "0.1.6",
         date: "22 décembre 2026",
         lignes: &[

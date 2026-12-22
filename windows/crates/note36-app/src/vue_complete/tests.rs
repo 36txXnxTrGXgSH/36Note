@@ -441,3 +441,99 @@ fn affichage_sans_fenetre() {
     image(&mut v);
     assert!(v.erreur.is_none(), "{:?}", v.erreur);
 }
+
+/// FR-149 : un dossier change de niveau par « Déplacer vers » : section → portefeuille,
+/// portefeuille → section d'un autre, section → groupe de pages ; jamais dans lui-même.
+#[test]
+fn deplacer_des_dossiers_entre_niveaux() {
+    let (_d, m) = magasin("dossiers");
+    let t = Trousseau::nouveau();
+    let ops = Operations::new(&m, &t);
+    let perso = ops.creer_dossier(None, "Perso", 2).unwrap();
+    let travail = ops.creer_dossier(None, "Travail", 3).unwrap();
+    let recettes = ops.creer_dossier(Some(&perso), "Recettes", 4).unwrap();
+    let voyages = ops.creer_dossier(Some(&perso), "Voyages", 5).unwrap();
+    let tarte = ops.creer_note(Some(&recettes), "Tarte", 0, Vec::new()).unwrap();
+    let mut v = vue(&m);
+    // Menu : ni le dossier lui-même, ni ses sections ; Recettes peut aller dans Travail.
+    let destinations = super::portefeuilles::destinations_de_dossier(&v, &perso);
+    assert_eq!(destinations.len(), 1, "seul Travail est proposé");
+    assert_eq!(destinations[0].1, travail);
+    // Section → portefeuille, avec sa page.
+    v.appliquer(Action::Deplacer {
+        id: recettes.clone(),
+        parent: None,
+    });
+    v.attendre_ecritures();
+    v.rafraichir();
+    assert!(titres(&m, None).contains(&"Recettes".to_owned()));
+    assert_eq!(titres(&m, Some(&recettes)), ["Tarte"]);
+    // Portefeuille → section d'un autre portefeuille.
+    v.appliquer(Action::Deplacer {
+        id: recettes.clone(),
+        parent: Some(travail.clone()),
+    });
+    v.attendre_ecritures();
+    v.rafraichir();
+    assert_eq!(titres(&m, Some(&travail)), ["Recettes"]);
+    // Section → groupe de pages dans une autre section : visible dans la colonne des pages.
+    v.appliquer(Action::Deplacer {
+        id: recettes.clone(),
+        parent: Some(voyages.clone()),
+    });
+    v.attendre_ecritures();
+    v.rafraichir();
+    assert_eq!(titres(&m, Some(&voyages)), ["Recettes"]);
+    let groupe = v
+        .arbo
+        .portefeuilles
+        .iter()
+        .flat_map(|p| &p.sections)
+        .find(|s| s.id.as_deref() == Some(voyages.as_str()))
+        .and_then(|s| {
+            s.entrees.iter().find_map(|e| match e {
+                note36_core::arborescence::Entree::Groupe(g) => Some(g.id.clone()),
+                note36_core::arborescence::Entree::Page(_) => None,
+            })
+        });
+    assert_eq!(groupe.as_deref(), Some(recettes.as_str()));
+    // Jamais dans lui-même ni dans ce qu'il contient : refusé, rien ne bouge.
+    v.appliquer(Action::Deplacer {
+        id: perso.clone(),
+        parent: Some(voyages.clone()),
+    });
+    v.attendre_ecritures();
+    assert!(titres(&m, None).contains(&"Perso".to_owned()));
+    let _ = tarte;
+}
+
+/// FR-149 : « Nouveau groupe de pages » d'une section crée un dossier dedans, proposé au
+/// renommage, montré comme groupe dans la colonne des pages ; un groupe peut en contenir un autre.
+#[test]
+fn nouveau_groupe_de_pages_dans_une_section_puis_dans_un_groupe() {
+    let (_d, m) = magasin("groupe");
+    let t = Trousseau::nouveau();
+    let ops = Operations::new(&m, &t);
+    let perso = ops.creer_dossier(None, "Perso", 2).unwrap();
+    let recettes = ops.creer_dossier(Some(&perso), "Recettes", 4).unwrap();
+    let mut v = vue(&m);
+    v.appliquer(Action::NouveauGroupe(recettes.clone()));
+    v.attendre_ecritures();
+    assert_eq!(titres(&m, Some(&recettes)), [super::NOUVEAU_GROUPE]);
+    let groupe = m
+        .lire()
+        .unwrap()
+        .iter()
+        .find(|i| i.parent_id.as_deref() == Some(recettes.as_str()))
+        .map(|i| i.id.clone())
+        .unwrap();
+    assert!(
+        matches!(&v.dialogue, Some(super::Dialogue::Renommer { id, .. }) if *id == groupe),
+        "proposé au renommage"
+    );
+    v.dialogue = None;
+    // Un groupe dans le groupe.
+    v.appliquer(Action::NouveauGroupe(groupe.clone()));
+    v.attendre_ecritures();
+    assert_eq!(titres(&m, Some(&groupe)), [super::NOUVEAU_GROUPE]);
+}

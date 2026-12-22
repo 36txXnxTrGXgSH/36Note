@@ -73,7 +73,7 @@ impl VueComplete {
         });
         if depuis_ferme {
             return Err(
-                "Déplacement impossible : la page est dans un dossier protégé et verrouillé. \
+                "Déplacement impossible : l’élément est dans un dossier protégé et verrouillé. \
                         Déverrouillez-le d’abord."
                     .to_owned(),
             );

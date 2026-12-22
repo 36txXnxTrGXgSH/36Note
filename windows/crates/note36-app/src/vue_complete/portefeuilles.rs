@@ -209,6 +209,20 @@ fn ligne_de_portefeuille(vue: &mut VueComplete, ui: &mut Ui, theme: &Theme, lign
 /// Menu contextuel d'un dossier (portefeuille ou section) : renommer, couleur, protéger,
 /// supprimer (corbeille).
 pub(super) fn menu_contextuel(vue: &mut VueComplete, ui: &mut Ui, id: &str, titre: &str, couleur: i32) {
+    // Section ou groupe (un dossier rangé dans un autre) : un groupe de pages s'y crée (FR-149).
+    if vue.item(id).is_some_and(|i| i.parent_id.is_some()) {
+        if ui
+            .button("Nouveau groupe de pages")
+            .on_hover_text(
+                "Un dossier dans la colonne des pages, qui se replie et peut contenir d’autres groupes.",
+            )
+            .clicked()
+        {
+            vue.actions.push(Action::NouveauGroupe(id.to_owned()));
+            ui.close();
+        }
+        ui.separator();
+    }
     if ui.button("Renommer…").clicked() {
         vue.actions.push(Action::DemanderRenommage {
             id: id.to_owned(),
@@ -225,12 +239,87 @@ pub(super) fn menu_contextuel(vue: &mut VueComplete, ui: &mut Ui, id: &str, titr
             ui.close();
         }
     });
+    menu_deplacer_dossier(vue, ui, id);
     super::protection::menu(vue, ui, id);
     ui.separator();
     if ui.button("Supprimer…").clicked() {
         vue.actions.push(Action::DemanderSuppression {
             id: id.to_owned(),
             titre: titre.to_owned(),
+        });
+        ui.close();
+    }
+}
+
+/// Un portefeuille où ranger un dossier : son titre, son id, et ses sections (titre, id).
+pub(super) type DestinationDossier = (String, String, Vec<(String, String)>);
+
+/// Où peut aller le dossier `id` (FR-149) : à la racine (il devient un portefeuille), dans un
+/// portefeuille (il en devient une section), ou dans une section (il y devient un groupe de
+/// pages). Ni lui-même ni ce qu'il contient ; la place actuelle est grisée. Chaque entrée :
+/// (portefeuille, parent visé pour « section de », sections : (titre, id)).
+pub(super) fn destinations_de_dossier(vue: &VueComplete, id: &str) -> Vec<DestinationDossier> {
+    vue.arbo
+        .portefeuilles
+        .iter()
+        .filter_map(|p| {
+            let pid = p.id.clone().filter(|pid| pid != id)?;
+            let sections = p
+                .sections
+                .iter()
+                .filter_map(|s| {
+                    let sid = s.id.clone().filter(|sid| sid != id)?;
+                    Some((s.titre.clone(), sid))
+                })
+                .collect();
+            Some((p.titre.clone(), pid, sections))
+        })
+        .collect()
+}
+
+/// Sous-menu « Déplacer vers » d'un dossier (portefeuille, section ou groupe de pages, FR-149).
+fn menu_deplacer_dossier(vue: &mut VueComplete, ui: &mut Ui, id: &str) {
+    let parent = vue.item(id).and_then(|i| i.parent_id.clone());
+    let destinations = destinations_de_dossier(vue, id);
+    let mut choix: Option<Option<String>> = None;
+    ui.menu_button("Déplacer vers", |ui| {
+        if ui
+            .add_enabled(
+                parent.is_some(),
+                egui::Button::new("Portefeuille (colonne de gauche)"),
+            )
+            .on_hover_text("Le dossier devient un portefeuille, avec tout ce qu’il contient.")
+            .clicked()
+        {
+            choix = Some(None);
+        }
+        ui.separator();
+        for (titre, pid, sections) in &destinations {
+            ui.menu_button(titre, |ui| {
+                let ici = parent.as_deref() == Some(pid.as_str());
+                if ui
+                    .add_enabled(!ici, egui::Button::new(format!("Section de « {titre} »")))
+                    .clicked()
+                {
+                    choix = Some(Some(pid.clone()));
+                }
+                if !sections.is_empty() {
+                    ui.separator();
+                    ui.label(RichText::new("Groupe de pages dans :").size(11.0).weak());
+                }
+                for (section, sid) in sections {
+                    let ici = parent.as_deref() == Some(sid.as_str());
+                    if ui.add_enabled(!ici, egui::Button::new(section)).clicked() {
+                        choix = Some(Some(sid.clone()));
+                    }
+                }
+            });
+        }
+    });
+    if let Some(cible) = choix {
+        vue.actions.push(Action::Deplacer {
+            id: id.to_owned(),
+            parent: cible,
         });
         ui.close();
     }

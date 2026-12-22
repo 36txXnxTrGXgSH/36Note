@@ -1440,7 +1440,7 @@ checksum = "2bf50223579dc7cdcfb3bfcacf7069ff68243f8c363f62ffa99cf000a6b9c451"
 
 [[package]]
 name = "note36-app"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "anyhow",
  "arboard",
@@ -1461,7 +1461,7 @@ dependencies = [
 
 [[package]]
 name = "note36-core"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -1479,7 +1479,7 @@ dependencies = [
 
 [[package]]
 name = "note36-ia"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "anyhow",
  "note36-core",
@@ -1493,7 +1493,7 @@ dependencies = [
 
 [[package]]
 name = "note36-installeur"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "eframe",
  "egui",
@@ -1505,7 +1505,7 @@ dependencies = [
 
 [[package]]
 name = "note36-sync"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "keyring",
  "note36-core",

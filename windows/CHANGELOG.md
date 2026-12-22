@@ -5,6 +5,17 @@ Tenu par l'agent Package, version par version, en français et du point de vue d
 Chaque version reprend les lignes de son entrée dans `crates/note36-app/src/nouveautes.rs`
 (fenêtre « Nouveautés » de l'application) : les deux sont modifiés ensemble.
 
+## 0.1.7 — 22 décembre 2026
+
+- **Nouveau** : vue complète : clic droit sur un dossier, une section ou un groupe de pages,
+  « Déplacer vers » : une section devient un dossier de la colonne de gauche, un dossier devient
+  la section d’un autre, ou un groupe de pages dans une section. Tout son contenu suit.
+- **Nouveau** : vue complète : « Nouveau groupe de pages » dans le clic droit d’une section ou
+  d’un groupe. Les groupes se replient dans la colonne des pages et peuvent contenir d’autres
+  groupes, sans limite de niveaux.
+- **Nouveau** : les groupes de pages ont leur clic droit : renommer, couleur, déplacer,
+  protéger, supprimer.
+
 ## 0.1.6 — 22 décembre 2026
 
 - **Nouveau** : tableaux : Entrée dans la dernière colonne ajoute une ligne juste dessous et

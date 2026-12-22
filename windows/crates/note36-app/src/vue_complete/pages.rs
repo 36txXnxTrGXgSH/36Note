@@ -159,7 +159,7 @@ pub(super) fn afficher(vue: &mut VueComplete, ctx: &egui::Context, theme: &Theme
                                 titre,
                                 retrait,
                                 ouvert,
-                            } => ligne_de_groupe(ui, theme, id, titre, *retrait, *ouvert),
+                            } => ligne_de_groupe(vue, ui, theme, id, titre, *retrait, *ouvert),
                         }
                     }
                     ui.add_space(4.0);
@@ -246,7 +246,15 @@ fn preparer_page(vue: &VueComplete, page: &Page, retrait: f32, maintenant: i64, 
     }
 }
 
-fn ligne_de_groupe(ui: &mut Ui, theme: &Theme, id: &str, titre: &str, retrait: f32, ouvert: bool) {
+fn ligne_de_groupe(
+    vue: &mut VueComplete,
+    ui: &mut Ui,
+    theme: &Theme,
+    id: &str,
+    titre: &str,
+    retrait: f32,
+    ouvert: bool,
+) {
     let (rect, reponse) = ui.allocate_exact_size(vec2(ui.available_width(), LIGNE_GROUPE), Sense::click());
     if reponse.hovered() {
         ui.painter()
@@ -272,6 +280,9 @@ fn ligne_de_groupe(ui: &mut Ui, theme: &Theme, id: &str, titre: &str, retrait: f
     if reponse.clicked() {
         ui.ctx().data_mut(|d| d.insert_temp(id_groupe(id), !ouvert));
     }
+    // Un groupe est un dossier : renommer, déplacer (FR-149), protéger, supprimer.
+    let couleur = vue.item(id).map_or(0, |i| i.color_index);
+    reponse.context_menu(|ui| super::portefeuilles::menu_contextuel(vue, ui, id, titre, couleur));
 }
 
 fn ligne_de_page(
