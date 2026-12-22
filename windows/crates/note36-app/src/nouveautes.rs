@@ -71,6 +71,43 @@ pub struct Entree {
 /// Toutes les versions, **la plus récente en tête** (ordre d'affichage).
 pub const NOUVEAUTES: &[Entree] = &[
     Entree {
+        version: "0.1.6",
+        date: "22 décembre 2026",
+        lignes: &[
+            Ligne {
+                genre: Genre::Nouveau,
+                texte: "Tableaux : Entrée dans la dernière colonne ajoute une ligne juste \
+                        dessous et place le curseur dans sa première cellule.",
+            },
+            Ligne {
+                genre: Genre::Nouveau,
+                texte: "Tableaux : un curseur se pose à droite du tableau (clic à sa droite, \
+                        ou la flèche droite au bout de la dernière cellule) ; Entrée y ouvre une ligne sous \
+                        le tableau.",
+            },
+            Ligne {
+                genre: Genre::Nouveau,
+                texte: "Tableaux : des lignes entières choisies se suppriment avec Retour \
+                        arrière (des colonnes entières aussi) ; Suppr efface seulement le \
+                        texte des cellules choisies.",
+            },
+            Ligne {
+                genre: Genre::Corrige,
+                texte: "On peut toujours écrire sous un tableau, même placé en fin de note.",
+            },
+            Ligne {
+                genre: Genre::Corrige,
+                texte: "Notes rapides : une sélection de mots et de tableaux s’efface d’un coup \
+                        (Retour arrière ou Suppr) ; Ctrl+Z rend le texte et les tableaux.",
+            },
+            Ligne {
+                genre: Genre::Ameliore,
+                texte: "Vue complète : effacer une sélection qui prend des tableaux ou des images \
+                        ne demande plus de confirmation ; Ctrl+Z rattrape tout en une fois.",
+            },
+        ],
+    },
+    Entree {
         version: "0.1.5",
         date: "22 décembre 2026",
         lignes: &[

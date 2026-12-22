@@ -1077,7 +1077,7 @@ fn bandeau_de_la_vue_complete() {
 }
 
 #[test]
-fn copier_un_tableau_en_tsv_et_couper_refuse() {
+fn copier_un_tableau_en_tsv_couper_refuse_suppr_l_efface() {
     let ctx = Context::default();
     let mut images = Images::nouvelles(std::env::temp_dir().join("36note-essai-sans-images"));
     let mut tableau = TableData::de_taille(2, 2, true);
@@ -1100,7 +1100,8 @@ fn copier_un_tableau_en_tsv_et_couper_refuse() {
     let sortie = image_note(&ctx, &mut r, &mut images, "n4", vec![Event::Cut]);
     assert_eq!(texte_copie(&sortie), None, "couper refusé : rien copié");
     assert_eq!(r.edition.doc.vers_blocs(), avant, "couper refusé : rien supprimé");
-    // Suppr sur la même sélection : le texte part, le tableau reste.
+    // Suppr sur la même sélection : le texte et le tableau partent, sans confirmation (FR-147) ;
+    // Ctrl+Z rend tout.
     image_note(
         &ctx,
         &mut r,
@@ -1109,8 +1110,13 @@ fn copier_un_tableau_en_tsv_et_couper_refuse() {
         vec![touche(Key::Delete, Modifiers::NONE)],
     );
     let apres = r.edition.doc.vers_blocs();
-    assert_eq!(apres.iter().filter(|b| b.genre == BlockType::Table).count(), 1);
-    assert_eq!(apres[1].table, avant[1].table);
+    assert_eq!(apres.iter().filter(|b| b.genre == BlockType::Table).count(), 0);
+    assert!(r.edition.annuler());
+    assert_eq!(
+        r.edition.doc.vers_blocs(),
+        avant,
+        "Ctrl+Z rend le texte et le tableau"
+    );
 }
 
 /// Critère de non-perte (FR-038) : chaque note du document Android des vecteurs est ouverte,

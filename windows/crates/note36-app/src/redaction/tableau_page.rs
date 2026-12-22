@@ -462,13 +462,127 @@ impl Redaction {
                         self.edition.aller(Position::new(n + 1, 0), false);
                         Some(true)
                     }
-                    Key::Delete | Key::Backspace => Some(self.vider_cellules()),
+                    // Retour arrière sur des lignes (ou des colonnes) entières : elles sont
+                    // supprimées, le tableau entier s'il est tout pris ; sinon, comme Suppr, le
+                    // texte des cellules est effacé (FR-148).
+                    Key::Backspace => Some(self.supprimer_rangees_choisies(nl, nc)),
+                    Key::Delete => Some(self.vider_cellules()),
                     Key::Enter | Key::F2 => {
                         self.cellules = None;
                         self.ouvrir_cellule(n, s.fin.0, s.fin.1);
                         Some(false)
                     }
                     _ if ctrl => None,
+                    _ => Some(false),
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// Retour arrière sur des cellules choisies (FR-148) : des lignes entières sont supprimées,
+    /// des colonnes entières aussi ; tout le tableau pris, il disparaît. Une autre sélection est
+    /// vidée de son texte, comme Suppr. Vrai si la note a changé.
+    fn supprimer_rangees_choisies(&mut self, nl: usize, nc: usize) -> bool {
+        let Some(s) = self.cellules else {
+            return false;
+        };
+        let (n, r) = (s.ligne, s.rectangle());
+        let lignes_entieres = r.c0 == 0 && r.c1 + 1 >= nc;
+        let colonnes_entieres = r.l0 == 0 && r.l1 + 1 >= nl;
+        if !lignes_entieres && !colonnes_entieres {
+            return self.vider_cellules();
+        }
+        self.cellules = None;
+        if lignes_entieres && colonnes_entieres {
+            self.focus_demande = true;
+            return self.edition.supprimer_tableau(n);
+        }
+        let change = self.edition.modifier_tableau(n, |t| {
+            if lignes_entieres {
+                for l in (r.l0..=r.l1).rev() {
+                    t.supprimer_ligne(l);
+                }
+            } else {
+                for c in (r.c0..=r.c1).rev() {
+                    t.supprimer_colonne(c);
+                }
+            }
+        });
+        // La saisie reprend dans la cellule voisine de ce qui a été supprimé.
+        if let Some(t) = self.edition.tableau(n) {
+            let (l, c) = if lignes_entieres {
+                (r.l0.min(t.nb_lignes().saturating_sub(1)), 0)
+            } else {
+                (0, r.c0.min(t.nb_colonnes().saturating_sub(1)))
+            };
+            self.ouvrir_cellule(n, l, c);
+        }
+        change
+    }
+
+    /// Clavier quand le curseur est à droite d'un tableau (FR-148) : `Some` si l'événement est
+    /// pris (vrai : la note a changé). Entrée ou la frappe ouvrent un paragraphe sous le
+    /// tableau ; ← ou ↑ reviennent dans sa dernière cellule ; → ou ↓ passent à la ligne
+    /// suivante ; Retour arrière choisit le tableau entier (un second l'efface).
+    pub(super) fn touche_apres_tableau(&mut self, ui: &Ui, evenement: &Event) -> Option<bool> {
+        let n = self.apres_tableau?;
+        let Some(t) = self.edition.tableau(n) else {
+            self.apres_tableau = None;
+            return None;
+        };
+        let (nl, nc) = (t.nb_lignes(), t.nb_colonnes());
+        let ms = Self::millisecondes(ui);
+        let ouvrir = |r: &mut Redaction| {
+            r.apres_tableau = None;
+            r.edition.enregistrer(ms, false);
+            r.edition.ouvrir_paragraphe_apres(n);
+        };
+        match evenement {
+            Event::Text(texte) if !texte.chars().any(char::is_control) => {
+                ouvrir(self);
+                self.edition.inserer(texte);
+                self.edition.enregistrer(ms, true);
+                Some(true)
+            }
+            Event::Paste(texte) => {
+                ouvrir(self);
+                self.edition.inserer(texte);
+                self.edition.enregistrer(ms, false);
+                Some(true)
+            }
+            Event::Key {
+                key,
+                pressed: true,
+                modifiers,
+                ..
+            } => {
+                if modifiers.command || modifiers.alt {
+                    // Ctrl+Z, Ctrl+V… : le texte les traite, le curseur quitte le tableau.
+                    self.apres_tableau = None;
+                    return None;
+                }
+                match key {
+                    Key::Enter => {
+                        ouvrir(self);
+                        self.edition.enregistrer(ms, false);
+                        Some(true)
+                    }
+                    Key::ArrowLeft | Key::ArrowUp => {
+                        self.apres_tableau = None;
+                        self.ouvrir_cellule(n, nl.saturating_sub(1), nc.saturating_sub(1));
+                        Some(false)
+                    }
+                    Key::ArrowRight | Key::ArrowDown | Key::Escape => {
+                        self.apres_tableau = None;
+                        self.edition.aller(Position::new(n + 1, 0), false);
+                        Some(false)
+                    }
+                    Key::Backspace => {
+                        self.apres_tableau = None;
+                        self.edition.selectionner_ligne(n, false);
+                        Some(false)
+                    }
                     _ => Some(false),
                 }
             }

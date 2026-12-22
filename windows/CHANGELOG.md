@@ -5,6 +5,20 @@ Tenu par l'agent Package, version par version, en français et du point de vue d
 Chaque version reprend les lignes de son entrée dans `crates/note36-app/src/nouveautes.rs`
 (fenêtre « Nouveautés » de l'application) : les deux sont modifiés ensemble.
 
+## 0.1.6 — 22 décembre 2026
+
+- **Nouveau** : tableaux : Entrée dans la dernière colonne ajoute une ligne juste dessous et
+  place le curseur dans sa première cellule.
+- **Nouveau** : tableaux : un curseur se pose à droite du tableau (clic à sa droite, ou la flèche droite au
+  bout de la dernière cellule) ; Entrée y ouvre une ligne sous le tableau.
+- **Nouveau** : tableaux : des lignes entières choisies se suppriment avec Retour arrière (des
+  colonnes entières aussi) ; Suppr efface seulement le texte des cellules choisies.
+- **Corrigé** : on peut toujours écrire sous un tableau, même placé en fin de note.
+- **Corrigé** : notes rapides : une sélection de mots et de tableaux s’efface d’un coup (Retour
+  arrière ou Suppr) ; Ctrl+Z rend le texte et les tableaux.
+- **Amélioré** : vue complète : effacer une sélection qui prend des tableaux ou des images ne
+  demande plus de confirmation ; Ctrl+Z rattrape tout en une fois.
+
 ## 0.1.5 — 22 décembre 2026
 
 - **Nouveau** : une image se colle dans une cellule de tableau (Ctrl+V, « Coller » ou

@@ -503,8 +503,8 @@ impl Edition {
         })
     }
 
-    /// Retire les lignes atomiques que prend la sélection (vue complète, après confirmation —
-    /// FR-058) ; la sélection garde le texte qu'elle couvrait. Rend le nombre de lignes
+    /// Retire les lignes atomiques que prend la sélection (FR-147 : sans confirmation,
+    /// dans les deux modes) ; la sélection garde le texte qu'elle couvrait. Rend le nombre de lignes
     /// retirées.
     pub fn retirer_atomiques_de_selection(&mut self) -> usize {
         let Some((a, b)) = self.selection() else {
@@ -1135,6 +1135,38 @@ impl Edition {
             // L'historique a suivi lui aussi : l'état courant est déjà ce document.
             self.generation_historique = self.generation;
         }
+        true
+    }
+
+    /// Ouvre un paragraphe vide juste après la ligne atomique `n` (tableau, image) et y place le
+    /// curseur (FR-148 : Entrée à droite d'un tableau, sortie sous un tableau placé en fin de
+    /// note ou suivi d'une autre ligne atomique). Faux si `n` n'est pas une ligne atomique.
+    pub fn ouvrir_paragraphe_apres(&mut self, n: usize) -> bool {
+        if !self.est_atomique(n) {
+            return false;
+        }
+        let Some((i, _)) = self.doc.bloc_de_ligne(n) else {
+            return false;
+        };
+        let mut blocs = self.doc.vers_blocs();
+        blocs.insert(i + 1, Block::default());
+        self.doc = Document::depuis_blocs(blocs);
+        self.ancre = None;
+        self.curseur = self.doc.borner(Position::new(n + 1, 0));
+        self.modifie();
+        true
+    }
+
+    /// Retire le tableau de la ligne `n` (toutes ses lignes choisies puis Retour arrière,
+    /// FR-148) ; le curseur passe sur la ligne de texte voisine.
+    pub fn supprimer_tableau(&mut self, n: usize) -> bool {
+        if self.tableau(n).is_none() || !self.doc.retirer_atomique(n) {
+            return false;
+        }
+        self.ancre = None;
+        let p = self.borner(Position::new(n, 0));
+        self.curseur = self.hors_atomique(p, true);
+        self.modifie();
         true
     }
 

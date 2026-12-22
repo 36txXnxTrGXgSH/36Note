@@ -2,7 +2,7 @@
 //! même composant), par-dessus `peindre_image` :
 //!
 //! - **choisir** : un clic sur l'image la sélectionne (la ligne de l'image, comme une sélection
-//!   au clavier : Ctrl+C la copie comme image, Suppr demande confirmation) ; un cadre à la
+//!   au clavier : Ctrl+C la copie comme image, Suppr l'efface) ; un cadre à la
 //!   couleur d'accent et six poignées (quatre coins, deux côtés) la montrent ;
 //! - **taille** (`ImageRef.largeurPc`, comme le navigateur d'Android : `app.js`,
 //!   `poigneesDAngle`) : tirer une poignée garde les proportions, bornée entre 48 points et

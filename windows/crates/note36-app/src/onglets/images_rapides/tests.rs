@@ -1185,3 +1185,33 @@ fn apercus_images_cellules_png() {
             .unwrap();
     }
 }
+
+// ---------------------------------------------------------------- FR-147 : effacer un tableau
+
+#[test]
+fn effacer_une_selection_de_mots_et_de_tableau_en_note_rapide() {
+    let (_d, m, mut s, _id, ctx) = note_avec_tableau("effacer-tableau");
+    // De « la|it » au début de « œufs » : le tableau (ligne 2) est pris.
+    {
+        let e = &mut s.onglets.actif_mut().unwrap().contenu.redaction.edition;
+        e.aller(Position::new(1, 2), false);
+        e.aller(Position::new(3, 0), true);
+        assert_eq!(e.atomiques_pris(), [2]);
+    }
+    image(&ctx, &mut s, &m, vec![touche(Key::Backspace, Modifiers::NONE)]);
+    let e = &redaction(&s).edition;
+    assert_eq!(e.doc.nb_lignes(), 2, "Courses, laœufs : le tableau est parti");
+    assert!((0..e.doc.nb_lignes()).all(|n| e.tableau(n).is_none()));
+    // Ctrl+Z rend le texte et le tableau en une fois.
+    image(&ctx, &mut s, &m, vec![touche(Key::Z, Modifiers::COMMAND)]);
+    assert!(redaction(&s).edition.tableau(2).is_some(), "tableau rendu");
+    assert_eq!(redaction(&s).edition.doc.nb_lignes(), 4);
+    // Suppr fait de même.
+    {
+        let e = &mut s.onglets.actif_mut().unwrap().contenu.redaction.edition;
+        e.aller(Position::new(1, 2), false);
+        e.aller(Position::new(3, 0), true);
+    }
+    image(&ctx, &mut s, &m, vec![touche(Key::Delete, Modifiers::NONE)]);
+    assert_eq!(redaction(&s).edition.doc.nb_lignes(), 2);
+}

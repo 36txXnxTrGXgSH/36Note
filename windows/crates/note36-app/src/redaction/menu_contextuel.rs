@@ -484,19 +484,16 @@ impl Redaction {
             // `agir` enregistre déjà l'étape et rend le clavier à la zone.
             Choix::Action(action) => return self.agir(ctx, action, maintenant),
             Choix::Supprimer => {
-                // Vue complète : effacer un tableau ou une image se confirme (FR-058) ; en mode
-                // rapide, ils ne s'effacent jamais (FR-038).
-                if self.page.is_some() && e.selection_atomique() {
-                    self.confirmation = Some(Event::Key {
-                        key: Key::Delete,
-                        physical_key: None,
-                        pressed: true,
-                        repeat: false,
-                        modifiers: Modifiers::NONE,
-                    });
-                    return;
+                // Tableaux et images de la sélection partent avec le texte, sans confirmation
+                // (FR-147).
+                if e.selection_atomique() {
+                    e.retirer_atomiques_de_selection();
+                    if e.selection().is_some() {
+                        e.retour_arriere();
+                    }
+                } else {
+                    e.supprimer_apres();
                 }
-                e.supprimer_apres();
             }
             Choix::Casse(casse) => {
                 e.changer_casse(casse);

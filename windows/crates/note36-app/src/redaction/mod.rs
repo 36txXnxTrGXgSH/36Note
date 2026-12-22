@@ -271,6 +271,8 @@ pub struct Redaction {
     /// rangée, colonne), dernier tri (ligne, colonne, croissant), défilement horizontal des
     /// tableaux larges et largeur visible de la page.
     cellules: Option<tableau_page::SelectionCellules>,
+    /// Curseur à droite du tableau de cette ligne, hors de lui (FR-148).
+    apres_tableau: Option<usize>,
     glisse: Option<(usize, usize, usize)>,
     tri: Option<(usize, usize, bool)>,
     defilement_x: HashMap<usize, f32>,
@@ -313,9 +315,6 @@ pub struct Redaction {
     note_affichee: Option<(Context, String)>,
     /// Page de la vue complète (FR-057) : en-tête et rendu façon Word ; `None` en mode rapide.
     page: Option<vue_page::EnTete>,
-    /// Geste qui effacerait une sélection prenant des tableaux ou des images, en attente de
-    /// confirmation (vue complète, FR-058).
-    confirmation: Option<Event>,
     /// « Coller sans mise en forme » demandé (vue complète, FR-059) : le prochain collage
     /// ignore le HTML du presse-papiers.
     coller_brut: bool,
@@ -469,8 +468,8 @@ impl Redaction {
             trouvees: None,
             note_affichee: None,
             page: None,
-            confirmation: None,
             coller_brut: false,
+            apres_tableau: None,
         }
     }
 
@@ -815,6 +814,18 @@ impl Redaction {
         grille.cellule_au_point(local).map(|(l, c)| (n, l, c, local))
     }
 
+    /// Ligne du tableau dont `point` (repère du contenu) est à droite, à hauteur du tableau
+    /// (FR-148 : un clic y pose le curseur hors du tableau).
+    fn a_droite_d_un_tableau(&self, plan: &Plan, point: Vec2, x_texte: f32) -> Option<usize> {
+        let n = plan.ligne_a(point.y);
+        let grille = self.grilles.get(&n)?;
+        let largeur = self
+            .largeur_tableaux
+            .map_or(grille.largeur(), |l| l.min(grille.largeur()));
+        let haut = plan.haut(n) + self.decalage_grille(grille);
+        (point.x >= x_texte + largeur && (haut..=haut + grille.hauteur()).contains(&point.y)).then_some(n)
+    }
+
     /// Ouvre la saisie de la cellule (`l`, `c`) du tableau de la ligne `n`.
     fn ouvrir_cellule(&mut self, n: usize, l: usize, c: usize) {
         self.cellule = Some(tableau::CelluleEnCours {
@@ -1002,8 +1013,6 @@ impl Redaction {
 
     /// Le texte défilant, la saisie et la souris (commun aux notes rapides et aux pages).
     fn afficher_contenu(&mut self, ui: &mut Ui, theme: &Theme, mut note: Option<Note<'_>>, lien_ferme: bool) {
-        let lien_ferme =
-            lien_ferme | self.fenetre_suppression(ui.ctx(), note.as_ref().map(|n| n.dossier), theme);
         let id = Self::id(ui);
         let polices = polices::courantes(ui.ctx());
         self.zoomer(ui);
@@ -1060,7 +1069,7 @@ impl Redaction {
         self.focus_zone = a_le_focus;
         // Menu clic droit ouvert (FR-137) : la frappe ne va pas au texte.
         let menu_ouvert = menu_contextuel::ouvert(ui.ctx(), id);
-        if a_le_focus && !lien_ferme && self.confirmation.is_none() && !menu_ouvert {
+        if a_le_focus && !lien_ferme && !menu_ouvert {
             ui.memory_mut(|m| {
                 m.set_focus_lock_filter(
                     id,
@@ -1527,91 +1536,16 @@ impl Redaction {
         inserer || fermer
     }
 
-    /// Fenêtre « Supprimer aussi … ? » d'un geste qui efface une sélection prenant des tableaux
-    /// ou des images (vue complète, FR-058). « Supprimer » (Entrée) les retire puis fait le
-    /// geste, en une étape d'annulation ; « Annuler » (Échap) ne change rien. Vrai à la
-    /// fermeture.
-    fn fenetre_suppression(&mut self, ctx: &Context, dossier: Option<&Path>, theme: &Theme) -> bool {
-        if self.confirmation.is_none() {
-            return false;
-        }
-        let message = self.message_suppression();
-        let (mut confirmer, mut fermer) = (false, false);
-        egui::Window::new("Supprimer")
-            .id(Id::new("36note-fenetre-suppression"))
-            .collapsible(false)
-            .resizable(false)
-            .anchor(Align2::CENTER_TOP, vec2(0.0, 72.0))
-            .show(ctx, |ui| {
-                ui.label(message);
-                ui.horizontal(|ui| {
-                    confirmer |= ui.button("Supprimer").clicked();
-                    fermer |= ui.button("Annuler").clicked();
-                });
-                confirmer |= ui.input(|i| i.key_pressed(Key::Enter));
-                fermer |= ui.input(|i| i.key_pressed(Key::Escape));
-            });
-        let geste = if confirmer || fermer {
-            self.confirmation.take()
-        } else {
-            None
-        };
-        if confirmer && let Some(geste) = geste {
-            self.supprimer_confirme(ctx, &geste, dossier, theme);
-            let maintenant = ctx.input(|i| i.time).max(0.0);
-            self.edition.enregistrer((maintenant * 1000.0) as u64, false);
-        }
-        if confirmer || fermer {
-            self.focus_demande = true;
-        }
-        confirmer || fermer
-    }
-
-    /// « La sélection contient 1 tableau et 2 images : les supprimer aussi ? »
-    fn message_suppression(&self) -> String {
-        let (mut tableaux, mut images, mut autres) = (0, 0, 0);
-        for n in self.edition.atomiques_pris() {
-            if self.edition.tableau(n).is_some() {
-                tableaux += 1;
-            } else if self.image_de(n).is_some() {
-                images += 1;
-            } else {
-                autres += 1;
-            }
-        }
-        let pluriel = |n: usize, un: &str, des: &str| format!("{n} {}", if n > 1 { des } else { un });
-        let mut parties = Vec::new();
-        if tableaux > 0 {
-            parties.push(pluriel(tableaux, "tableau", "tableaux"));
-        }
-        if images > 0 {
-            parties.push(pluriel(images, "image", "images"));
-        }
-        if autres > 0 {
-            parties.push(pluriel(
-                autres,
-                "élément d’une version plus récente",
-                "éléments d’une version plus récente",
-            ));
-        }
-        let liste = match parties.len() {
-            0 | 1 => parties.concat(),
-            _ => {
-                let dernier = parties.pop().unwrap_or_default();
-                format!("{} et {dernier}", parties.join(", "))
-            }
-        };
-        let pronom = match (tableaux + images + autres, images) {
-            (2.., _) => "les",
-            (_, 1) => "la",
-            _ => "le",
-        };
-        format!("La sélection contient {liste} : {pronom} supprimer aussi ?")
-    }
-
-    /// Fait le geste confirmé : tableaux et images de la sélection retirés, puis le geste
-    /// lui-même sur le texte qui reste sélectionné.
-    fn supprimer_confirme(&mut self, ctx: &Context, geste: &Event, dossier: Option<&Path>, theme: &Theme) {
+    /// Fait un geste qui efface une sélection prenant des tableaux ou des images, sans
+    /// confirmation (FR-147) : ils sont retirés, puis le geste lui-même agit sur le texte qui
+    /// reste sélectionné. L'appelant en fait une seule étape d'annulation.
+    fn effacer_avec_atomiques(
+        &mut self,
+        ctx: &Context,
+        geste: &Event,
+        dossier: Option<&Path>,
+        theme: &Theme,
+    ) {
         if matches!(geste, Event::Cut) {
             self.copier(ctx, dossier, theme);
         }
@@ -1763,6 +1697,7 @@ impl Redaction {
         };
         let surlignage = theme.accent.gamma_multiply(0.35);
         let mut barre = None;
+        let mut barre_apres = None;
         self.rects_images.clear();
         self.coins_tableaux.clear();
         for n in premiere..=derniere {
@@ -1819,6 +1754,17 @@ impl Redaction {
                 };
                 self.peindre_images_cellules(ui, note.as_deref_mut(), n, coin, &grille, theme, coupe);
                 self.barre_tableau(ui, n, &grille, debut_ligne.x, haut + grille.hauteur(), theme);
+                if self.apres_tableau == Some(n) {
+                    // Curseur à droite du tableau, à hauteur de sa dernière rangée (FR-148).
+                    let derniere = grille
+                        .cellule(grille.lignes.saturating_sub(1), 0)
+                        .translate(coin.to_vec2());
+                    let x = cadre_tableau.right() + 3.0;
+                    barre_apres = Some(Rect::from_min_max(
+                        pos2(x, derniere.min.y + RETRAIT_CURSEUR),
+                        pos2(x + LARGEUR_CURSEUR, derniere.max.y - RETRAIT_CURSEUR),
+                    ));
+                }
                 continue;
             }
             let coin = debut_ligne + vec2(ligne.retrait, 0.0);
@@ -1912,7 +1858,7 @@ impl Redaction {
             theme,
         );
         // Curseur hors de la vue (Page suivante, Ctrl+Fin…) : position d'après le plan.
-        let barre = barre.unwrap_or_else(|| {
+        let barre = barre_apres.or(barre).unwrap_or_else(|| {
             Rect::from_min_size(
                 pos2(
                     origine.x + x_texte,
@@ -2086,6 +2032,17 @@ impl Redaction {
                 return;
             }
         }
+        // → au bout du texte de la dernière cellule : curseur à droite du tableau (FR-148).
+        if suite.is_none()
+            && ui.memory(|m| m.has_focus(id))
+            && (cel.l + 1, cel.c + 1) == (nb_l, nb_c)
+            && egui::TextEdit::load_state(ui.ctx(), id)
+                .and_then(|e| e.cursor.char_range())
+                .is_some_and(|r| r.is_empty() && r.primary.index >= stocke.chars().count())
+            && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowRight))
+        {
+            suite = Some(tableau::Suite::Droite);
+        }
         if suite.is_none() && ui.memory(|m| m.has_focus(id)) {
             ui.input_mut(|i| {
                 for (touche, maj) in [
@@ -2179,7 +2136,7 @@ impl Redaction {
                     self.avis_tableau = Some(ui.input(|i| i.time));
                 } else {
                     if ajouter {
-                        self.edition.modifier_tableau(cel.ligne, |t| t.ajouter_ligne());
+                        self.edition.modifier_tableau(cel.ligne, |t| t.inserer_ligne(l));
                         self.edition.enregistrer(ms, false);
                     }
                     cel.l = l;
@@ -2188,16 +2145,31 @@ impl Redaction {
                 cel.focus = true;
                 self.cellule = Some(cel);
             }
+            Some(tableau::Suite::Droite) => {
+                self.cellule = None;
+                self.apres_tableau = Some(cel.ligne);
+                self.focus_demande = true;
+                self.derniere_action = ui.input(|i| i.time);
+            }
             Some(sortie) => {
                 let n = cel.ligne;
                 self.cellule = None;
-                let cible = if sortie == tableau::Suite::Dessous {
-                    Position::new(n + 1, 0)
+                if sortie == tableau::Suite::Dessous
+                    && (n + 1 >= self.edition.nb_lignes() || self.edition.est_atomique(n + 1))
+                {
+                    // Rien à écrire dessous (tableau en fin de note, ou suivi d'une image) : un
+                    // paragraphe s'ouvre (FR-148).
+                    self.edition.ouvrir_paragraphe_apres(n);
+                    self.edition.enregistrer(ms, false);
                 } else {
-                    let l = n.saturating_sub(1);
-                    Position::new(l, self.edition.longueur(l))
-                };
-                self.edition.aller(cible, false);
+                    let cible = if sortie == tableau::Suite::Dessous {
+                        Position::new(n + 1, 0)
+                    } else {
+                        let l = n.saturating_sub(1);
+                        Position::new(l, self.edition.longueur(l))
+                    };
+                    self.edition.aller(cible, false);
+                }
                 self.focus_demande = true;
                 self.derniere_action = ui.input(|i| i.time);
             }
@@ -2234,8 +2206,18 @@ impl Redaction {
                         self.ouvrir_cellule(n, l, c);
                     }
                     self.appui_tableau = true;
+                    self.apres_tableau = None;
                 }
-                None => self.cellules = None,
+                None => {
+                    self.cellules = None;
+                    self.apres_tableau = self.a_droite_d_un_tableau(plan, p - origine, x_texte);
+                    if self.apres_tableau.is_some() {
+                        self.cellule = None;
+                        self.appui_tableau = true;
+                        self.focus_demande = true;
+                        self.derniere_action = ui.input(|i| i.time);
+                    }
+                }
             }
         }
         if self.glisse.is_some() {
@@ -2798,6 +2780,10 @@ impl Redaction {
         page: usize,
         note: Option<&Note<'_>>,
     ) -> bool {
+        // Curseur à droite d'un tableau (FR-148).
+        if let Some(modifie) = self.touche_apres_tableau(ui, evenement) {
+            return modifie;
+        }
         // Image de cellule choisie ou glisser de sa poignée (FR-141).
         if let Some(modifie) = self.touche_image_cellule(ui, evenement, note) {
             return modifie;
@@ -2812,34 +2798,20 @@ impl Redaction {
         {
             return modifie;
         }
-        // Vue complète : effacer des tableaux ou des images se confirme (FR-058) ; en mode rapide
-        // ils ne s'effacent jamais (FR-038).
-        if self.page.is_some()
-            && efface_la_selection(evenement, self.preedition.is_empty())
+        // Effacer une sélection qui prend des tableaux ou des images les retire avec le texte, en
+        // une étape (Ctrl+Z rend tout), sans confirmation, dans les deux modes (FR-147).
+        // Ctrl+Maj+X (Barré) arrive aussi en `Cut` : il n'efface rien. En note rapide, Couper
+        // n'emporte une ligne atomique que si c'est une image seule (le presse-papiers n'y porte
+        // que du texte : un tableau coupé y serait perdu) ; sinon seul le texte est coupé.
+        if efface_la_selection(evenement, self.preedition.is_empty())
             && !(matches!(evenement, Event::Cut) && ui.input(|i| i.modifiers.command && i.modifiers.shift))
             && self.edition.selection_atomique()
-        {
-            self.confirmation = Some(evenement.clone());
-            return false;
-        }
-        // Notes rapides (FR-136) : une sélection qui ne prend, en fait de lignes atomiques, que
-        // des images s'efface comme du texte, en une étape (Ctrl+Z la rend) ; tableaux et blocs
-        // inconnus ne s'y effacent toujours pas (FR-038). Couper n'emporte l'image que si elle
-        // est seule (elle part alors comme image ; mêlée à du texte, seul le texte se copierait).
-        // Ctrl+Maj+X (Barré) arrive aussi en `Cut` : il n'efface rien, comme en vue complète.
-        if self.page.is_none()
-            && efface_la_selection(evenement, self.preedition.is_empty())
-            && !(matches!(evenement, Event::Cut) && ui.input(|i| i.modifiers.command && i.modifiers.shift))
-            && self.edition.selection_atomique()
-            && (!matches!(evenement, Event::Cut) || self.edition.copie().image_seule().is_some())
-            && self
-                .edition
-                .atomiques_pris()
-                .iter()
-                .all(|&n| self.image_de(n).is_some())
+            && (self.page.is_some()
+                || !matches!(evenement, Event::Cut)
+                || self.edition.copie().image_seule().is_some())
         {
             self.edition.enregistrer(Self::millisecondes(ui), false);
-            self.supprimer_confirme(ui.ctx(), evenement, note.map(|n| n.dossier), theme);
+            self.effacer_avec_atomiques(ui.ctx(), evenement, note.map(|n| n.dossier), theme);
             self.edition.enregistrer(Self::millisecondes(ui), false);
             return true;
         }

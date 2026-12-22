@@ -568,8 +568,10 @@ pub fn peindre(
 /// Où va la saisie après une touche de navigation.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Suite {
-    /// Une autre cellule (en ajoutant une ligne si `ajouter`).
+    /// Une autre cellule (en insérant une ligne vide à la rangée `l` si `ajouter`).
     Cellule { l: usize, c: usize, ajouter: bool },
+    /// Curseur à droite du tableau, hors de lui (FR-148) : Entrée y ouvre un paragraphe dessous.
+    Droite,
     /// Sortie sous le tableau.
     Dessous,
     /// Sortie au-dessus du tableau.
@@ -602,6 +604,13 @@ pub fn suivante(l: usize, c: usize, lignes: usize, colonnes: usize, touche: egui
             l: l + 1,
             c: 0,
             ajouter: l + 1 >= lignes,
+        },
+        // Entrée dans la dernière colonne : une ligne neuve juste dessous, saisie dans sa
+        // première cellule (FR-148).
+        Key::Enter if c + 1 >= colonnes => Suite::Cellule {
+            l: l + 1,
+            c: 0,
+            ajouter: true,
         },
         Key::Enter | Key::ArrowDown if l + 1 < lignes => Suite::Cellule {
             l: l + 1,
@@ -667,7 +676,10 @@ mod tests {
         assert_eq!(suivante(0, 0, 2, 2, Key::Tab, true), cellule(0, 0, false));
         assert_eq!(suivante(0, 1, 2, 2, Key::ArrowDown, false), cellule(1, 1, false));
         assert_eq!(suivante(1, 1, 2, 2, Key::ArrowDown, false), Suite::Dessous);
-        assert_eq!(suivante(0, 1, 2, 2, Key::Enter, false), cellule(1, 1, false));
+        assert_eq!(suivante(0, 0, 2, 2, Key::Enter, false), cellule(1, 0, false));
+        // Dernière colonne (FR-148) : une ligne insérée juste dessous, première cellule.
+        assert_eq!(suivante(0, 1, 2, 2, Key::Enter, false), cellule(1, 0, true));
+        assert_eq!(suivante(1, 1, 2, 2, Key::Enter, false), cellule(2, 0, true));
         assert_eq!(suivante(1, 0, 2, 2, Key::Escape, false), Suite::Dessous);
         assert_eq!(suivante(1, 0, 2, 2, Key::ArrowUp, false), cellule(0, 0, false));
         assert_eq!(suivante(0, 0, 2, 2, Key::ArrowUp, false), Suite::Dessus);

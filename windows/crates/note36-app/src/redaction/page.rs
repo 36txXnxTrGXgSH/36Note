@@ -5,7 +5,7 @@
 //!
 //! Le texte est une zone de rédaction en mode page ([`Redaction::en_page`]) : mêmes gestes,
 //! même historique et mêmes tableaux que les notes rapides ; seul le rendu change
-//! ([`vue_page`]). Une sélection qui efface des tableaux ou des images demande confirmation.
+//! ([`vue_page`]). Une sélection qui efface des tableaux ou des images les emporte (FR-147).
 //!
 //! Enregistrement (FR-058, mêmes règles que FR-039) : 400 ms après la dernière modification,
 //! [`EditeurPage::a_ecrire`] rend une [`DemandeEcriture`] que le propriétaire fait exécuter
@@ -1434,7 +1434,7 @@ mod tests {
     }
 
     #[test]
-    fn effacer_tableaux_et_images_demande_confirmation() {
+    fn effacer_tableaux_et_images_sans_confirmation() {
         let ctx = Context::default();
         let mut p = page_avec_tableau_et_image();
         evenements(&ctx, &mut p, Vec::new());
@@ -1442,40 +1442,144 @@ mod tests {
         edition(&mut p).aller(Position::new(0, 2), false);
         edition(&mut p).aller(Position::new(3, 2), true);
         assert_eq!(edition(&mut p).atomiques_pris(), [1, 2]);
+        // Retour arrière : tout part d'un coup, sans fenêtre (FR-147), le texte restant se rejoint.
         evenements(&ctx, &mut p, vec![touche(Key::Backspace)]);
-        assert!(
-            p.redaction.confirmation.is_some(),
-            "fenêtre de confirmation ouverte"
-        );
-        assert_eq!(
-            p.redaction.message_suppression(),
-            "La sélection contient 1 tableau et 1 image : les supprimer aussi ?"
-        );
-        assert_eq!(p.blocs().len(), 4, "rien n’est effacé avant le choix");
-        // Échap : rien ne change.
-        evenements(&ctx, &mut p, vec![touche(Key::Escape)]);
-        assert!(p.redaction.confirmation.is_none());
-        assert_eq!(p.blocs().len(), 4);
-        // Suppr puis Entrée (« Supprimer ») : tout part, le texte restant se rejoint.
-        evenements(&ctx, &mut p, Vec::new());
-        evenements(&ctx, &mut p, vec![touche(Key::Delete)]);
-        assert!(p.redaction.confirmation.is_some());
-        evenements(&ctx, &mut p, vec![touche(Key::Enter)]);
-        assert!(p.redaction.confirmation.is_none());
-        let blocs = p.blocs();
-        assert_eq!(
-            blocs.iter().map(|b| b.text.as_str()).collect::<Vec<_>>(),
-            ["avrès"]
-        );
+        assert_eq!(textes_de(&p.blocs()), ["avrès"]);
         // Une seule étape d'annulation rend tout.
         assert!(edition(&mut p).annuler());
         assert_eq!(p.blocs().len(), 4);
-        // En mode rapide, jamais de confirmation : les lignes atomiques restent.
-        let mut r = Redaction::new(Document::depuis_blocs(page_avec_tableau_et_image().blocs()));
-        r.edition.aller(Position::new(0, 2), false);
-        r.edition.aller(Position::new(3, 2), true);
-        r.edition.retour_arriere();
-        assert_eq!(r.edition.doc.vers_blocs().len(), 4);
+        // Suppr fait de même.
+        edition(&mut p).aller(Position::new(0, 2), false);
+        edition(&mut p).aller(Position::new(3, 2), true);
+        evenements(&ctx, &mut p, vec![touche(Key::Delete)]);
+        assert_eq!(textes_de(&p.blocs()), ["avrès"]);
+    }
+
+    /// Page « avant », puis un tableau 3 × 2 en fin de note (aucune ligne dessous).
+    fn page_tableau_final() -> (EditeurPage, usize) {
+        let mut tableau = TableData::de_taille(3, 2, false);
+        tableau.rows = vec![
+            vec!["a".into(), "b".into()],
+            vec!["c".into(), "d".into()],
+            vec!["e".into(), "f".into()],
+        ];
+        let p = page(
+            "Tableau final",
+            vec![
+                texte("avant", BlockType::Text),
+                Block {
+                    genre: BlockType::Table,
+                    table: Some(tableau),
+                    ..Block::default()
+                },
+            ],
+        );
+        (p, 1)
+    }
+
+    /// FR-148 : Entrée dans la dernière colonne insère une ligne juste dessous et ouvre sa
+    /// première cellule ; Échap sous un tableau en fin de note ouvre un paragraphe.
+    #[test]
+    fn entree_derniere_colonne_insere_une_ligne_et_echap_sort_dessous() {
+        let ctx = Context::default();
+        let (mut p, n) = page_tableau_final();
+        evenements(&ctx, &mut p, Vec::new());
+        p.redaction.ouvrir_cellule(n, 0, 1);
+        evenements(&ctx, &mut p, vec![]);
+        evenements(&ctx, &mut p, vec![touche(Key::Enter)]);
+        let t = edition(&mut p).tableau(n).cloned().unwrap();
+        assert_eq!(t.nb_lignes(), 4);
+        assert_eq!(t.rows[1], ["", ""], "ligne vide juste sous « a b »");
+        assert_eq!(t.rows[2], ["c", "d"]);
+        let cel = p.redaction.cellule.as_ref().map(|c| (c.l, c.c));
+        assert_eq!(
+            cel,
+            Some((1, 0)),
+            "saisie dans la première cellule de la ligne neuve"
+        );
+        // Colonne qui n'est pas la dernière : la cellule du dessous, sans rien insérer.
+        evenements(&ctx, &mut p, vec![]);
+        evenements(&ctx, &mut p, vec![touche(Key::Enter)]);
+        assert_eq!(edition(&mut p).tableau(n).unwrap().nb_lignes(), 4);
+        assert_eq!(p.redaction.cellule.as_ref().map(|c| (c.l, c.c)), Some((2, 0)));
+        // Échap : rien sous le tableau, un paragraphe s'ouvre et reçoit le curseur.
+        evenements(&ctx, &mut p, vec![]);
+        evenements(&ctx, &mut p, vec![touche(Key::Escape)]);
+        assert!(p.redaction.cellule.is_none());
+        assert_eq!(edition(&mut p).doc.nb_lignes(), 3);
+        assert_eq!(edition(&mut p).curseur, Position::new(2, 0));
+    }
+
+    /// FR-148 : curseur à droite du tableau ; Entrée ouvre un paragraphe dessous, la frappe y
+    /// écrit ; ← revient dans la dernière cellule ; → au bout de la dernière cellule y ramène.
+    #[test]
+    fn curseur_a_droite_du_tableau() {
+        let ctx = Context::default();
+        let (mut p, n) = page_tableau_final();
+        evenements(&ctx, &mut p, Vec::new());
+        p.redaction.apres_tableau = Some(n);
+        evenements(&ctx, &mut p, vec![touche(Key::Enter)]);
+        assert_eq!(p.redaction.apres_tableau, None);
+        assert_eq!(edition(&mut p).doc.nb_lignes(), 3);
+        assert_eq!(edition(&mut p).curseur, Position::new(2, 0));
+        assert!(edition(&mut p).annuler(), "Ctrl+Z retire le paragraphe");
+        assert_eq!(edition(&mut p).doc.nb_lignes(), 2);
+        // La frappe à droite du tableau écrit sous lui.
+        p.redaction.apres_tableau = Some(n);
+        evenements(&ctx, &mut p, vec![Event::Text("x".into())]);
+        assert_eq!(textes_de(&p.blocs()), ["avant", "", "x"]);
+        // ← : la dernière cellule ; au bout de son texte, → ramène à droite du tableau.
+        p.redaction.apres_tableau = Some(n);
+        evenements(&ctx, &mut p, vec![touche(Key::ArrowLeft)]);
+        assert_eq!(p.redaction.cellule.as_ref().map(|c| (c.l, c.c)), Some((2, 1)));
+        evenements(&ctx, &mut p, vec![]);
+        evenements(&ctx, &mut p, vec![touche(Key::End)]);
+        evenements(&ctx, &mut p, vec![touche(Key::ArrowRight)]);
+        assert!(p.redaction.cellule.is_none());
+        assert_eq!(p.redaction.apres_tableau, Some(n));
+    }
+
+    /// FR-148 : lignes entières choisies : Retour arrière les supprime, Suppr vide leurs
+    /// cellules ; le tableau entier choisi, Retour arrière le supprime.
+    #[test]
+    fn retour_arriere_supprime_les_lignes_choisies_et_suppr_les_vide() {
+        use super::super::tableau_page::SelectionCellules;
+        let ctx = Context::default();
+        let (mut p, n) = page_tableau_final();
+        evenements(&ctx, &mut p, Vec::new());
+        let choisir = |p: &mut EditeurPage, ancre, fin| {
+            // Comme un glisser de la souris : la saisie d'une cellule se ferme.
+            p.redaction.cellule = None;
+            p.redaction.cellules = Some(SelectionCellules { ligne: n, ancre, fin });
+            p.redaction.focus_demande = true;
+            evenements(&ctx, p, vec![]);
+        };
+        choisir(&mut p, (1, 0), (1, 1));
+        evenements(&ctx, &mut p, vec![touche(Key::Delete)]);
+        let t = edition(&mut p).tableau(n).cloned().unwrap();
+        assert_eq!(t.rows, [["a", "b"], ["", ""], ["e", "f"]], "Suppr vide la ligne");
+        choisir(&mut p, (1, 0), (1, 1));
+        evenements(&ctx, &mut p, vec![touche(Key::Backspace)]);
+        let t = edition(&mut p).tableau(n).cloned().unwrap();
+        assert_eq!(
+            t.rows,
+            [["a", "b"], ["e", "f"]],
+            "Retour arrière supprime la ligne"
+        );
+        // Une cellule seule : Retour arrière la vide seulement.
+        choisir(&mut p, (0, 0), (0, 0));
+        evenements(&ctx, &mut p, vec![touche(Key::Backspace)]);
+        assert_eq!(edition(&mut p).tableau(n).unwrap().rows, [["", "b"], ["e", "f"]]);
+        // Colonne entière : supprimée.
+        choisir(&mut p, (0, 1), (1, 1));
+        evenements(&ctx, &mut p, vec![touche(Key::Backspace)]);
+        assert_eq!(edition(&mut p).tableau(n).unwrap().rows, [[""], ["e"]]);
+        // Tout le tableau : il disparaît.
+        choisir(&mut p, (0, 0), (1, 0));
+        evenements(&ctx, &mut p, vec![touche(Key::Backspace)]);
+        assert!((0..edition(&mut p).doc.nb_lignes()).all(|i| edition(&mut p).tableau(i).is_none()));
+        assert!(edition(&mut p).annuler(), "Ctrl+Z rend le tableau");
+        assert!(edition(&mut p).tableau(n).is_some());
     }
 
     #[test]
@@ -1497,12 +1601,8 @@ mod tests {
         // De la fin de « avant » au début de « après » : l'image est prise.
         edition(&mut p).aller(Position::new(0, 5), false);
         edition(&mut p).aller(Position::new(2, 0), true);
+        // La frappe remplace la sélection, image comprise, sans confirmation (FR-147).
         evenements(&ctx, &mut p, vec![Event::Text("x".into())]);
-        assert_eq!(
-            p.redaction.message_suppression(),
-            "La sélection contient 1 image : la supprimer aussi ?"
-        );
-        evenements(&ctx, &mut p, vec![touche(Key::Enter)]);
         let blocs = p.blocs();
         assert_eq!(textes_de(&blocs), ["avantxaprès"]);
         assert_eq!(
