@@ -81,7 +81,8 @@
   .ecran .barre { display: flex; gap: 7px; padding: 10px 14px; background: #262b35; }
   .ecran .barre i { width: 11px; height: 11px; border-radius: 50%; background: #4a5263; }
   .ecran .barre span { margin-left: 12px; font-size: 13px; color: var(--texte-2); }
-  .ecran img { display: block; width: 100%; height: auto; }
+  .ecran img, .ecran video { display: block; width: 100%; height: auto; }
+  .ecran video { aspect-ratio: 16 / 9; background: #0f1116; }
 
   /* ---- sections */
   section { padding: 72px 0; border-bottom: 1px solid var(--trait); }
@@ -143,6 +144,7 @@
       <p class="accroche">Un bloc-notes complet pour Android : dossiers en couleurs, éditeur façon Word, tableaux, images, notes protégées par mot de passe — et vos notes ouvertes dans le navigateur de votre PC, sans rien installer dessus.</p>
       <div class="boutons">
         <a class="bouton plein" href="https://github.com/36txXnxTrGXgSH/36Note/releases/latest">Télécharger l'APK</a>
+        <a class="bouton contour" href="#video">Voir la vidéo</a>
         <a class="bouton contour" href="#windows">36Note pour Windows</a>
         <a class="bouton contour" href="https://github.com/36txXnxTrGXgSH/36Note">Voir le code source</a>
       </div>
@@ -161,6 +163,21 @@
 </header>
 
 <main>
+
+<section id="video">
+  <div class="page">
+    <h2>36Note pour Android, en une minute</h2>
+    <p class="chapeau">Le rangement, l'éditeur, les tableaux, les notes protégées, et la synchronisation avec le PC par câble ou par le réseau local.</p>
+    <div class="ecran">
+      <video controls playsinline preload="none" width="1920" height="1080" poster="video/36note-android.jpg" aria-label="Présentation de 36Note pour Android en vidéo">
+        <source src="video/36note-android.mp4" type="video/mp4">
+        <track kind="captions" src="video/36note-android.vtt" srclang="fr" label="Français">
+        <a href="video/36note-android.mp4">Télécharger la vidéo (MP4)</a>
+      </video>
+    </div>
+    <p class="legende">1 min 09, avec le son et des sous-titres. Voix de synthèse, notes inventées. La version PC a <a href="#video-windows">sa propre vidéo</a>.</p>
+  </div>
+</section>
 
 <section id="organisation">
   <div class="page">
@@ -275,6 +292,14 @@
   <div class="page">
     <h2>36Note pour Windows</h2>
     <p class="chapeau">Une vraie application pour le PC, écrite entièrement en Rust : vos notes en grand, avec le même éditeur façon Word, et une synchronisation complète avec le téléphone (Android 1.26 ou plus récent).</p>
+    <div class="ecran" id="video-windows">
+      <video controls playsinline preload="none" width="1920" height="1080" poster="video/36note-windows.jpg" aria-label="Présentation de 36Note pour Windows en vidéo">
+        <source src="video/36note-windows.mp4" type="video/mp4">
+        <track kind="captions" src="video/36note-windows.vtt" srclang="fr" label="Français">
+        <a href="video/36note-windows.mp4">Télécharger la vidéo (MP4)</a>
+      </video>
+    </div>
+    <p class="legende">1 min 24, avec le son et des sous-titres. Voix de synthèse, notes inventées. La synchronisation passe par le câble USB d'office ; le réseau local s'active dans les réglages du téléphone.</p>
     <div class="ecran">
       <div class="barre"><i></i><i></i><i></i><span>36Note pour Windows — vue complète</span></div>
       <img src="images/windows-vue-complete.png" alt="36Note pour Windows : portefeuille Maison, sections Cuisine, Travaux et Voyages, page Tarte aux pommes avec ingrédients et étapes" width="1280" height="800" loading="lazy">
