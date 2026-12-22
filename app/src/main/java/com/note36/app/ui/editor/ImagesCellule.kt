@@ -35,6 +35,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -81,7 +83,9 @@ internal fun ImageCellule(
     /** Nouvelle largeur choisie, en fraction de [base] (0 = automatique). */
     onTaille: (Float) -> Unit,
     onPivoter: (Int) -> Unit,
-    onSupprimer: () -> Unit
+    onSupprimer: () -> Unit,
+    /** Bornes de l'image dans la racine, signalées tant qu'elle est choisie (en édition). */
+    onBornes: (androidx.compose.ui.geometry.Rect) -> Unit = {}
 ) {
     val chargement = rememberImageDechiffree(reference)
     val densite = LocalDensity.current.density
@@ -98,6 +102,10 @@ internal fun ImageCellule(
             .padding(top = 4.dp)
             .width(largeur.dp)
             .aspectRatio(reference.rapport)
+            .then(
+                if (editing && choisie) Modifier.onGloballyPositioned { onBornes(it.boundsInRoot()) }
+                else Modifier
+            )
     ) {
         Box(
             modifier = Modifier

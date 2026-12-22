@@ -53,6 +53,35 @@ class WebApi(context: Context) {
     private val json = repo.json
     private val blockListSerializer = ListSerializer(Block.serializer())
 
+    /**
+     * Images de cellule que la page a retirées d'une note pendant que le pont tourne, par note :
+     * la référence **du téléphone** (clé comprise). La croix de la page est annulable par Ctrl+Z,
+     * mais l'enregistrement automatique (0,9 s) est déjà passé : sans cette mémoire, l'image rendue
+     * par l'annulation serait refusée comme inconnue (`imagesDeCellulesConnues`) et sa lecture
+     * répondrait 404. Seules des images que cette note portait reviennent ainsi, avec leur propre
+     * référence ; rien n'est écrit sur le disque, et le fichier, que le pont n'efface jamais, est
+     * toujours là. Bornée ([RETIREES_MAX] par note).
+     */
+    private val retireesParLaPage = mutableMapOf<String, LinkedHashMap<String, ImageRef>>()
+
+    private fun retirees(noteId: String): Map<String, ImageRef> =
+        synchronized(retireesParLaPage) { retireesParLaPage[noteId]?.toMap().orEmpty() }
+
+    /** Retient les images de cellule de [avant] absentes de [apres] ; oublie celles revenues. */
+    private fun suivreRetirees(noteId: String, avant: List<Block>, apres: List<Block>) {
+        val gardees = apres.flatMap { it.images }.map { it.id }.toSet()
+        val parties = avant.flatMap { it.table?.toutesLesImages().orEmpty() }.filter { it.id !in gardees }
+        synchronized(retireesParLaPage) {
+            val memoire = retireesParLaPage[noteId]
+            if (memoire == null && parties.isEmpty()) return
+            val m = memoire ?: LinkedHashMap<String, ImageRef>().also { retireesParLaPage[noteId] = it }
+            gardees.forEach { m.remove(it) }
+            parties.forEach { m.remove(it.id); m[it.id] = it }
+            while (m.size > RETIREES_MAX) m.remove(m.keys.first())
+            if (m.isEmpty()) retireesParLaPage.remove(noteId)
+        }
+    }
+
     fun traiter(requete: HttpRequest): HttpResponse = when (requete.path) {
         "/api/etat" -> etat()
         "/api/arbre" -> arbre()
@@ -334,7 +363,10 @@ class WebApi(context: Context) {
         // `image` : une image de cellule de ce tableau (1.27, D-064) ; sinon l'image du bloc.
         val voulue = requete.query["image"]?.takeIf { it.isNotEmpty() }
         val reference = if (voulue != null) {
-            bloc.images.firstOrNull { it.id == voulue } ?: return HttpResponse.erreur(404, "Image introuvable dans ce bloc")
+            // Une image retirée par la page puis rendue par son annulation, pas encore réenregistrée.
+            bloc.images.firstOrNull { it.id == voulue }
+                ?: retirees(item.id)[voulue]?.takeIf { bloc.table != null }
+                ?: return HttpResponse.erreur(404, "Image introuvable dans ce bloc")
         } else {
             bloc.image ?: return HttpResponse.erreur(404, "Ce bloc n'est pas une image")
         }
@@ -894,7 +926,9 @@ class WebApi(context: Context) {
          * navigateur, ne l'envoie pas : le recalage d'autrefois s'applique alors.
          */
         val reportes = if (corps.optBoolean("portionsAJour", false)) recus else reporterMiseEnForme(item, recus)
-        val blocs = imagesDeCellulesConnues(reportes, access.blocksOf(item).orEmpty())
+        val actuels = access.blocksOf(item).orEmpty()
+        val blocs = imagesDeCellulesConnues(reportes, actuels, retirees(item.id))
+        suivreRetirees(item.id, actuels, blocs)
 
         // Le pont n'attend pas : contrairement à l'éditeur du téléphone, qui regroupe les
         // frappes, une requête d'enregistrement est déjà un geste délibéré.
@@ -1215,9 +1249,15 @@ class WebApi(context: Context) {
      * d'une image d'une autre note), est retirée : elle ne pourrait que désigner un fichier qui
      * n'est pas le sien.
      */
-    private fun imagesDeCellulesConnues(recus: List<Block>, actuels: List<Block>): List<Block> {
+    private fun imagesDeCellulesConnues(
+        recus: List<Block>,
+        actuels: List<Block>,
+        /** Images que la page a retirées de cette note ([retireesParLaPage]), si leur fichier est là. */
+        retirees: Map<String, ImageRef> = emptyMap()
+    ): List<Block> {
         if (recus.none { it.table?.cellImages?.isNotEmpty() == true }) return recus
-        val connues = actuels.flatMap { it.images }.associateBy { it.id }
+        val connues = retirees.filterKeys { ImageStore.fichier(app, it).exists() } +
+            actuels.flatMap { it.images }.associateBy { it.id }
         return recus.map { bloc ->
             val table = bloc.table ?: return@map bloc
             if (table.cellImages.isEmpty()) return@map bloc
@@ -1292,6 +1332,8 @@ class WebApi(context: Context) {
         const val CELLULES_STYLE_MAX = 20_000
         /** Images d'une même cellule (1.27, D-064). */
         const val IMAGES_PAR_CELLULE_MAX = 50
+        /** Images de cellule retirées par la page dont on garde la référence, par note. */
+        const val RETIREES_MAX = 200
         /** Largeur d'image la plus petite qu'accepte le navigateur, en pixels CSS. */
         const val LARGEUR_PC_MIN = 48
 

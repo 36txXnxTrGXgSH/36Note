@@ -46,7 +46,7 @@ class EmpreinteTest {
     @Test
     fun `les vecteurs de Windows sont reproduits exactement`() {
         val cas = vecteurs()
-        assertEquals(32, cas.size)
+        assertEquals(33, cas.size)
         val parNom = mutableMapOf<String, String>()
         var parItem = 0
         var parArbre = 0
@@ -86,9 +86,33 @@ class EmpreinteTest {
             }
             assertTrue("cas $nom en double", parNom.put(nom, empreinte) == null)
         }
-        assertEquals(29 + parInconnus, parItem)
+        assertEquals(30 + parInconnus, parItem)
         assertTrue("au moins un cas à champs inconnus relu par l'Item", parInconnus >= 1)
         assertTrue(parArbre >= 3)
+    }
+
+    /**
+     * Vecteur `images-de-cellule` (D-064) : le téléphone recalcule lui-même `imageIds` — à chaque
+     * écriture (`NoteAccess`), au partage entrant — : il doit trouver la liste du PC, dans le même
+     * ordre (l'image du bloc d'abord, même placé après le tableau ; puis les cellules, « 10:0 »
+     * après « 2:1 »), sans quoi l'empreinte de synchronisation diffère d'un côté à l'autre.
+     */
+    @Test
+    fun `images de cellule, meme imageIds, memes octets et meme empreinte que le PC`() {
+        val c = vecteurs().single { it.texte("nom") == "images-de-cellule" }
+        val item = lecteur.decodeFromString(Item.serializer(), c.texte("entreeTexte"))
+        assertEquals(
+            listOf("img-bloc", "img-2-1-a", "img-2-1-b", "img-10-0"),
+            idsDesImages(item.blocks)
+        )
+        assertEquals(item.imageIds, idsDesImages(item.blocks))
+        // La note telle que le téléphone la recalcule : liste reconstruite, même forme, même empreinte.
+        val recalculee = item.copy(imageIds = idsDesImages(item.blocks))
+        assertEquals(c.texte("formeCanonique"), Empreinte.formeCanonique(recalculee))
+        assertEquals(c.texte("empreinte"), Empreinte.de(recalculee))
+        // Réécrite par le téléphone puis relue : rien ne bouge.
+        val relue = lecteur.decodeFromString(Item.serializer(), Empreinte.json.encodeToString(Item.serializer(), recalculee))
+        assertEquals(c.texte("empreinte"), Empreinte.de(relue))
     }
 
     @Test

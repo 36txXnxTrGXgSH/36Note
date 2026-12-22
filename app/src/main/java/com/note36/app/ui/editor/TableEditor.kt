@@ -160,6 +160,8 @@ fun TableBlockEditor(
         ?.takeIf { it.l1 < table.rowCount && it.c1 < table.colCount }
     val bornes = remember { mutableMapOf<Pair<Int, Int>, Rect>() }
     val dernierAppui = remember { DernierAppui() }
+    /** Où est l'image choisie (coordonnées de la racine) : ses coins ne sont pas un « double appui ». */
+    val zoneImage = remember { ZoneImageChoisie() }
     var grille by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val contexte = LocalContext.current
     val focusManager = LocalFocusManager.current
@@ -360,7 +362,8 @@ fun TableBlockEditor(
             onGlisser = { id, largeur -> tailleEnCours = largeur?.let { id to it } },
             onTaille = { id, fraction -> changer(tableCourante.modifierImage(id) { it.copy(largeurTelephone = fraction.coerceAtLeast(0f)) }) },
             onPivoter = { ref, quarts -> pivoterImage(ref, quarts) },
-            onSupprimer = { id -> supprimerImage(id) }
+            onSupprimer = { id -> supprimerImage(id) },
+            onBornesChoisie = { id, r -> zoneImage.id = id; zoneImage.bornes = r }
         )
         val totalWidth = largeurs.fold(0.dp) { a, b -> a + b } + actionWidth
         val virtualize = table.rowCount > VIRTUALIZE_THRESHOLD
@@ -391,6 +394,22 @@ fun TableBlockEditor(
                         awaitEachGesture {
                             val appui = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                             val cellule = celluleSous(appui.position) ?: return@awaitEachGesture
+                            /*
+                             * Un appui sur l'image choisie (un coin à attraper, sa croix) est un geste
+                             * sur l'image, jamais le second d'un double appui : la toucher pour la
+                             * choisir puis attraper un coin aussitôt choisissait la cellule et
+                             * avalait le glissement. Le compteur repart à zéro.
+                             */
+                            val surImage = imageChoisie?.let { id ->
+                                val r = zoneImage.bornes
+                                val g = grille
+                                zoneImage.id == id && r != null && g != null && g.isAttached && r.contains(g.localToRoot(appui.position))
+                            } == true
+                            if (surImage) {
+                                dernierAppui.temps = 0L
+                                dernierAppui.cellule = null
+                                return@awaitEachGesture
+                            }
                             val double = dernierAppui.cellule == cellule && appui.uptimeMillis - dernierAppui.temps < DOUBLE_APPUI_MS
                             // Après un double appui, le compteur repart : un troisième appui n'en est pas un second.
                             dernierAppui.temps = if (double) 0L else appui.uptimeMillis
@@ -554,6 +573,12 @@ fun TableBlockEditor(
 
 /** Deux appuis sur la même cellule en moins de ce délai : on la choisit pour la copier. */
 private const val DOUBLE_APPUI_MS = 400L
+
+/** Bornes de l'image de cellule choisie, dans la racine, gardées hors des recompositions. */
+private class ZoneImageChoisie {
+    var id: String? = null
+    var bornes: Rect? = null
+}
 
 /** Mémoire du dernier appui, gardée hors des recompositions. */
 private class DernierAppui {
@@ -870,7 +895,8 @@ private fun TableRow(
                             onGlisser = { images.onGlisser(reference.id, it) },
                             onTaille = { images.onTaille(reference.id, it) },
                             onPivoter = { images.onPivoter(reference, it) },
-                            onSupprimer = { images.onSupprimer(reference.id) }
+                            onSupprimer = { images.onSupprimer(reference.id) },
+                            onBornes = { images.onBornesChoisie(reference.id, it) }
                         )
                     }
                 }
@@ -969,5 +995,7 @@ internal class ImagesDuTableau(
     val onGlisser: (id: String, largeur: Float?) -> Unit,
     val onTaille: (id: String, fraction: Float) -> Unit,
     val onPivoter: (ImageRef, Int) -> Unit,
-    val onSupprimer: (id: String) -> Unit
+    val onSupprimer: (id: String) -> Unit,
+    /** Bornes (racine) de l'image choisie, pour que ses coins ne comptent pas en double appui. */
+    val onBornesChoisie: (id: String, bornes: Rect) -> Unit = { _, _ -> }
 )

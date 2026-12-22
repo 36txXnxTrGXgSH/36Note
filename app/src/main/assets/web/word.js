@@ -1457,6 +1457,11 @@ const Word = (() => {
   // ---------------------------------------------------------------- coller
 
   function coller(e) {
+    // Un collage dans le champ d'une cellule (ou de tout objet) remonte jusqu'à la page : le champ
+    // l'a déjà traité (grille ou image dans la cellule, `gererCollage`), sinon le navigateur y colle
+    // le texte. Le reprendre ici ajoutait en plus un bloc image sous le curseur (1.27).
+    const cible = e.target && e.target.closest ? e.target.closest('figure') : null;
+    if (cible && page.contains(cible)) return;
     // Des cellules choisies : le collage va dans le tableau (grille ou image, 1.27), même si la
     // page a gardé le focus pendant le choix à la souris.
     if (note && note.modifiable && e.clipboardData && collerDansLeChoix(e)) return;

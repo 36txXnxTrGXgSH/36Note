@@ -147,6 +147,21 @@ class ImagesCellulesPontTest {
         assertEquals(200, post("/api/note", JSONObject().put("id", n.id).put("base", app.repository.find(n.id)!!.updatedAt).put("blocs", vide).put("portionsAJour", true).toString()).first)
         assertTrue(tableau(n.id).cellImages.isEmpty())
         assertTrue(app.repository.find(n.id)!!.imageIds.isEmpty())
+
+        // Ctrl+Z dans la page APRÈS l'enregistrement automatique : l'image rendue se relit et
+        // s'enregistre de nouveau, avec la référence du téléphone (pas la clé envoyée).
+        assertEquals(200, get("/api/image?note=${n.id}&bloc=t&image=$id").first)
+        val rendue = JSONArray(json.encodeToString(ListSerializer(Block.serializer()), listOf(Block(id = "t", type = BlockType.TABLE,
+            table = TableData(rows = listOf(listOf("a", "b")), headerRow = false).ajouterImage(0, 1, connue.copy(key = "AAAA", largeurPc = 200))))))
+        assertEquals(200, post("/api/note", JSONObject().put("id", n.id).put("base", app.repository.find(n.id)!!.updatedAt).put("blocs", rendue).put("portionsAJour", true).toString()).first)
+        assertEquals(connue.copy(largeurPc = 200), tableau(n.id).imagesAt(0, 1).single())
+        assertEquals(listOf(id), app.repository.find(n.id)!!.imageIds)
+
+        // Une autre note ne peut pas s'approprier cette image, même retirée de la première.
+        val autre = note(Block(id = "t", type = BlockType.TABLE, table = TableData(rows = listOf(listOf("a", "b")), headerRow = false)))
+        assertEquals(200, post("/api/note", JSONObject().put("id", autre.id).put("base", app.repository.find(autre.id)!!.updatedAt).put("blocs", rendue).put("portionsAJour", true).toString()).first)
+        assertTrue(tableau(autre.id).cellImages.isEmpty())
+        assertEquals(404, get("/api/image?note=${autre.id}&bloc=t&image=$id").first)
     }
 
     @Test

@@ -82,6 +82,7 @@ class ImagesCellulesNavigateurTest {
         assertEquals(sortie, "OK", ligne("FIN"))
         assertTrue("Aucune erreur de la page : $sortie", ligne("SOUCIS") == null)
         assertEquals("1:1", ligne("CHAMP"))
+        assertEquals("Un seul collage : aucun bloc image en plus", "0", ligne("BLOCS_IMAGE"))
         assertEquals("[\"1:1\"]", ligne("COLLEE"))
         // Le fichier d'origine, à pleine résolution, relu par fetch en objet local.
         assertEquals("400x300", ligne("DIMENSIONS"))
@@ -97,6 +98,8 @@ class ImagesCellulesNavigateurTest {
         assertEquals(choisie.toString(), ligne("LARGEUR_AFFICHEE"))
         // La croix retire de la page (sans liste vide), Ctrl+Z rend l'image avec sa largeur.
         assertEquals("[0,false]", ligne("RETIREE"))
+        // L'enregistrement automatique est passé avant l'annulation : le téléphone l'avait retirée.
+        assertEquals("0", ligne("RETIREE_TELEPHONE"))
         assertEquals(choisie.toString(), ligne("RENDUE"))
         assertEquals("\"Avant le tableau!\"", ligne("PARAGRAPHE"))
 
@@ -105,6 +108,7 @@ class ImagesCellulesNavigateurTest {
         val relu = app.repository.find(item.id)!!
         val blocs = app.access.blocksOf(relu)!!
         assertEquals("Avant le tableau!", blocs.first { it.id == "avant" }.text)
+        assertTrue("aucun bloc image", blocs.none { it.type == BlockType.IMAGE })
         val table = blocs.first { it.id == "tab" }.table!!
         assertEquals("posée", table.rows[1][1])
         val image = table.imagesAt(1, 1).single()

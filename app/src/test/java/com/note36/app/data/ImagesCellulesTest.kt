@@ -217,6 +217,30 @@ class ImagesCellulesTest {
     }
 
     @Test
+    fun `une image encore citee par une autre note n'est jamais effacee`() {
+        // Une sauvegarde .36note importée deux fois : deux notes, les mêmes identifiants d'images.
+        val partagee = poserImage("partagee")
+        val vm = NotesViewModel(app)
+        val premiere = vm.createNote(null, "Premiere")!!
+        val seconde = vm.createNote(null, "Seconde")!!
+        val avec = listOf(Block(id = "tab", type = BlockType.TABLE, table = TableData().ajouterImage(0, 0, partagee)))
+        vm.updateBlocks(seconde, avec)
+        vm.closeNote()
+        vm.openNote(premiere)
+        vm.updateBlocks(premiere, avec)
+        vm.updateBlocks(premiere, listOf(Block(id = "tab", type = BlockType.TABLE, table = TableData())))
+        vm.closeNote()
+        assertNotNull("Citée par la seconde note : gardée", ImageStore.lireChiffre(app, partagee.id))
+        // Supprimer une note qui la cite ne l'efface pas non plus, tant que l'autre la cite.
+        vm.updateBlocks(premiere, avec)
+        vm.closeNote()
+        vm.delete(premiere)
+        assertNotNull(ImageStore.lireChiffre(app, partagee.id))
+        vm.delete(seconde)
+        assertNull("Plus personne ne la cite", ImageStore.lireChiffre(app, partagee.id))
+    }
+
+    @Test
     fun `annuler avant de fermer rend l'image, son fichier reste`() {
         val image = poserImage("annulee")
         val vm = NotesViewModel(app)
@@ -279,5 +303,26 @@ class ImagesCellulesTest {
 
         // Le widget montre le tableau sans planter.
         assertTrue(WidgetContent.lines(blocs).isNotEmpty())
+    }
+
+    @Test
+    fun `ordre des images comme le PC, blocs d'abord, cles en nombres, cle illisible ou negative ignoree`() {
+        fun ref(id: String) = ImageRef(id = id, key = "k")
+        val table = TableData(
+            rows = List(11) { listOf("", "") },
+            cellImages = linkedMapOf(
+                "10:0" to listOf(ref("dix")),
+                "illisible" to listOf(ref("perdue")),
+                "-1:0" to listOf(ref("negative")),
+                "2:1" to listOf(ref("deux-a"), ref("deux-b")),
+                "02:1" to listOf(ref("zero-deux"))
+            )
+        )
+        val blocs = listOf(
+            Block(id = "t", type = BlockType.TABLE, table = table),
+            Block(id = "i", type = BlockType.IMAGE, image = ref("bloc"))
+        )
+        // « 02:1 » et « 2:1 » désignent la même cellule : l'ordre du texte, comme la BTreeMap du PC.
+        assertEquals(listOf("bloc", "zero-deux", "deux-a", "deux-b", "dix"), idsDesImages(blocs))
     }
 }

@@ -153,7 +153,12 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         val vues = imagesVues.remove(noteId) ?: return
         val item = repo.find(noteId) ?: return
         val blocs = access.blocksOf(item) ?: return
-        val orphelines = vues - ImageStore.referencees(blocs).toSet() - item.imageIds.toSet()
+        var orphelines = vues - ImageStore.referencees(blocs).toSet() - item.imageIds.toSet()
+        if (orphelines.isEmpty()) return
+        // Et jamais une image qu'un autre élément cite encore (imageIds, en clair même pour une
+        // note protégée et verrouillée, et les blocs en clair) : un fichier orphelin de trop ne
+        // coûte rien, une image effacée à tort est perdue.
+        orphelines = orphelines - repo.items.value.flatMap { it.imageIds + com.note36.app.data.idsDesImages(it.blocks) }.toSet()
         if (orphelines.isNotEmpty()) ImageStore.effacer(getApplication(), orphelines)
     }
 
@@ -447,7 +452,11 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
          * indéfiniment sur le disque.
          */
         val partants = listOf(id) + repo.descendants(id).map { it.id }
-        val imagesAEffacer = partants.mapNotNull { repo.find(it) }.flatMap { it.imageIds }
+        // Sauf celles qu'un élément qui reste cite encore : une sauvegarde `.36note` importée deux
+        // fois garde les mêmes identifiants d'images (voir `Exporter.installerImages`).
+        val restants = repo.items.value.filter { it.id !in partants.toSet() }
+            .flatMap { it.imageIds + com.note36.app.data.idsDesImages(it.blocks) }.toSet()
+        val imagesAEffacer = partants.mapNotNull { repo.find(it) }.flatMap { it.imageIds } - restants
         ImageStore.effacer(getApplication(), imagesAEffacer)
 
         access.forget(partants)

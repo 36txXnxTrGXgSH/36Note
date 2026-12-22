@@ -128,6 +128,9 @@ const lignes = () => evaluer(`JSON.stringify(Array.from(document.querySelectorAl
       return true;
     })()`);
     await attendre(`(() => { const i = document.querySelector('#word td.cellule[data-l="1"][data-c="1"] .image-cellule img'); return !!(i && i.complete && i.naturalWidth > 0); })()`, 15000);
+    await pause(600);
+    // Le collage dans la cellule ne pose pas, en plus, un bloc image sous le curseur de la page.
+    console.log('BLOCS_IMAGE: ' + await evaluer(`note.blocs.filter((b) => b.type === 'IMAGE').length`));
     console.log('COLLEE: ' + await evaluer(`JSON.stringify(Object.keys(note.blocs.find((b) => b.type === 'TABLE').table.cellImages || {}))`));
     console.log('DIMENSIONS: ' + await evaluer(`(() => { const i = document.querySelector('#word .image-cellule img'); return i.naturalWidth + 'x' + i.naturalHeight; })()`));
     console.log('SOURCE: ' + await evaluer(`document.querySelector('#word .image-cellule img').getAttribute('src').slice(0, 5)`));
@@ -148,10 +151,12 @@ const lignes = () => evaluer(`JSON.stringify(Array.from(document.querySelectorAl
     console.log('LARGEUR_PC: ' + taille);
     console.log('LARGEUR_AFFICHEE: ' + await evaluer(`Math.round(document.querySelector('#word .image-cellule').getBoundingClientRect().width)`));
 
-    // 3. La croix retire l'image (dans la page) ; Ctrl+Z la rend.
+    // 3. La croix retire l'image (dans la page) ; Ctrl+Z la rend — APRÈS l'enregistrement
+    // automatique (0,9 s) : le téléphone a déjà retiré l'image, il doit la reprendre.
     const croix = await evaluer(`(() => { const c = document.querySelector('#word .image-cellule .retirer-image'); const b = c.getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; })()`);
     await clic(croix[0], croix[1]);
-    await pause(300);
+    await pause(2000);
+    console.log('RETIREE_TELEPHONE: ' + await evaluer(`fetch('/api/note?id=' + encodeURIComponent(note.id), { headers: { 'X-36-Jeton': jeton || '' } }).then((r) => r.json()).then((n) => JSON.stringify((n.blocs || []).filter((b) => b.table && b.table.cellImages).length))`));
     console.log('RETIREE: ' + await evaluer(`JSON.stringify([document.querySelectorAll('#word .image-cellule').length, 'cellImages' in note.blocs.find((b) => b.type === 'TABLE').table])`));
     await curseurDans('Avant le tableau', 3);
     await touche('z', 'KeyZ', 90, 2);

@@ -138,4 +138,23 @@ class ImagesCelluleEditeurTest {
         // Le fichier reste jusqu'à la fermeture de la note (l'annulation peut la rendre).
         assertNotNull(ImageStore.lireChiffre(ApplicationProvider.getApplicationContext(), reference.id))
     }
+
+    @Test
+    fun `attraper un coin juste apres avoir choisi l'image n'est pas un double appui`() {
+        val reference = photo()
+        val table = afficher(
+            TableData(rows = listOf(listOf("Objet", "Photo"), listOf("Lampe", "posée"))).ajouterImage(1, 1, reference)
+        )
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Image de la cellule").performClick()
+        compose.waitForIdle()
+        // Le doigt revient sur un coin aussitôt (bien moins que le délai d'un double appui) : le
+        // geste reste celui de l'image — pas de choix de cellules, la largeur change.
+        compose.mainClock.advanceTimeBy(80)
+        compose.onAllNodesWithContentDescription("Redimensionner l'image de la cellule")[3].performTouchInput { swipeLeft(startX = centerX, endX = centerX - 300f) }
+        compose.waitForIdle()
+        val largeur = table().imagesAt(1, 1).single().largeurTelephone
+        assertTrue("largeurTelephone = $largeur", largeur > 0f && largeur < 1f)
+        compose.onAllNodesWithContentDescription("Redimensionner l'image de la cellule").assertCountEquals(4)
+    }
 }

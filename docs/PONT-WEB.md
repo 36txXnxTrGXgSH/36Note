@@ -397,8 +397,13 @@ numéros de ligne, barre d'état. Aucune conversion de données : la page est re
   d'affichage, sous le texte. `@EncodeDefault(NEVER)` : écrit seulement s'il y a des images, et
   jamais de liste vide — une note sans image de cellule ne change pas d'un octet ni d'empreinte
   (`Empreinte` : les `ImageRef` des cellules ont les mêmes nombres `Float` que ceux d'un bloc).
-  `Block.images` / `idsDesImages` : bloc image puis cellules (ligne, colonne, ordre) ; c'est la
-  liste `Item.imageIds`, l'export `.36note`, le ménage des orphelins et la synchronisation.
+  `idsDesImages` : **toutes** les images des blocs image d'abord (ordre des blocs), **puis** celles
+  des cellules, tableau par tableau, ligne et colonne comparées en nombres (« 10:0 » après
+  « 2:1 »), clé illisible ou négative laissée de côté — l'ordre de `images::referencees` du PC,
+  vérifié par le vecteur croisé `images-de-cellule` (`EmpreinteTest`). C'est la liste
+  `Item.imageIds`, l'export `.36note`, le ménage des orphelins et la synchronisation.
+  Dans une `ImageRef` de cellule, `alignement` est un champ inconnu (porté par le bloc sur le
+  PC), gardé et réécrit tel quel.
 - Structure : `insertRow/Column`, `removeRow/Column`, `sortByColumn` déplacent `cellImages` comme
   `cellSpans` (`TableData.deplacer`). Copie de cellules sur le téléphone : `CopieTableau.extraire`
   les emporte, `derniereCopie` les garde dans le processus (le presse-papiers système ne porte
@@ -409,7 +414,11 @@ numéros de ligne, barre d'état. Aucune conversion de données : la page est re
   Largeur : `largeurTelephone` en fraction de la colonne de base (`0` = automatique = taille
   d'origine bornée à la colonne et aux trois quarts de l'écran) ; la colonne s'élargit pour une
   image choisie plus large. Une image retirée garde son fichier jusqu'à la fermeture de la note
-  (`NotesViewModel.menageImages`) : l'annulation peut la rendre.
+  (`NotesViewModel.menageImages`) : l'annulation peut la rendre ; le ménage n'efface jamais une
+  image qu'un élément du dépôt cite encore (`imageIds`, en clair même pour une note verrouillée,
+  ou ses blocs). Un appui sur l'image choisie (coin, croix) ne compte jamais comme second appui
+  d'un double appui (`ZoneImageChoisie`) : la choisir puis attraper un coin aussitôt ne choisit
+  plus la cellule.
 - **Navigateur** : `dessinerImagesCellule` (app.js) charge chaque image par `fetch`
   (`/api/image?…&image=<id>`, objet `blob:`), largeur automatique en unités de conteneur
   (`.tableau-boite { container-type: inline-size }`, `100cqw` partagé entre les colonnes).
@@ -419,18 +428,29 @@ numéros de ligne, barre d'état. Aucune conversion de données : la page est re
   qui reprend les objets tableau de `note.blocs`). Ctrl+V d'une image seule dans une cellule
   ouverte (`gererCollage`) ou choisie (`collerDansLeChoix`, appelé par le collage de la page),
   ruban « Image » et bouton « 🖼 Image » du tableau → `envoyerImageCellule` : enregistre la page,
-  `POST /api/image` `{bloc, ligne, colonne}`, reprend `modifie` puis relit la note.
+  `POST /api/image` `{bloc, ligne, colonne}`, reprend `modifie` puis relit la note. Le collage
+  dans le champ d'une cellule remonte jusqu'à la page Word : `Word.coller` l'ignore quand il vient
+  d'une `<figure>` (sinon l'image partait aussi en bloc image sous le curseur, et le texte collé
+  dans une cellule était annulé par son `preventDefault`).
 - **Sécurité** : `POST /api/note` (et `creer`, `ajouter`) ne garde que les images de cellule que
   la note tient déjà, avec **la référence du téléphone** (`imagesDeCellulesConnues`) — seule
   `largeurPc` vient du client. Une page ne peut donc ni inventer une image ni la faire pointer
   vers le fichier ou la clé d'une autre note. Notes protégées : `cellImages` est dans le contenu
   chiffré ; seuls les identifiants sont dans `imageIds`, comme pour un bloc image.
+- **Annulation après l'enregistrement automatique** : la croix (ou Ctrl+Z d'un envoi) retire
+  l'image, la page enregistre 0,9 s plus tard, puis Ctrl+Z la rend. `WebApi.retireesParLaPage`
+  retient, en mémoire et par note, la référence du téléphone des images de cellule que la page
+  a retirées (200 au plus par note) : `/api/note` les reprend et `GET /api/image` les sert. Une
+  autre note ne peut pas s'en servir.
 - Tests : `ImagesCellulesTest` (format, empreinte, structure, coffre, ménage, copie, exports),
   `ImagesCellulesPontTest` (HTTP), `ImagesCelluleEditeurTest` (Compose),
   `ImagesCellulesNavigateurTest` (vrai Chromium, pilote `pilote-images-cellules-cdp.js`).
-- Limites : le navigateur n'efface jamais un fichier (une image retirée ou une annulation d'un
-  collage laisse un fichier que la note ne cite plus) ; copier des cellules dans le navigateur
-  ne porte pas leurs images.
+- Limites (acceptées) : le pont n'efface jamais un fichier. Une image retirée dans la page et
+  jamais rendue, ou un envoi annulé, laisse un fichier chiffré que la note ne cite plus ; **aucun
+  ménage ne le ramasse** (`menageImages` ne connaît que les images vues dans l'éditeur du
+  téléphone, la suppression d'une note suit `imageIds`). Il est illisible sans sa clé, partie
+  avec la référence, et ne coûte que sa place. Copier des cellules dans le navigateur ne porte
+  pas leurs images.
 
 ## 1.24 — résolution d'origine conservée
 

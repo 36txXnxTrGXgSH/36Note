@@ -151,15 +151,19 @@ data class TableData(
     fun imagesAt(row: Int, col: Int): List<ImageRef> = cellImages[cellKey(row, col)].orEmpty()
 
     /**
-     * Toutes les images des cellules : par ligne, puis par colonne, puis dans l'ordre de la
-     * cellule. C'est l'ordre dans lequel elles entrent dans `Item.imageIds`.
+     * Toutes les images des cellules : par ligne, puis par colonne **en nombres** (« 10:0 » après
+     * « 2:1 »), puis dans l'ordre de la cellule. C'est l'ordre dans lequel elles entrent dans
+     * `Item.imageIds`, le même que `TableData::images_des_cellules` du PC (D-064) : une clé
+     * illisible ou négative est laissée de côté (le PC lit des entiers non signés), et deux clés
+     * qui désignent la même cellule (« 2:1 », « 02:1 ») suivent l'ordre de leur texte, comme la
+     * `BTreeMap` du PC.
      */
     fun toutesLesImages(): List<ImageRef> {
         if (cellImages.isEmpty()) return emptyList()
         return cellImages.entries
-            .mapNotNull { (cle, images) -> parseKey(cle)?.let { it to images } }
-            .sortedWith(compareBy({ it.first.first }, { it.first.second }))
-            .flatMap { it.second }
+            .mapNotNull { (cle, images) -> parseKey(cle)?.takeIf { it.first >= 0 && it.second >= 0 }?.let { Triple(it, cle, images) } }
+            .sortedWith(compareBy({ it.first.first }, { it.first.second }, { it.second }))
+            .flatMap { it.third }
     }
 
     /** Pose les images d'une cellule ; une liste vide retire l'entrée (jamais de `[]` écrit). */
@@ -615,11 +619,16 @@ data class Item(
 }
 
 /**
- * Identifiants des images de ces blocs — blocs `IMAGE` et cellules de tableau —, dans l'ordre de
- * la note. C'est le contenu de `Item.imageIds` ; sans image de cellule, la même liste qu'avant la
- * 1.27 (aucun dédoublonnage : une note relue ne doit pas changer d'empreinte).
+ * Identifiants des images de ces blocs : **d'abord** celles des blocs `IMAGE` (ordre des blocs),
+ * **puis** celles des cellules, tableau par tableau ([TableData.toutesLesImages]) — l'ordre de
+ * `images::referencees` du PC (D-064), vérifié par le vecteur croisé `images-de-cellule`. Mêler
+ * les deux dans l'ordre des blocs changerait `imageIds`, donc l'empreinte de synchronisation, dès
+ * qu'un tableau à images précède un bloc image. C'est le contenu de `Item.imageIds` ; sans image
+ * de cellule, la même liste qu'avant la 1.27 (aucun dédoublonnage : une note relue ne doit pas
+ * changer d'empreinte).
  */
-fun idsDesImages(blocs: List<Block>): List<String> = blocs.flatMap { b -> b.images.map { it.id } }
+fun idsDesImages(blocs: List<Block>): List<String> =
+    blocs.mapNotNull { it.image?.id } + blocs.flatMap { b -> b.table?.toutesLesImages().orEmpty().map { it.id } }
 
 /** Résultat de l'analyse d'un contenu importé (Markdown, HTML, Word…). */
 data class ParsedNote(val title: String?, val blocks: List<Block>)

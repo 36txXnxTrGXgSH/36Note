@@ -174,8 +174,9 @@ Remplace le contenu d'une note : `{id, blocs: [Block], titre?, base?, portionsAJ
 - `titre` : renomme en même temps.
 - `portionsAJour` : `true` si le client a lui-même recalé les portions de mise en forme
   (`spans`) sur le texte modifié ; sinon le téléphone les recale (`TextStyles.remap`).
-- Images de cellule (`table.cellImages`, 1.27) : **seules celles que la note tient déjà** sont
-  gardées, avec leur référence du téléphone (clé, dimensions, version) ; du client, seule
+- Images de cellule (`table.cellImages`, 1.27) : **seules celles que la note tient déjà** (ou
+  qu'un enregistrement précédent de la page lui a retirées pendant que le pont tourne : annulation)
+  sont gardées, avec leur référence du téléphone (clé, dimensions, version) ; du client, seule
   `largeurPc` est reprise. Une image inconnue est ignorée sans erreur ; en ajouter une passe par
   `POST /api/image` avec `ligne` / `colonne`. Une cellule sans image n'a pas d'entrée.
 Réponse `{ok: true, modifie}`. 404, 400 (dossier, blocs illisibles), 413 (bornes).
