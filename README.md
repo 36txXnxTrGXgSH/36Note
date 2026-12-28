@@ -551,3 +551,11 @@ Les notes protégées y figurent uniquement sous forme chiffrée.
 - L'APK de test fourni est signé en *debug*, donc **déboguable** : avec un câble USB, les notes
   non protégées y sont lisibles. Pour un usage réel, produisez un APK de release signé
   (`./gradlew assembleRelease`), minifié par R8 — environ 2 Mo au lieu de 18.
+
+## Licence
+
+**Logiciel propriétaire, tous droits réservés** : voir [LICENSE](LICENSE). L'utilisation personnelle et
+gratuite des versions publiées est autorisée ; modifier, redistribuer ou vendre l'application ou son code
+demande l'accord écrit de l'auteur. Les composants tiers gardent leurs licences : [NOTICE.md](NOTICE.md).
+
+La licence vaut pour les deux applications, Android et Windows (dossier `windows/`).

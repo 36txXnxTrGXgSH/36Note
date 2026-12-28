@@ -740,3 +740,10 @@ identifiants dans `imageIds`. **Android 1.27 lit, affiche et écrit `cellImages`
 décision (`TableData.cellImages`, `@EncodeDefault(NEVER)`, clés déplacées par
 `TableData.deplacer`, `idsDesImages`, empreinte au niveau `Float`), et relit à l'octet près une
 note écrite par le PC (son essai `ImagesCellulesTest`).
+
+## D-065 (2026-12-28) — licence propriétaire
+- Décision de l'utilisateur, qui remplace la partie « sans licence » de D-012 et D-045 : 36Note passe
+  sous **licence propriétaire**, Android et Windows. Le texte est le `LICENSE` à la racine du dépôt
+  public ; il vaut aussi pour ce dossier.
+- Usage personnel et gratuit des versions publiées permis ; modifier, redistribuer ou vendre demande
+  l'accord écrit de l'auteur. Les composants tiers gardent leurs licences (`NOTICE.md`).

@@ -307,5 +307,5 @@ d'agents dans [`docs/AGENTS.md`](docs/AGENTS.md). Les fichiers de 36Note Android
 
 ## Licence
 
-Aucune licence n'est accordée : **tous droits réservés**, code consultable (D-045), comme
-36Note Android.
+**Logiciel propriétaire, tous droits réservés** : voir [LICENSE](../LICENSE), qui vaut pour tout le
+dépôt (D-065). Les composants tiers gardent leurs licences : [NOTICE.md](../NOTICE.md).
