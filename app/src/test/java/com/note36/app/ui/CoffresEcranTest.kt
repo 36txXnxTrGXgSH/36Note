@@ -4,12 +4,14 @@ import android.app.AlarmManager
 import android.content.Context
 import android.os.Looper
 import android.view.WindowManager
+import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ApplicationProvider
 import com.note36.app.MainActivity
 import com.note36.app.Note36App
 import com.note36.app.data.Block
 import com.note36.app.data.BlockType
 import com.note36.app.data.CopieTableau
+import com.note36.app.data.NoteAccess
 import com.note36.app.data.TableData
 import com.note36.app.util.AppForeground
 import com.note36.app.util.ExpiryNotifier
@@ -348,8 +350,6 @@ class CoffresEcranTest {
 @RunWith(RobolectricTestRunner::class)
 class SortieDeLApplicationTest {
 
-    private val app: Note36App = ApplicationProvider.getApplicationContext()
-
     /**
      * Compose garde pour toute la machine Java l'idée qu'un rendu est déjà en file : un message
      * jeté avec l'écran laisserait les essais suivants attendre sans fin.
@@ -357,26 +357,32 @@ class SortieDeLApplicationTest {
     @After
     fun viderLaFile() = shadowOf(Looper.getMainLooper()).idle()
 
-    private fun coffreOuvert() {
-        val viewModel = NotesViewModel(app)
+    /**
+     * Ouvre un dossier protégé par le modèle de l'écran, et rend ce qui garde ses clés. Ce modèle retient
+     * la première application créée dans la machine Java : celle d'un essai précédent, parfois.
+     */
+    private fun coffreOuvert(ecran: MainActivity): NoteAccess {
+        val viewModel = ViewModelProvider(ecran)[NotesViewModel::class.java]
         val dossier = viewModel.createFolder(null, "Coffre")!!
         viewModel.poserMotDePasse(dossier, "essai")
         shadowOf(Looper.getMainLooper()).idle()
-        assertFalse(app.access.unlockedIds.isEmpty())
+        val acces = viewModel.getApplication<Note36App>().access
+        assertFalse(acces.unlockedIds.isEmpty())
+        return acces
     }
 
     @Test
     @Config(sdk = [33])
     fun `partage annule, la sortie suivante referme quand meme`() {
         val ecran = org.robolectric.Robolectric.buildActivity(MainActivity::class.java).setup()
-        coffreOuvert()
+        val acces = coffreOuvert(ecran.get())
 
         // Le menu de partage ne couvre pas tout l'écran : l'application est en pause, pas arrêtée.
         AppForeground.expectExternalActivity()
         ecran.pause().resume()
         ecran.pause().stop()
 
-        assertTrue("Le coffre est resté ouvert", app.access.unlockedIds.isEmpty())
+        assertTrue("Le coffre est resté ouvert", acces.unlockedIds.isEmpty())
     }
 
     @Test
@@ -388,9 +394,9 @@ class SortieDeLApplicationTest {
             return ecran.get().window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0
         }
         assertFalse(protege())
-        coffreOuvert()
+        val acces = coffreOuvert(ecran.get())
         assertTrue("Note protégée visible dans les applications récentes", protege())
-        app.access.closeAll()
+        acces.closeAll()
         assertFalse(protege())
     }
 }

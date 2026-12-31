@@ -33,11 +33,15 @@ class OuvertureDepuisLeWidgetTest {
     fun `depuis les Reglages, la note demandee remplace l'ecran`() {
         app.settings.setDerniereVersionVue(BuildConfig.VERSION_CODE)
         val note = Item(type = ItemType.NOTE, title = "Courses du samedi", createdAt = 1, updatedAt = 1)
-        app.repository.upsert(note)
 
         // Sans `use` : l'écran change son intention, et l'outil d'essai attendrait sa fermeture sans fin.
         val ecran = ActivityScenario.launch(MainActivity::class.java)
-        ecran.onActivity { ViewModelProvider(it)[NotesViewModel::class.java].showSettings = true }
+        ecran.onActivity {
+            val modele = ViewModelProvider(it)[NotesViewModel::class.java]
+            // Le modèle retient la première application créée dans la machine Java : pas toujours [app].
+            modele.getApplication<Note36App>().repository.upsert(note)
+            modele.showSettings = true
+        }
         compose.waitForIdle()
         compose.onNodeWithText("Système").assertExists()
 
