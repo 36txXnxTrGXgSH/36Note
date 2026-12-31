@@ -318,6 +318,19 @@ fn premiere_ligne_d_un_paragraphe_de_plusieurs_lignes() {
 }
 
 #[test]
+fn bloc_de_code_en_premiere_ligne_reste_du_code() {
+    let code = Block {
+        text: "titre\nlet a = 1;\nlet b = 2;".into(),
+        style: Some(crate::modele::STYLE_CODE.to_owned()),
+        ..Block::default()
+    };
+    let (titre, corps) = separer_titre(vec![code]);
+    assert_eq!(titre, "titre");
+    assert_eq!(texte(&corps), ["let a = 1;\nlet b = 2;"]);
+    assert_eq!(corps[0].style.as_deref(), Some(crate::modele::STYLE_CODE));
+}
+
+#[test]
 fn liste_ou_tableau_en_premiere_ligne() {
     let puces = Block {
         genre: BlockType::Bullet,
@@ -564,12 +577,14 @@ fn coffre_pose_ailleurs_ferme_refus_ouvert_chiffre() {
     let id = banc.ops().creer_note_rapide("Secret\nà garder").unwrap();
     let origine = version(&banc, &id);
     // Le téléphone protège le dossier rapide ; la note n'a pas encore été réécrite (D-028).
+    let cle = crate::chiffrement::Cle::aleatoire();
+    let jeton = crate::chiffrement::chiffrer_texte(&cle, crate::chiffrement::JETON_CONTROLE).unwrap();
     banc.magasin
         .modifier(|base| {
             let d = base.iter_mut().find(|i| i.id == dossier).unwrap();
             d.lock = Some(crate::modele::LockInfo {
                 salt: "sel-invente".into(),
-                check: "controle-invente".into(),
+                check: jeton,
                 biometric: None,
                 auto_relock: false,
                 iterations: 1,
@@ -588,8 +603,7 @@ fn coffre_pose_ailleurs_ferme_refus_ouvert_chiffre() {
     ));
     assert_eq!(banc.item(&id), avant, "coffre fermé : rien n'est écrit");
     // Coffre ouvert : la note est écrite chiffrée, jamais en clair dans le coffre.
-    banc.trousseau
-        .ouvrir(dossier.clone(), crate::chiffrement::Cle::aleatoire());
+    banc.trousseau.ouvrir(dossier.clone(), cle);
     banc.ops()
         .enregistrer_note_rapide(&id, local, &origine, false)
         .unwrap();

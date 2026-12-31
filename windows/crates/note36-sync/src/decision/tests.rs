@@ -50,6 +50,7 @@ fn registre(accordes: &[&Item]) -> Registre {
             Accord {
                 empreinte: empreinte(item),
                 accord_le: 500,
+                avant: Vec::new(),
                 extra: Map::new(),
             },
         );

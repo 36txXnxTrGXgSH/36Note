@@ -11,7 +11,9 @@
 //!   plus [`CORPS_MAX`] octets (marge sous les 32 Mio du pont), images comprises. Un élément qui
 //!   dépasse seul le plafond (photo énorme) est refusé **pour lui seul**, avec la raison ; le
 //!   reste part. Les suppressions partent par sous-arbres entiers, les enfants avant leur
-//!   dossier ([`Envoi::parents`]). Un statut autre que 200 pour un élément (409 : modifié sur le
+//!   dossier ([`Envoi::parents`]). Un dossier dont le mot de passe change part avec tout ce qu'il
+//!   protège dans une seule requête ([`Envoi::groupes`]) : le téléphone refuse l'un sans l'autre.
+//!   Trop gros pour une requête, il est refusé en entier et rien n'en part. Un statut autre que 200 pour un élément (409 : modifié sur le
 //!   téléphone entre-temps) est un refus : nouvelle analyse proposée, registre inchangé. Un
 //!   élément trop volumineux, lui, n'est pas parti ([`Retour::non_envoyes`]) : l'accord des
 //!   autres est enregistré (FR-112).
@@ -67,17 +69,94 @@ impl<'a> DistantTelephone<'a> {
     }
 }
 
-/// Une part d'envoi indivisible : une écriture avec ses images, ou un sous-arbre de suppressions.
+impl DistantTelephone<'_> {
+    /// Sans les groupes dont un élément a changé sur le téléphone depuis l'analyse (la revue a pu
+    /// durer) : il refuserait celui-là seul, et garderait les notes du dossier sans leur nouveau
+    /// verrou, ou l'inverse.
+    fn encore_attendus(&self, mut groupes: Vec<Part>, retour: &mut Retour) -> Resultat<Vec<Part>> {
+        if groupes.is_empty() {
+            return Ok(groupes);
+        }
+        let etat = self.client.etat_sync()?;
+        let actuelles: BTreeMap<&str, &str> = (etat.elements.iter())
+            .map(|e| (e.id.as_str(), e.empreinte.as_str()))
+            .collect();
+        groupes.retain(|groupe| {
+            let attendus = || {
+                let ecrits = (groupe.ecrire.iter()).map(|e| (&e.item.id, e.empreinte_attendue.as_deref()));
+                let supprimes =
+                    (groupe.supprimer.iter()).map(|s| (&s.id, Some(s.empreinte_attendue.as_str())));
+                ecrits.chain(supprimes)
+            };
+            let change = attendus().any(|(id, attendue)| actuelles.get(id.as_str()).copied() != attendue);
+            if change {
+                let raison = "Un élément de ce dossier protégé vient de changer sur le téléphone";
+                (retour.refuses).extend(attendus().map(|(id, _)| (id.clone(), raison.to_owned())));
+            }
+            !change
+        });
+        Ok(groupes)
+    }
+}
+
+/// Une part d'envoi indivisible : une écriture avec ses images, un sous-arbre de suppressions, ou
+/// un dossier dont le verrou change avec tout ce qu'il protège.
+#[derive(Default)]
 struct Part {
-    ecrire: Option<EcritureSync>,
+    ecrire: Vec<EcritureSync>,
     supprimer: Vec<SuppressionSync>,
     images: BTreeMap<String, String>,
     octets: usize,
 }
 
 impl Part {
-    fn entrees(&self) -> (usize, usize) {
-        (usize::from(self.ecrire.is_some()), self.supprimer.len())
+    fn ecriture(envoi: &Envoi, item: &Item, attendue: Option<&String>) -> Self {
+        let ecriture = EcritureSync {
+            item: item.clone(),
+            empreinte_attendue: attendue.cloned(),
+        };
+        let mut part = Part {
+            octets: taille(&ecriture),
+            ecrire: vec![ecriture],
+            ..Part::default()
+        };
+        for image in synchro::images_de(item) {
+            if let Some(contenu) = envoi.images.get(&image) {
+                part.octets += image.len() + contenu.len() + 6;
+                part.images.insert(image, contenu.clone());
+            }
+        }
+        part
+    }
+
+    fn suppressions(liste: &[Suppression]) -> Self {
+        let supprimer: Vec<SuppressionSync> = liste
+            .iter()
+            .map(|(id, attendue)| SuppressionSync {
+                id: id.clone(),
+                empreinte_attendue: attendue.clone(),
+            })
+            .collect();
+        Part {
+            octets: taille(&supprimer),
+            supprimer,
+            ..Part::default()
+        }
+    }
+
+    fn joindre(&mut self, autre: Part) {
+        self.octets += autre.octets;
+        self.ecrire.extend(autre.ecrire);
+        self.supprimer.extend(autre.supprimer);
+        self.images.extend(autre.images);
+    }
+
+    /// Tient-elle, seule, dans une requête ?
+    fn tient(&self, entrees_max: usize, corps_max: usize) -> bool {
+        self.octets + ENVELOPPE <= corps_max
+            && self.ecrire.len() <= entrees_max
+            && self.supprimer.len() <= entrees_max
+            && self.images.len() <= entrees_max
     }
 }
 
@@ -152,9 +231,9 @@ impl Distant for DistantTelephone<'_> {
         Ok(EtatDistant {
             empreintes,
             avis: etat.suppressions.into_iter().map(|a| a.id).collect(),
-            concurrentes: Vec::new(),
             liste,
             appareil: self.appareil.clone(),
+            ..EtatDistant::default()
         })
     }
 
@@ -166,27 +245,22 @@ impl Distant for DistantTelephone<'_> {
         Ok(self.client.image_sync(id)?)
     }
 
+    fn sous_dossiers_exiges(&self) -> bool {
+        true
+    }
+
     fn appliquer(&mut self, envoi: &Envoi) -> Resultat<Retour> {
         let mut retour = Retour::default();
         let mut parts: Vec<Part> = Vec::new();
+        let mut groupes: Vec<Part> = envoi.groupes.iter().map(|_| Part::default()).collect();
+        let groupe_de = |id: &str| envoi.groupes.iter().position(|g| g.contains(id));
         for (item, attendue) in &envoi.ecrire {
-            let ecriture = EcritureSync {
-                item: item.clone(),
-                empreinte_attendue: attendue.clone(),
-            };
-            let mut part = Part {
-                octets: taille(&ecriture),
-                ecrire: Some(ecriture),
-                supprimer: Vec::new(),
-                images: BTreeMap::new(),
-            };
-            for image in synchro::images_de(item) {
-                if let Some(contenu) = envoi.images.get(&image) {
-                    part.octets += image.len() + contenu.len() + 6;
-                    part.images.insert(image, contenu.clone());
-                }
+            let part = Part::ecriture(envoi, item, attendue.as_ref());
+            if let Some(groupe) = groupe_de(&item.id).and_then(|rang| groupes.get_mut(rang)) {
+                groupe.joindre(part);
+                continue;
             }
-            if part.octets + ENVELOPPE > self.corps_max || part.images.len() > self.entrees_max {
+            if !part.tient(self.entrees_max, self.corps_max) {
                 retour.refuses.insert(
                     item.id.clone(),
                     format!(
@@ -201,38 +275,56 @@ impl Distant for DistantTelephone<'_> {
             }
             parts.push(part);
         }
-        for groupe in sous_arbres(envoi) {
+        // Après les groupes : un dossier supprimé a pu y perdre ce qu'il contenait.
+        let mut suppressions: Vec<Part> = Vec::new();
+        for arbre in sous_arbres(envoi) {
+            let rang = arbre.iter().find_map(|(id, _)| groupe_de(id));
+            if let Some(groupe) = rang.and_then(|rang| groupes.get_mut(rang)) {
+                groupe.joindre(Part::suppressions(&arbre));
+                continue;
+            }
             // Un sous-arbre plus grand qu'une requête est coupé, les enfants partant d'abord.
-            for tranche in groupe.chunks(self.entrees_max.max(1)) {
-                let supprimer: Vec<SuppressionSync> = tranche
-                    .iter()
-                    .map(|(id, attendue)| SuppressionSync {
-                        id: id.clone(),
-                        empreinte_attendue: attendue.clone(),
-                    })
-                    .collect();
-                parts.push(Part {
-                    octets: taille(&supprimer),
-                    ecrire: None,
-                    supprimer,
-                    images: BTreeMap::new(),
-                });
+            for tranche in arbre.chunks(self.entrees_max.max(1)) {
+                suppressions.push(Part::suppressions(tranche));
             }
         }
+        for groupe in self.encore_attendus(groupes, &mut retour)? {
+            if groupe.tient(self.entrees_max, self.corps_max) {
+                parts.push(groupe);
+                continue;
+            }
+            let ids = groupe.ecrire.iter().map(|e| &e.item.id);
+            for id in ids.chain(groupe.supprimer.iter().map(|s| &s.id)) {
+                retour.refuses.insert(
+                    id.clone(),
+                    format!(
+                        "dossier dont le mot de passe a changé : tout ce qu'il protège doit partir \
+                         ensemble, et c'est trop pour un seul envoi ({} éléments, {} Mio avec les \
+                         images ; au plus {} et {} Mio) : répartissez ses notes dans plusieurs dossiers",
+                        groupe.ecrire.len() + groupe.supprimer.len(),
+                        groupe.octets.div_ceil(1024 * 1024),
+                        self.entrees_max,
+                        self.corps_max / (1024 * 1024)
+                    ),
+                );
+                retour.non_envoyes.insert(id.clone());
+            }
+        }
+
+        parts.extend(suppressions);
 
         // Paquets remplis dans l'ordre sous les deux plafonds.
         let mut paquets: Vec<DemandeSync> = Vec::new();
         let mut courant = DemandeSync::default();
         let mut octets = ENVELOPPE;
         for part in parts {
-            let (e, s) = part.entrees();
             let nouvelles: usize = part
                 .images
                 .iter()
                 .filter(|(id, _)| !courant.images.contains_key(*id))
                 .count();
-            let deborde = courant.ecrire.len() + e > self.entrees_max
-                || courant.supprimer.len() + s > self.entrees_max
+            let deborde = courant.ecrire.len() + part.ecrire.len() > self.entrees_max
+                || courant.supprimer.len() + part.supprimer.len() > self.entrees_max
                 || courant.images.len() + nouvelles > self.entrees_max
                 || octets + part.octets > self.corps_max;
             let vide = courant.ecrire.is_empty() && courant.supprimer.is_empty();
@@ -251,6 +343,10 @@ impl Distant for DistantTelephone<'_> {
 
         for demande in &paquets {
             let reponse = self.client.appliquer_sync(demande)?;
+            // 400 : c'est l'élément lui-même que le téléphone n'accepte pas (titre trop long…).
+            // Rien n'a changé là-bas : l'accord des autres éléments reste bon.
+            let inacceptables = reponse.ecrits.iter().filter(|r| r.statut == 400);
+            retour.non_envoyes.extend(inacceptables.map(|r| r.id.clone()));
             for resultat in reponse
                 .ecrits
                 .iter()

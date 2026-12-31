@@ -445,7 +445,7 @@ const CASES_MAX: usize = 4_000_000;
 
 /// Paires d'indices des éléments communs à `a` et `b` (plus longue sous-suite commune), en
 /// ordre croissant.
-pub(crate) fn paires_communes<T: PartialEq>(a: &[T], b: &[T]) -> Vec<(usize, usize)> {
+pub fn paires_communes<T: PartialEq>(a: &[T], b: &[T]) -> Vec<(usize, usize)> {
     let debut = a.iter().zip(b).take_while(|(x, y)| x == y).count();
     let fin = a[debut..]
         .iter()

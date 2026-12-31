@@ -1,6 +1,7 @@
 package com.note36.app.ui
 
 import android.app.Application
+import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -22,9 +23,12 @@ import com.note36.app.data.ThemeMode
 import com.note36.app.data.exchange.DocumentMerge
 import com.note36.app.data.exchange.Exporter
 import com.note36.app.data.exchange.HtmlSupport
+import com.note36.app.data.exchange.ImagesRecues
+import com.note36.app.data.idsDesImages
 import com.note36.app.data.exchange.ImportRouter
 import com.note36.app.data.exchange.MergeStrategy
 import com.note36.app.util.ExpiryNotifier
+import java.io.OutputStream
 import javax.crypto.SecretKey
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -32,6 +36,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.ListSerializer
 
@@ -41,6 +47,22 @@ const val PENDING_IMPORT = -1
 /** Import refusé en entier (coffre fermé, D-028) : [NotesViewModel.importMessage] dit pourquoi. */
 const val IMPORT_REFUSE = -2
 
+/** Rien à changer : tout ce que contient le fichier est déjà là. */
+const val DEJA_A_JOUR = -3
+
+/** Notes déjà là, mais des photos manquaient : elles viennent d'être remises. */
+const val PHOTOS_REMISES = -4
+
+/** Ce qu'il faut dire d'un import, ou `null` si une boîte de dialogue s'en charge déjà. */
+fun messageImport(compte: Int): String? = when {
+    compte == PENDING_IMPORT || compte == IMPORT_REFUSE -> null
+    compte == DEJA_A_JOUR -> "Vos notes étaient déjà à jour : rien n'a été modifié."
+    compte == PHOTOS_REMISES -> "Vos notes étaient déjà à jour. Les photos qui manquaient ont été remises."
+    compte == 1 -> "1 élément ajouté ou mis à jour."
+    compte > 1 -> "$compte éléments ajoutés ou mis à jour."
+    else -> "Import impossible : fichier illisible ou dossier verrouillé."
+}
+
 /** Résultat d'un déplacement d'élément. */
 enum class MoveResult {
     OK,
@@ -48,7 +70,8 @@ enum class MoveResult {
     NOT_FOUND,
     INVALID_TARGET,
     LOCKED_SOURCE,
-    LOCKED_TARGET;
+    LOCKED_TARGET,
+    ILLISIBLE;
 
     val message: String
         get() = when (this) {
@@ -58,6 +81,7 @@ enum class MoveResult {
             INVALID_TARGET -> "Destination impossible (un dossier ne peut pas entrer dans lui-même)"
             LOCKED_SOURCE -> "Déverrouillez d'abord le dossier d'origine"
             LOCKED_TARGET -> "Déverrouillez d'abord le dossier de destination"
+            ILLISIBLE -> "Une note protégée est illisible avec cette version : rien n'a été déplacé"
         }
 }
 
@@ -188,9 +212,17 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
      * **de façon synchrone** après chaque changement — observer un flux ferait arriver la
      * nouvelle valeur un tour de boucle trop tard, et un test lisant juste après un
      * déverrouillage verrait encore l'ancien état.
+     *
+     * Le flux est **aussi** observé : le pont web et la synchronisation ferment des coffres sans
+     * passer par cet écran. Il les croirait ouverts, montrerait des notes vides, et ce qu'on y
+     * taperait serait refusé sans un mot.
      */
     var unlockedIds by mutableStateOf(access.unlockedIds)
         private set
+
+    init {
+        viewModelScope.launch { access.unlockedIdsFlow.collect { syncUnlocked() } }
+    }
 
     /** Recopie l'état des verrous depuis l'application vers l'état observable par Compose. */
     private fun syncUnlocked() {
@@ -242,25 +274,33 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** Protège un élément (note ou dossier entier) par un mot de passe. */
-    fun setLock(id: String, password: String, autoRelock: Boolean = false): Boolean {
+    /**
+     * Protège un élément (note ou dossier entier) par un mot de passe.
+     *
+     * La clé se calcule hors du fil d'affichage : c'est volontairement lent, l'écran se figerait
+     * près d'une seconde. Si 36Note est quittée pendant ce temps, l'élément est protégé et refermé.
+     */
+    suspend fun setLock(id: String, password: String, autoRelock: Boolean = false): Boolean {
+        if (repo.find(id)?.lockOwnerId != null) return false
+        val fermetures = access.fermetures
+        val (baseInfo, key) = withContext(computeDispatcher) { Crypto.createLock(password) }
+        // Relu : l'élément a pu changer pendant le calcul (pont web).
         val item = repo.find(id) ?: return false
         if (item.lockOwnerId != null) return false
         flushPendingEncrypt()
-        val (baseInfo, key) = Crypto.createLock(password)
         val info = baseInfo.copy(autoRelock = autoRelock)
-        // Les éléments déjà protégés par leur propre mot de passe (et tout ce qu'ils contiennent)
-        // sont laissés intacts : les rechiffrer détruirait leur contenu.
-        val targetIds = if (item.isFolder) {
-            repo.descendants(id).filter { it.lockOwnerId == null }.map { it.id }.toSet()
-        } else {
-            emptySet()
-        }
 
         access.open(id, key)
         syncUnlocked()
 
         repo.update { list ->
+            // Les éléments déjà protégés par leur propre mot de passe (et tout ce qu'ils contiennent)
+            // sont laissés intacts : les rechiffrer détruirait leur contenu.
+            val targetIds = if (item.isFolder) {
+                repo.descendants(id).filter { it.lockOwnerId == null }.map { it.id }.toSet()
+            } else {
+                emptySet()
+            }
             list.map { current ->
                 when {
                     current.id == id -> when {
@@ -294,13 +334,23 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
+        if (access.fermetures != fermetures) relock(id)
         return true
     }
 
-    /** Vérifie le mot de passe et ouvre l'accès pour la session. */
-    fun unlock(id: String, password: String): Boolean {
+    /**
+     * Vérifie le mot de passe et ouvre l'accès pour la session. Le calcul se fait hors du fil
+     * d'affichage, comme dans [setLock].
+     *
+     * `null` : tout a été refermé pendant le calcul (36Note quittée). Ouvrir maintenant laisserait
+     * le contenu lisible sans que personne soit devant.
+     */
+    suspend fun unlock(id: String, password: String): Boolean? {
         val lock = repo.find(id)?.lock ?: return false
-        val key = Crypto.verify(lock, password) ?: return false
+        val fermetures = access.fermetures
+        val key = withContext(computeDispatcher) { Crypto.verify(lock, password) } ?: return false
+        if (access.fermetures != fermetures) return null
+        if (repo.find(id)?.lock?.check != lock.check) return false // mot de passe changé entre-temps
         access.open(id, key)
         syncUnlocked()
         return true
@@ -322,36 +372,60 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun relockAll(resetNavigation: Boolean = true) {
-        if (!access.closeAll()) return
+        val ouvert = access.closeAll()
         syncUnlocked()
+        if (!ouvert) return
         if (resetNavigation) {
             openNoteId = null
             currentFolderId = null
         }
     }
 
-    /** Retire la protection : le contenu redevient lisible en clair. */
+    /** Le dossier protégé dont [id] dépendrait encore sans son propre mot de passe, s'il y en a un. */
+    fun protectionAuDessus(id: String): Item? = repo.find(inheritedOwner(repo.find(id)?.parentId))
+
+    /**
+     * Retire la protection : le contenu redevient lisible en clair, **sauf** dans un dossier
+     * lui-même protégé, dont il prend alors la protection. `false`, sans rien changer, si ce
+     * dossier est fermé ou si une des notes est illisible : la retirer effacerait son contenu.
+     */
     fun removeLock(id: String): Boolean {
         if (!access.hasKey(id)) return false
         flushPendingEncrypt()
-        val owned = repo.items.value.filter { it.lockOwnerId == id }
-        val restored = owned.associate { item ->
-            item.id to (if (item.encrypted != null) blocksOf(item).orEmpty() else item.blocks)
-        }
-        repo.update { list ->
+        var liberes = emptyList<String>()
+        val retiree = repo.updateSi { list ->
+            val dessus = protectionAuDessus(id)?.id
+            val cleDessus = dessus?.let { access.keyOf(it) }
+            if (dessus != null && cleDessus == null) return@updateSi null
+            val owned = list.filter { it.lockOwnerId == id }
+            if (owned.any { it.encrypted != null && blocksOf(it) == null }) return@updateSi null
+            liberes = owned.map { it.id }
             list.map { current ->
-                if (current.lockOwnerId != id) current
-                else current.copy(
+                if (current.lockOwnerId != id) return@map current
+                val blocs = blocksOf(current) ?: current.blocks
+                if (cleDessus != null && current.isNote) current.copy(
                     lock = null,
-                    lockOwnerId = null,
-                    encrypted = null,
-                    blocks = restored[current.id] ?: current.blocks
-                )
+                    lockOwnerId = dessus,
+                    encrypted = encodeBlocks(cleDessus, blocs),
+                    blocks = emptyList()
+                ) else current.copy(lock = null, lockOwnerId = dessus, encrypted = null, blocks = blocs)
             }
         }
-        access.dropKey(id, owned.map { it.id })
+        if (!retiree) return false
+        access.dropKey(id, liberes)
         syncUnlocked()
         return true
+    }
+
+    /** Pourquoi [removeLock] a refusé, et quoi faire. */
+    fun raisonDuRefus(id: String): String {
+        val dessus = protectionAuDessus(id)
+        return when {
+            !access.hasKey(id) -> "Déverrouillez d'abord l'élément"
+            dessus != null && !access.hasKey(dessus.id) ->
+                "Ouvrez d'abord le dossier protégé « ${dessus.title.ifBlank { "Sans titre" }} », qui contient cet élément"
+            else -> "Protection gardée : 36Note ne sait pas lire tout ce contenu, la retirer l'effacerait"
+        }
     }
 
     fun rawKeyOf(id: String): ByteArray? = access.rawKeyOf(id)
@@ -384,6 +458,8 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Retourne l'id créé, ou null si le dossier parent est verrouillé. */
     fun createFolder(parentId: String?, title: String, colorIndex: Int = 0, expiresAt: Long? = null): String? {
+        @Suppress("NAME_SHADOWING")
+        val parentId = existingFolderOrRoot(parentId)
         if (parentIsLocked(parentId)) return null
         val now = System.currentTimeMillis()
         val item = Item(
@@ -402,6 +478,8 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Retourne l'id créé, ou null si le dossier parent est verrouillé. */
     fun createNote(parentId: String?, title: String, colorIndex: Int = 0, expiresAt: Long? = null): String? {
+        @Suppress("NAME_SHADOWING")
+        val parentId = existingFolderOrRoot(parentId)
         if (parentIsLocked(parentId)) return null
         val now = System.currentTimeMillis()
         val owner = inheritedOwner(parentId)
@@ -444,22 +522,7 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         // arriverait pour un élément qui n'existe plus.
         repo.find(id)?.let { ExpiryNotifier.cancel(getApplication(), it) }
         ExpiryNotifier.cancelAll(getApplication(), repo.descendants(id))
-        /*
-         * Les fichiers d'images partent avec la note.
-         *
-         * On ne se fie pas aux blocs mais à `imageIds`, tenu hors du contenu chiffré : une note
-         * protégée et fermée ne livre pas ses blocs, et sans cette liste ses images resteraient
-         * indéfiniment sur le disque.
-         */
-        val partants = listOf(id) + repo.descendants(id).map { it.id }
-        // Sauf celles qu'un élément qui reste cite encore : une sauvegarde `.36note` importée deux
-        // fois garde les mêmes identifiants d'images (voir `Exporter.installerImages`).
-        val restants = repo.items.value.filter { it.id !in partants.toSet() }
-            .flatMap { it.imageIds + com.note36.app.data.idsDesImages(it.blocks) }.toSet()
-        val imagesAEffacer = partants.mapNotNull { repo.find(it) }.flatMap { it.imageIds } - restants
-        ImageStore.effacer(getApplication(), imagesAEffacer)
-
-        access.forget(partants)
+        access.forget(listOf(id) + repo.descendants(id).map { it.id })
         syncUnlocked()
         repo.delete(id)
     }
@@ -538,20 +601,18 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
             return MoveResult.OK
         }
 
-        val movedIds = (listOf(item) + repo.descendants(id))
-            .filter { it.lockOwnerId == sourceOwner }
-            .map { it.id }
-            .toSet()
-
-        // Contenu en clair avant re-chiffrement (nécessite la clé source, déjà vérifiée).
-        val plain = movedIds.mapNotNull { movedId ->
-            val current = repo.find(movedId) ?: return@mapNotNull null
-            if (!current.isNote) null else movedId to blocksOf(current).orEmpty()
-        }.toMap()
-
         val targetKey = targetOwner?.let { access.keyOf(it) }
+        if (targetOwner != null && targetKey == null) return MoveResult.LOCKED_TARGET
 
-        repo.update { list ->
+        val deplace = repo.updateSi { list ->
+            val moved = (listOf(item) + repo.descendants(id)).filter { it.lockOwnerId == sourceOwner }
+            val movedIds = moved.map { it.id }.toSet()
+
+            // Contenu en clair avant re-chiffrement (nécessite la clé source, déjà vérifiée). Une
+            // note illisible arrête tout : la déplacer remplacerait son contenu par du vide.
+            val plain = moved.filter { it.isNote }
+                .associate { it.id to (blocksOf(repo.find(it.id) ?: it) ?: return@updateSi null) }
+
             list.map { current ->
                 when {
                     // Élément protégé par son propre mot de passe : rien à re-chiffrer,
@@ -586,7 +647,7 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
-        return MoveResult.OK
+        return if (deplace) MoveResult.OK else MoveResult.ILLISIBLE
     }
 
     /** Dossiers présentés à plat avec leur profondeur, pour le sélecteur de destination. */
@@ -757,31 +818,29 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
     ): Int {
         // L'analyse (HTML, Word, Markdown) peut être longue : jamais sur le fil d'affichage.
         val outcome = withContext(computeDispatcher) {
-            // Les fichiers d'images sont reposés AVANT les éléments : une note qui apparaît à
-            // l'écran avec une image encore absente afficherait « image introuvable » le temps
-            // que l'écriture se termine.
-            Exporter.installerImages(getApplication(), content)
             ImportRouter.routeText(content, suggestedTitle, null)
         }
         return applyRoutedImport(outcome, suggestedTitle, targetFolderId)
     }
 
-    /** Import d'un fichier binaire ou texte (Word .docx, HTML, .mht, Markdown, .36note). */
-    suspend fun importBytes(
-        bytes: ByteArray,
+    /** Import d'un fichier (sauvegarde `.36note`, Word .docx, HTML, .mht, Markdown). */
+    suspend fun importUri(
+        uri: Uri,
         fileName: String? = null,
         targetFolderId: String? = currentFolderId
     ): Int {
+        val outcome = lireFichier(uri, fileName)
         val cleanName = fileName?.substringBeforeLast('.')?.takeIf { it.isNotBlank() }
-        val outcome = withContext(computeDispatcher) {
-            // Une sauvegarde `.36note` est du texte : on tente d'y lire des images, et un
-            // fichier binaire (Word, MHT) échoue simplement sans conséquence.
-            runCatching {
-                Exporter.installerImages(getApplication(), bytes.toString(Charsets.UTF_8))
-            }
-            ImportRouter.route(bytes, fileName, null)
-        }
         return applyRoutedImport(outcome, cleanName, targetFolderId)
+    }
+
+    /** Lit un fichier reçu sans rien importer : sert aussi à proposer une sélection. */
+    suspend fun lireFichier(uri: Uri, fileName: String? = null): ImportRouter.Outcome {
+        val outcome = withContext(computeDispatcher) { ImportRouter.routeUri(getApplication(), uri, fileName) }
+        if (outcome is ImportRouter.Outcome.TropGros) {
+            importMessage = "Ce fichier est trop gros pour être lu par 36Note : rien n'a été importé."
+        }
+        return outcome
     }
 
     /**
@@ -792,6 +851,24 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
      * depuis un dossier. Un document isolé (Markdown, CSV, Word…) rejoint le dossier ouvert.
      */
     private suspend fun applyRoutedImport(
+        outcome: ImportRouter.Outcome,
+        suggestedTitle: String?,
+        targetFolderId: String?
+    ): Int = finir((outcome as? ImportRouter.Outcome.Document)?.images) {
+        placerImport(outcome, suggestedTitle, targetFolderId)
+    }
+
+    /** Le fichier reçu s'efface dès que l'import est terminé, sauf s'il attend un choix. */
+    private suspend fun finir(images: ImagesRecues?, importer: suspend () -> Int): Int {
+        var enAttente = false
+        try {
+            return importer().also { enAttente = it == PENDING_IMPORT }
+        } finally {
+            if (!enAttente) images?.oublier()
+        }
+    }
+
+    private suspend fun placerImport(
         outcome: ImportRouter.Outcome,
         suggestedTitle: String?,
         targetFolderId: String?
@@ -815,16 +892,19 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
             // croyait ranger dans un dossier protégé.
             importMessage = "Une sauvegarde se fusionne depuis l'accueil : " +
                 "quittez le dossier protégé avant de l'importer."
-            return 0
+            return IMPORT_REFUSE
         }
 
         if (parentIsLocked(destination)) return 0
         return applyImport(outcome, suggestedTitle, destination)
     }
 
-    /** Le dossier demandé s'il existe encore, sinon la racine (null). */
+    /**
+     * Le dossier demandé s'il existe encore, sinon la racine (null). Supprimé depuis le PC ou arrivé
+     * à échéance pendant qu'il était ouvert, il rangerait la note là où aucun écran ne la montre.
+     */
     private fun existingFolderOrRoot(targetFolderId: String?): String? =
-        if (repo.find(targetFolderId) == null) null else targetFolderId
+        targetFolderId?.takeIf { repo.find(it)?.isFolder == true }
 
     private suspend fun applyImport(
         outcome: ImportRouter.Outcome,
@@ -832,7 +912,7 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         destination: String?
     ): Int =
         when (outcome) {
-            is ImportRouter.Outcome.Document -> mergeDocument(outcome.items, destination)
+            is ImportRouter.Outcome.Document -> mergeDocument(outcome.items, destination, images = outcome.images)
 
             is ImportRouter.Outcome.Note -> {
                 val noteId = createNote(
@@ -849,15 +929,18 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             ImportRouter.Outcome.Empty -> 0
+            ImportRouter.Outcome.TropGros -> IMPORT_REFUSE
         }
 
     fun exportedMarkdown(item: Item): String =
         if (item.isFolder) Exporter.folderToMarkdown(item, repo.items.value) { blocksOf(it) }
         else Exporter.noteToMarkdown(item, blocksOf(item).orEmpty())
 
-    fun exportedDocument(item: Item): String {
-        val sousArbre = Exporter.subtree(item, repo.items.value)
-        return Exporter.toNote36(sousArbre, Exporter.imagesPour(getApplication(), sousArbre))
+    /** Un élément, et son contenu si c'est un dossier, en `.36note`. À appeler hors du fil d'affichage. */
+    fun ecrireDocument(flux: OutputStream, item: Item) {
+        access.flushPendingEncrypt()
+        val actuel = repo.find(item.id) ?: item
+        Exporter.ecrireNote36(getApplication(), flux, Exporter.subtree(actuel, repo.items.value))
     }
 
     // ------------------------------------------------------------------ import en attente
@@ -867,7 +950,8 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         val items: List<Item>,
         val destination: String?,
         val conflicts: Int,
-        val newItems: Int
+        val newItems: Int,
+        val images: ImagesRecues? = null
     )
 
     var pendingImport by mutableStateOf<PendingImport?>(null)
@@ -876,7 +960,67 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
     /** Message à afficher après un import (résultat ou échec). */
     var importMessage by mutableStateOf<String?>(null)
 
+    /** Résultat à dire en passant, sans rien demander. */
+    var annonce by mutableStateOf<String?>(null)
+
+    /** Une sauvegarde ratée, ou qui ne se relira pas : à lire. */
+    var sauvegardeMessage by mutableStateOf<String?>(null)
+
+    /** Ce qui est en train de se faire (« Import en cours… »), ou `null`. */
+    var travailEnCours by mutableStateOf<String?>(null)
+        private set
+
+    private val unALaFois = Mutex()
+
+    /** Fait un travail long en le montrant à l'écran, un seul à la fois. */
+    suspend fun <T> occupe(quoi: String, travail: suspend () -> T): T = unALaFois.withLock {
+        travailEnCours = quoi
+        try { travail() } finally { travailEnCours = null }
+    }
+
+    /*
+     * Imports et sauvegardes appartiennent à 36Note, pas à l'écran qui les a demandés : avec des
+     * photos ils durent, et changer d'écran ou plier le téléphone les abandonnerait sans un mot.
+     */
+
+    /**
+     * Importe un fichier. [nom] peut interroger son fournisseur, il est donc lu à part.
+     * [fermerLaNote] : le fichier vient d'une autre application, on montre ce qui est arrivé.
+     */
+    fun lancerImport(
+        uri: Uri, dossier: String? = currentFolderId, fermerLaNote: Boolean = false, nom: () -> String? = { null }
+    ) = importer(fermerLaNote) { importUri(uri, withContext(Dispatchers.IO) { nom() }, dossier) }
+
+    /** Importe un texte partagé par une autre application. */
+    fun lancerImport(texte: String, titre: String?) = importer(fermerLaNote = true) { importContent(texte, titre) }
+
+    /** Importe les éléments choisis d'une sauvegarde lue par [lireFichier]. */
+    fun lancerImport(sauvegarde: ImportRouter.Outcome.Document, choisis: Set<String>) =
+        importer(fermerLaNote = false) { importParsed(sauvegarde, choisis) }
+
+    private fun importer(fermerLaNote: Boolean, import: suspend () -> Int) {
+        viewModelScope.launch {
+            val compte = occupe("Import en cours…", import)
+            if (compte > 0 && fermerLaNote) closeNote()
+            messageImport(compte)?.let { annonce = it }
+        }
+    }
+
+    /** Écrit une sauvegarde à l'emplacement choisi ([choisis] à `null` : toute la base). */
+    fun enregistrerSauvegarde(uri: Uri, choisis: Set<String>?) {
+        viewModelScope.launch {
+            val octets = occupe("Enregistrement de la sauvegarde…") {
+                withContext(Dispatchers.IO) { Exporter.writeToUri(getApplication(), uri) { ecrireSauvegarde(it, choisis) } }
+            }
+            // Un échec doit se dire : une sauvegarde qu'on croit faite est pire qu'une sauvegarde ratée.
+            sauvegardeMessage = if (octets == null) "Enregistrement impossible à cet emplacement."
+            else Exporter.avisDeTaille(octets)
+            if (octets != null && sauvegardeMessage == null) annonce = "Sauvegarde enregistrée."
+        }
+    }
+
     fun cancelPendingImport() {
+        pendingImport?.images?.oublier()
         pendingImport = null
         importMessage = "Import annulé."
     }
@@ -893,61 +1037,52 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val destination = existingFolderOrRoot(pending.destination)
             if (parentIsLocked(destination)) {
+                pending.images?.oublier()
                 importMessage = "Déverrouillez le dossier de destination, puis relancez l'import."
                 return@launch
             }
-            val count = mergeDocument(pending.items, destination, strategy)
-            if (count == IMPORT_REFUSE) return@launch
-            importMessage = when {
-                count > 0 -> "$count élément(s) ajouté(s) ou mis à jour."
-                else -> "Vos notes étaient déjà à jour : rien n'a été modifié."
-            }
+            val count = finir(pending.images) { mergeDocument(pending.items, destination, strategy, pending.images) }
+            messageImport(count)?.let { importMessage = it }
         }
     }
 
     // ------------------------------------------------------------------ sauvegardes
 
-    /** Sauvegarde complète : tous les dossiers et toutes les notes. */
-    fun exportedBackup(): String {
-        val tout = repo.items.value
-        return Exporter.toNote36(tout, Exporter.imagesPour(getApplication(), tout))
-    }
-
     /**
-     * Sauvegarde partielle : les éléments choisis, accompagnés de leurs parents
-     * pour que l'arborescence reste cohérente à l'arrivée.
+     * Sauvegarde complète, ou des seuls éléments [choisis], accompagnés de leurs parents pour que
+     * l'arborescence reste cohérente à l'arrivée. À appeler hors du fil d'affichage.
      */
-    fun exportedSelection(selectedIds: Set<String>): String {
+    fun ecrireSauvegarde(flux: OutputStream, choisis: Set<String>? = null) {
+        access.flushPendingEncrypt()
         val all = repo.items.value
         val byId = all.associateBy { it.id }
         val kept = mutableSetOf<String>()
 
         // Seuls les éléments cochés partent : un élément décoché à l'intérieur d'un dossier
         // coché ne doit pas se retrouver dans le fichier partagé.
-        selectedIds.forEach { id ->
+        choisis?.forEach { id ->
             var cursor: Item? = byId[id]
             // Chaîne des parents, pour ne pas perdre le contexte
             while (cursor != null && kept.add(cursor.id)) {
                 cursor = byId[cursor.parentId]
             }
         }
-        val choisis = all.filter { it.id in kept }
-        return Exporter.toNote36(choisis, Exporter.imagesPour(getApplication(), choisis))
+        Exporter.ecrireNote36(getApplication(), flux, if (choisis == null) all else all.filter { it.id in kept })
     }
 
-    /** Analyse un fichier de sauvegarde sans rien importer : sert à proposer une sélection. */
-    fun previewBackup(content: String): List<Item> =
-        runCatching { Exporter.parseNote36(content, null) }.getOrDefault(emptyList())
-
-    /**
-     * Ajoute à la base les éléments choisis d'une sauvegarde analysée
-     * (les notes déjà présentes ne sont pas touchées : tout est ajouté).
-     */
+    /** Fusionne les éléments choisis d'une sauvegarde lue par [lireFichier], photos comprises. */
     suspend fun importParsed(
-        items: List<Item>,
+        sauvegarde: ImportRouter.Outcome.Document,
         selectedIds: Set<String>,
         targetFolderId: String? = null
+    ): Int = finir(sauvegarde.images) { importerChoix(sauvegarde, selectedIds, targetFolderId) }
+
+    private suspend fun importerChoix(
+        sauvegarde: ImportRouter.Outcome.Document,
+        selectedIds: Set<String>,
+        targetFolderId: String?
     ): Int {
+        val items = sauvegarde.items
         val destination = existingFolderOrRoot(targetFolderId)
         if (parentIsLocked(destination)) return 0
 
@@ -969,7 +1104,7 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         val prepared = selection.map { item ->
             if (item.parentId == null || item.parentId !in kept) item.copy(parentId = destination) else item
         }
-        return applyImport(ImportRouter.Outcome.Document(prepared), null, destination)
+        return applyImport(sauvegarde.copy(items = prepared), null, destination)
     }
 
     /**
@@ -981,7 +1116,8 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
     private suspend fun mergeDocument(
         items: List<Item>,
         destination: String?,
-        strategy: MergeStrategy? = null
+        strategy: MergeStrategy? = null,
+        images: ImagesRecues? = null
     ): Int {
         flushPendingEncrypt()
         // Comparaison, chiffrement : tout cela peut être long sur une grosse sauvegarde
@@ -1004,25 +1140,43 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         if (strategy == null && result.conflicts > 0) {
             if (pendingImport != null) {
                 importMessage = "Un import attend déjà votre choix."
-                return 0
+                return IMPORT_REFUSE
             }
             pendingImport = PendingImport(
                 items = items,
                 destination = destination,
                 conflicts = result.conflicts,
-                newItems = result.inserted.size
+                newItems = result.inserted.size,
+                images = images
             )
             return PENDING_IMPORT
         }
-
-        if (result.changeCount == 0) return 0
 
         // Règle des coffres (D-028), sur l'état final et sous le verrou d'écriture : ce qui entre
         // en clair dans un coffre ouvert y est chiffré ; un coffre fermé refuse tout l'import.
         val inserted = result.inserted
         val replaced = result.replaced
+
+        // Les photos sont posées AVANT les éléments : une note qui apparaît à l'écran avec une image
+        // encore absente afficherait « image introuvable » le temps que l'écriture se termine.
+        // Celles des notes déjà là aussi : réimporter est le seul moyen de rendre une photo perdue.
+        val photos = withContext(computeDispatcher) {
+            val citees = (existing.map { replaced[it.id] ?: it } + inserted)
+                .flatMapTo(HashSet()) { it.imageIds + idsDesImages(it.blocks) }
+            images?.poser(getApplication(), citees)
+        }
+        val posees = photos?.nouvelles.orEmpty()
+        if (photos?.toutes == false) {
+            importMessage = "Des photos n'ont pas pu être enregistrées : la place manque peut-être sur le " +
+                "téléphone. Libérez-en, puis refaites l'import : elles seront remises."
+        }
+        if (result.changeCount == 0) return if (posees.isEmpty()) DEJA_A_JOUR else PHOTOS_REMISES
+
         var verdict: Coffres.Verdict? = null
-        repo.updateSi { list ->
+        val applique = repo.updateSi { list ->
+            // Une note a changé pendant le calcul (saisie, pont web, synchronisation) : on recommence
+            // sur l'état du moment, sinon la fusion écraserait ce changement.
+            if (list !== existing) return@updateSi null
             val final = list.map { current -> replaced[current.id] ?: current } + inserted
             val ecrits = replaced.keys + inserted.map { it.id }
             when (val v = Coffres.verifier(final, ecrits, list.associateBy { it.id }, emptySet(), access::keyOf, access::encodeBlocks)) {
@@ -1030,6 +1184,8 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
                 is Coffres.Refus -> null.also { verdict = v }
             }
         }
+        if (!applique) ImageStore.effacer(getApplication(), posees)
+        if (!applique && verdict == null) return mergeDocument(items, destination, strategy, images)
         val refus = verdict as? Coffres.Refus
         if (refus != null) {
             importMessage = if (refus.ferme) {
@@ -1057,6 +1213,16 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
     fun exportedHtml(item: Item): String =
         if (item.isFolder) HtmlSupport.folderToHtml(item, repo.items.value) { blocksOf(it) }
         else HtmlSupport.noteToHtml(item.title, blocksOf(item).orEmpty())
+
+    /**
+     * Contenu direct du dossier [parentId]. L'accueil montre aussi ce dont le dossier a disparu :
+     * une note rangée dans un dossier supprimé ailleurs ne serait sinon visible nulle part.
+     */
+    fun contenu(parentId: String?, items: List<Item>): List<Item> {
+        if (parentId != null) return items.filter { it.parentId == parentId }
+        val dossiers = items.filter { it.isFolder }.mapTo(HashSet()) { it.id }
+        return items.filter { it.parentId == null || it.parentId !in dossiers }
+    }
 
     /** Nombre de notes et de sous-dossiers contenus dans chaque dossier. */
     fun folderCounts(items: List<Item>): Map<String, FolderCount> = FolderStats.countAll(items)

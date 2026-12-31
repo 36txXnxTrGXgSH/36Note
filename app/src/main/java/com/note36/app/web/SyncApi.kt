@@ -77,6 +77,10 @@ class SyncApi(context: Context) {
         // Un chiffrement en attente (frappe récente dans une note protégée) est écrit d'abord :
         // sinon l'empreinte annoncée serait celle d'un état que le PC ne recevrait jamais.
         access.flushPendingEncrypt()
+        // Le PC retient cet état comme un accord. S'il n'est que dans la mémoire du téléphone, un
+        // arrêt le ferait revenir en arrière, et le PC y verrait une modification à recopier.
+        if (!repo.ecrireMaintenant()) return telephonePlein()
+        nettoyerImages()
         val items = repo.items.value
         val empreintes = items.associate { it.id to Empreinte.de(it) }
         val corps = buildJsonObject {
@@ -192,6 +196,8 @@ class SyncApi(context: Context) {
             imagesRecues[id] = contenu
         }
 
+        // Reçue de nouveau, une image n'est plus à effacer.
+        aNettoyer.removeAll(imagesRecues.keys)
         // Images nouvelles posées AVANT la mutation (FR-112, comme le PC en FR-107) : une image
         // qui ne s'écrit pas fait refuser les éléments qui la citent.
         val nouvelles = poserNouvelles(imagesRecues, demandes, resultats)
@@ -219,7 +225,7 @@ class SyncApi(context: Context) {
 
         // Caches et clés : ce qui a été remplacé ou supprimé ne doit plus être servi de mémoire.
         access.forgetContent(acceptees.map { it.item.id } + chiffres)
-        acceptees.filter { it.ancienne != null && it.ancienne.lock != it.item.lock }
+        acceptees.filter { it.ancienne?.lock != null && !Coffres.memeCle(it.ancienne.lock, it.item.lock) }
             .forEach { access.forget(listOf(it.item.id)) }
         access.forget(supprimes)
 
@@ -238,7 +244,11 @@ class SyncApi(context: Context) {
                 else -> nouvelle
             }
         }
-        nettoyerImages(avant, acceptees, supprimes)
+        // Même raison que pour l'état : l'accord ne part qu'une fois le fichier écrit. En cas de
+        // refus, l'ancien fichier cite encore les anciennes images : elles restent.
+        aNettoyer += (supprimes.mapNotNull { avant[it] } + acceptees.mapNotNull { it.ancienne }).flatMap { imagesDe(it) }
+        if (!repo.ecrireMaintenant()) return telephonePlein()
+        nettoyerImages()
 
         val apres = repo.items.value.associateBy { it.id }
         val reponse = buildJsonObject {
@@ -253,6 +263,12 @@ class SyncApi(context: Context) {
         return HttpResponse.json(reponse.toString())
     }
 
+    /** 507 : le PC n'enregistre aucun accord et recommencera ; le dépôt réessaie de son côté. */
+    private fun telephonePlein() = HttpResponse.erreur(
+        507,
+        "Le téléphone n'a plus de place pour enregistrer ses notes : libérez-en, puis synchronisez à nouveau"
+    )
+
     private data class Calcul(
         val base: List<Item>,
         val ecrites: List<Ecriture>,
@@ -264,7 +280,8 @@ class SyncApi(context: Context) {
     /**
      * Sous le verrou d'écriture du dépôt : compare les empreintes à l'état réel, puis retire ce
      * qui rendrait l'arborescence incohérente (dossier supprimé qui garderait un enfant, élément
-     * écrit dont le parent manque, cycle), jusqu'à stabilité ; enfin applique la règle des coffres
+     * écrit dont le parent manque, cycle) ou une note illisible (chiffrée avec le nouveau mot de
+     * passe d'un dossier refusé), jusqu'à stabilité ; enfin applique la règle des coffres
      * ([Coffres.verifier], D-028), qui chiffre ce qui entre en clair dans un coffre ouvert ou
      * refuse toute l'opération.
      */
@@ -310,6 +327,11 @@ class SyncApi(context: Context) {
             }
         }
 
+        // Dossiers refusés dont le mot de passe changeait : ils gardent ici le leur.
+        val verrousRefuses = demandes.map { it.first }
+            .filter { it.lock != null && it.id !in ecrites && !Coffres.memeCle(it.lock, actuels[it.id]?.lock) }
+            .mapTo(mutableSetOf()) { it.id }
+
         while (true) {
             val final = etatFinal(base, ecrites, retires)
             val parId = final.associateBy { it.id }
@@ -329,10 +351,15 @@ class SyncApi(context: Context) {
                     parent != null && parent !in parId -> "Dossier parent absent"
                     parent != null && !parId.getValue(parent).isFolder -> "Le parent n'est pas un dossier"
                     cycle(id, parId) -> "Arborescence circulaire"
+                    // Chiffrée avec le mot de passe refusé, elle serait illisible ici.
+                    ecriture.item.encrypted != null && ecriture.item.lockOwnerId in verrousRefuses ->
+                        "Son dossier protégé a changé sur le téléphone"
                     else -> null
                 }
                 if (refus != null) {
                     ecrites -= id
+                    val verrou = ecriture.item.lock
+                    if (verrou != null && !Coffres.memeCle(verrou, ecriture.ancienne?.lock)) verrousRefuses += id
                     resultats[id] = Resultat(id, 409, refus)
                     change = true
                 }
@@ -428,7 +455,7 @@ class SyncApi(context: Context) {
         val citees = demandes.flatMap { imagesDe(it.first) }.toSet()
         val traitees = linkedMapOf<String, Resultat>()
         for ((id, contenu) in recues) {
-            if (id !in citees || !chiffreValide(contenu) || ImageStore.fichier(contexte, id).exists()) continue
+            if (id !in citees || !chiffreValide(contenu) || ImageStore.existe(contexte, id)) continue
             traitees[id] = if (ImageStore.remplacerChiffre(contexte, id, contenu)) Resultat(id, 200)
             else Resultat(id, 500, "Écriture de l'image impossible")
         }
@@ -472,14 +499,11 @@ class SyncApi(context: Context) {
         }
     }
 
-    /** Fichiers d'images que plus aucun élément ne cite, après suppression ou remplacement. */
-    private fun nettoyerImages(avant: Map<String, Item>, acceptees: List<Ecriture>, supprimes: Set<String>) {
-        val candidates = (supprimes.mapNotNull { avant[it] } + acceptees.mapNotNull { it.ancienne })
-            .flatMap { imagesDe(it) }.toSet()
-        if (candidates.isEmpty()) return
-        val encoreCitees = repo.items.value.flatMap { imagesDe(it) }.toSet()
-        val orphelines = candidates - encoreCitees
-        if (orphelines.isNotEmpty()) ImageStore.effacer(contexte, orphelines)
+    /** Efface, une fois le fichier des notes écrit, les images de [aNettoyer] que plus rien ne cite. */
+    private fun nettoyerImages() {
+        val candidates = aNettoyer.toSet()
+        effacerSansElement(candidates)
+        aNettoyer.removeAll(candidates)
     }
 
     /** Images d'un élément : `imageIds` (lisible même chiffré) et les blocs en clair. */
@@ -579,5 +603,11 @@ class SyncApi(context: Context) {
         val ID = Regex("^[A-Za-z0-9-]{1,64}$")
 
         val EMPREINTE = Regex("^[0-9a-f]{64}$")
+
+        /**
+         * Images retirées d'un élément, à effacer une fois le fichier des notes écrit. Il a pu être
+         * refusé (téléphone plein) : la requête suivante, même refaite, ne les nomme plus.
+         */
+        private val aNettoyer: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     }
 }

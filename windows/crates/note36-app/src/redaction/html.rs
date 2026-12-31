@@ -24,7 +24,7 @@
 use std::fmt::Write as _;
 
 use egui::Color32;
-use note36_core::copie_tableau::CelluleCollee;
+use note36_core::copie_tableau::{CelluleCollee, completer};
 use note36_core::lignes::{Document, GenreLigne, Position};
 use note36_core::modele::TableData;
 use note36_core::styles::{Attribut, Changement};
@@ -270,7 +270,9 @@ fn decoder_entites(texte: &str) -> String {
     while let Some(i) = reste.find('&') {
         sortie.push_str(&reste[..i]);
         reste = &reste[i..];
-        let fin = reste[1..].find(';').map(|f| f + 1).filter(|&f| f <= 10);
+        // Seulement les octets d'une entité : chercher « ; » jusqu'au bout à chaque « & » rendrait
+        // interminable un texte qui en est plein.
+        let fin = reste.bytes().take(11).position(|octet| octet == b';');
         let Some(fin) = fin else {
             sortie.push('&');
             reste = &reste[1..];
@@ -856,8 +858,8 @@ pub fn html_sans_tableau(texte: &str) -> bool {
 /// Grille d'un `<table>` HTML collé (Excel, LibreOffice, page web, 36Note) : texte de chaque
 /// cellule (`<br>` et paragraphes en retours à la ligne, blancs resserrés) et sa couleur ramenée
 /// à la teinte la plus proche (style de la cellule ou de son contenu ; noir et gris : aucune).
-/// Les lignes sont complétées à la même largeur ; `None` sans aucune cellule. Les rangées d'un
-/// fragment Excel sans balise `<table>` sont lues aussi.
+/// Les lignes sont complétées à la même largeur ([`completer`]) ; `None` sans aucune cellule. Les
+/// rangées d'un fragment Excel sans balise `<table>` sont lues aussi.
 pub fn importer_tableau(html: &str) -> Option<Vec<Vec<CelluleCollee>>> {
     let source = fragment_cf_html(html).unwrap_or(html);
     let mut lignes: Vec<Vec<CelluleCollee>> = Vec::new();
@@ -952,11 +954,8 @@ pub fn importer_tableau(html: &str) -> Option<Vec<Vec<CelluleCollee>>> {
     }
     fermer(&mut cellule, &mut lignes);
     lignes.retain(|l| !l.is_empty());
-    let largeur = lignes.iter().map(Vec::len).max()?;
-    for l in &mut lignes {
-        l.resize(largeur, CelluleCollee::default());
-    }
-    Some(lignes)
+    completer(&mut lignes);
+    (!lignes.is_empty()).then_some(lignes)
 }
 
 /// Couleur CSS d'une teinte de la palette (`#rrggbb`).
@@ -1479,6 +1478,34 @@ pub(crate) mod tests {
         assert_eq!(relu[0][0].texte, "a & b");
         assert_eq!(relu[0][0].couleur, Some(5));
         assert_eq!(importer_tableau("<p>pas de tableau</p>"), None);
+    }
+
+    /// Même règle que pour un texte tabulé : une seule rangée très large ne fait pas réserver
+    /// des millions de cases.
+    #[test]
+    fn grille_demesuree_non_completee() {
+        let html = format!(
+            "<table><tr>{}</tr>{}</table>",
+            "<td>x</td>".repeat(1_000),
+            "<tr><td>y</td></tr>".repeat(1_000)
+        );
+        let grille = importer_tableau(&html).unwrap_or_default();
+        assert_eq!(grille.len(), 1_001);
+        assert_eq!(grille.iter().map(Vec::len).sum::<usize>(), 2_000);
+    }
+
+    /// Des « & » par centaines de milliers, sans aucune entité. La borne est très large (moins
+    /// d'une seconde attendue, des minutes si chaque « & » relisait tout le reste).
+    #[test]
+    fn suite_de_et_commerciaux_sans_entite() {
+        let texte = "&".repeat(1_000_000);
+        let chrono = std::time::Instant::now();
+        assert_eq!(decoder_entites(&texte), texte);
+        assert!(chrono.elapsed().as_secs() < 10, "{:?}", chrono.elapsed());
+        assert_eq!(
+            decoder_entites("a&amp;b &b; &;&#233;&thetasym;&eacuteeeeee; é&nbsp"),
+            "a&b &b; &;é&thetasym;&eacuteeeeee; é&nbsp"
+        );
     }
 
     #[test]

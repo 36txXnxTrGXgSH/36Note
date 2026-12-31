@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.IntentCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.Lifecycle
 import com.note36.app.MainActivity
 import com.note36.app.Note36App
 import com.note36.app.data.Block
@@ -110,7 +111,8 @@ class PartageActivity : FragmentActivity() {
         val url: String? get() = Partage.premiereUrl(texte)
     }
 
-    private var enCours by mutableStateOf(false)
+    internal var enCours by mutableStateOf(false)
+        private set
 
     /**
      * Destination choisie pour un lien, en attente de la réponse à « Ajouter l'aperçu ? ».
@@ -223,7 +225,7 @@ class PartageActivity : FragmentActivity() {
         if (flux != null && type.startsWith("image/")) return Recu(texte, sujet, flux)
 
         // Un fichier, ou une sauvegarde .36note envoyée comme texte : c'est une importation.
-        val sauvegarde = texte?.trimStart()?.removePrefix("﻿")?.startsWith("{") == true
+        val sauvegarde = texte?.trimStart()?.removePrefix("\uFEFF")?.startsWith("{") == true
         if (flux != null || sauvegarde) {
             transmettreALImport(intent, flux)
             return null
@@ -286,6 +288,8 @@ class PartageActivity : FragmentActivity() {
         lifecycleScope.launch {
             val cle = withContext(Dispatchers.Default) { Crypto.verify(verrou, motDePasse) }
             verification = false
+            // Écran quitté pendant le calcul : ouvrir maintenant, c'est ouvrir pour personne.
+            if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return@launch
             if (cle == null) {
                 erreurMotDePasse = "Mot de passe incorrect"
                 return@launch
@@ -323,6 +327,7 @@ class PartageActivity : FragmentActivity() {
                 val octets = runCatching { Crypto.unwrapWithBiometricCipher(authentifie, enveloppe) }.getOrNull()
                 val cle = octets?.let { Crypto.verifyKeyBytes(verrou, it) }
                 if (cle == null) {
+                    app.repository.updateItem(coffre.id) { it.copy(lock = it.lock?.copy(biometric = null)) }
                     erreurMotDePasse = "Empreinte refusée : utilisez le mot de passe"
                 } else {
                     ouvrirPourCePartage(coffre.id, cle)
@@ -339,6 +344,18 @@ class PartageActivity : FragmentActivity() {
         val coffre = ouvertIci ?: return
         ouvertIci = null
         app.access.close(coffre)
+    }
+
+    /**
+     * Quitter l'écran sans répondre (Accueil, écran éteint) referme aussi : `onDestroy` peut ne
+     * venir que des heures plus tard, et le coffre resterait ouvert dans 36Note et sur le bureau.
+     * Un ajout en cours, lui, referme après avoir écrit.
+     */
+    override fun onStop() {
+        super.onStop()
+        if (isChangingConfigurations || enCours || ouvertIci == null) return
+        question = null
+        refermer()
     }
 
     override fun onDestroy() {
@@ -382,6 +399,8 @@ class PartageActivity : FragmentActivity() {
                 image = withContext(Dispatchers.IO) { ImageStore.enregistrer(applicationContext, recu.image) }
                 if (image == null) {
                     enCours = false
+                    // Écran déjà quitté : `onStop` comptait sur la fin de cet ajout pour refermer.
+                    if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) refermer()
                     Toast.makeText(this@PartageActivity, "Image illisible", Toast.LENGTH_LONG).show()
                     return@launch
                 }

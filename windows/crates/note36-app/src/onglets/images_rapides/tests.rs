@@ -1215,3 +1215,112 @@ fn effacer_une_selection_de_mots_et_de_tableau_en_note_rapide() {
     image(&ctx, &mut s, &m, vec![touche(Key::Delete, Modifiers::NONE)]);
     assert_eq!(redaction(&s).edition.doc.nb_lignes(), 2);
 }
+
+/// Onglet fermé juste après Ctrl+V, avant que l'image soit prête : il attend qu'elle soit posée
+/// et la note écrite, puis se ferme.
+#[test]
+fn onglet_ferme_aussitot_apres_un_collage_l_image_est_gardee() {
+    let (d, m, mut s, id, ctx) = note_ouverte("fermee-aussitot");
+    let capture = png(120, 80);
+    simuler_presse_papiers(Some(PressePapiers::Image(Ok(capture.clone()))));
+    image(&ctx, &mut s, &m, vec![ctrl_v_relache()]);
+    s.fermer(0);
+    attendre(&mut s, &m);
+    let disque = item(&m, &id);
+    let reference = disque
+        .blocks
+        .iter()
+        .find_map(|b| b.image.clone())
+        .expect("image dans la note enregistrée");
+    assert_eq!(note36_core::images::lire(&d.0, &reference).unwrap(), capture);
+    assert!(s.onglets.position(&id).is_none(), "puis l'onglet se ferme");
+}
+
+/// Coffre refermé juste après Ctrl+V : l'onglet garde l'image, écrite au déverrouillage.
+#[test]
+fn coffre_referme_pendant_un_collage_l_image_est_gardee() {
+    let (_d, m, mut s, id, ctx) = note_ouverte("coffre-aussitot");
+    let t = Trousseau::nouveau();
+    Operations::new(&m, &t)
+        .proteger(&id, MOT_DE_PASSE, false)
+        .unwrap();
+    s.rafraichir(&m);
+    assert!(s.deverrouiller(&m, &id, Zeroizing::new(MOT_DE_PASSE.to_owned())));
+    attendre(&mut s, &m);
+    image(&ctx, &mut s, &m, vec![]);
+    s.onglets
+        .actif_mut()
+        .unwrap()
+        .contenu
+        .redaction
+        .demander_collage_image();
+    simuler_presse_papiers(Some(PressePapiers::Image(Ok(png(60, 40)))));
+    image(&ctx, &mut s, &m, vec![]);
+    s.verrouiller(None);
+    attendre(&mut s, &m);
+    assert_eq!(images_de_l_onglet(&s).len(), 1, "image gardée dans l'onglet");
+    assert!(s.en_attente(), "la fenêtre ne se ferme pas sans prévenir");
+    assert!(s.deverrouiller(&m, &id, Zeroizing::new(MOT_DE_PASSE.to_owned())));
+    attendre(&mut s, &m);
+    s.tout_enregistrer();
+    attendre(&mut s, &m);
+    assert_eq!(
+        item(&m, &id).image_ids.len(),
+        1,
+        "écrite une fois le coffre rouvert"
+    );
+}
+
+/// Image refusée dès sa préparation (illisible, trop grande) et onglet fermé aussitôt : l'onglet
+/// reste, avec son message.
+#[test]
+fn onglet_ferme_pendant_une_image_refusee_montre_le_refus() {
+    let (_d, m, mut s, id, ctx) = note_ouverte("refusee-aussitot");
+    simuler_presse_papiers(Some(PressePapiers::Image(Ok(b"pas une image".to_vec()))));
+    // Préparée hors du fil de l'interface : le refus n'est pas encore lu quand l'onglet se ferme.
+    s.onglets.actif_mut().unwrap().contenu.images.coller(&ctx);
+    s.fermer(0);
+    attendre(&mut s, &m);
+    assert!(s.onglets.position(&id).is_some(), "fermé sans rien dire");
+    let textes: String = textes_peints(&image(&ctx, &mut s, &m, vec![]))
+        .into_iter()
+        .map(|(t, _)| t)
+        .collect();
+    assert!(textes.contains("Image\u{a0}: "), "{textes}");
+    // Le message vu, l'onglet se ferme normalement.
+    s.fermer(0);
+    attendre(&mut s, &m);
+    assert!(s.onglets.position(&id).is_none());
+}
+
+/// Coffre refermé pendant qu'une image se prépare, puis image refusée (ou « Enregistrer sous »
+/// abandonné) : rien n'est à écrire, la note se referme et son texte quitte la mémoire.
+#[test]
+fn coffre_referme_puis_image_refusee_la_note_se_referme() {
+    let (_d, m, mut s, id, ctx) = note_ouverte("coffre-refus");
+    Operations::new(&m, &Trousseau::nouveau())
+        .proteger(&id, MOT_DE_PASSE, false)
+        .unwrap();
+    s.rafraichir(&m);
+    assert!(s.deverrouiller(&m, &id, Zeroizing::new(MOT_DE_PASSE.to_owned())));
+    attendre(&mut s, &m);
+    image(&ctx, &mut s, &m, vec![]);
+    simuler_presse_papiers(Some(PressePapiers::Image(Ok(b"pas une image".to_vec()))));
+    s.onglets.actif_mut().unwrap().contenu.images.coller(&ctx);
+    s.verrouiller(None);
+    // Le coffre se referme alors que l'image est encore en préparation.
+    assert!(s.attendre_ecritures(&m, Duration::from_secs(10)));
+    assert!(!s.coffre_ouvert());
+    assert!(
+        !s.onglets.actif().unwrap().contenu.verrouille,
+        "l'image pouvait encore aboutir"
+    );
+    attendre(&mut s, &m);
+    let contenu = &s.onglets.actif().unwrap().contenu;
+    let lignes = contenu.redaction.edition.doc.nb_lignes();
+    assert!(contenu.verrouille, "texte encore en mémoire : {lignes} lignes");
+    assert_eq!(
+        s.infos_barre_etat(Instant::now()).etat,
+        Some(crate::barre_etat::EtatNote::Verrouillee)
+    );
+}

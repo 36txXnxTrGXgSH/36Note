@@ -81,6 +81,14 @@ class NoteAccess(private val repo: NotesRepository) {
 
     // ---------------------------------------------------------------- verrous
 
+    /**
+     * Nombre de « tout refermer » demandés. Vérifier un mot de passe prend du temps : un calcul
+     * commencé avant une fermeture ne doit rien ouvrir après elle.
+     */
+    @Volatile
+    var fermetures = 0
+        private set
+
     /** Enregistre une clé ouverte pour la session en cours. */
     fun open(id: String, key: SecretKey) {
         synchronized(verrou) { keys[id] = key }
@@ -105,17 +113,20 @@ class NoteAccess(private val repo: NotesRepository) {
             keys.remove(id)
             owned.forEach { decrypted.remove(it) }
         }
+        CopieTableau.oublierLesProtegees()
         _unlockedIds.value = _unlockedIds.value - id
     }
 
     /** Referme tout. Retourne false s'il n'y avait rien d'ouvert. */
     fun closeAll(): Boolean {
+        synchronized(verrou) { fermetures++ }
         if (_unlockedIds.value.isEmpty()) return false
         flushPendingEncrypt()
         synchronized(verrou) {
             keys.clear()
             decrypted.clear()
         }
+        CopieTableau.oublierLesProtegees()
         _unlockedIds.value = emptySet()
         return true
     }
@@ -169,12 +180,18 @@ class NoteAccess(private val repo: NotesRepository) {
         val item = repo.find(noteId) ?: return false
         val owner = item.lockOwnerId
 
+        // Fermée, abîmée, ou écrite par une version plus récente : ce qu'on ne sait pas lire ne
+        // se remplace pas. L'écran montrerait une note vide, et une lettre effacerait tout.
+        if (item.encrypted != null && blocksOf(item) == null) return false
+
         // La liste des images est recalculée à chaque écriture : c'est le seul endroit par où
         // passe tout changement de contenu, donc le seul où elle ne peut pas se désynchroniser.
         val images = idsDesImages(blocks)
 
         if (owner == null) {
-            repo.updateItem(noteId) { it.copy(blocks = blocks, encrypted = null, imageIds = images) }
+            // Relue sous le verrou du dépôt : son dossier a pu être protégé à l'instant.
+            repo.updateItem(noteId) { poser(it, blocks).copy(imageIds = images) }
+            if (repo.find(noteId)?.lockOwnerId?.let(::hasKey) == true) cache(noteId, blocks)
             return false
         }
 
@@ -204,13 +221,28 @@ class NoteAccess(private val repo: NotesRepository) {
 
     /** Écrit sans attendre le chiffrement mis en attente. Sans effet s'il n'y en a pas. */
     fun flushPendingEncrypt() {
-        val (noteId, blocks) = synchronized(verrou) {
-            val attente = pendingEncrypt ?: return
-            pendingEncrypt = null
-            attente
+        if (synchronized(verrou) { pendingEncrypt } == null) return
+        repo.updateSi { list ->
+            // Pris sous le verrou du dépôt : pris avant, un coffre qui se ferme à cet instant n'y
+            // verrait plus rien à écrire et jetterait la clé dont ce contenu a encore besoin.
+            val (noteId, blocks) = synchronized(verrou) { pendingEncrypt.also { pendingEncrypt = null } }
+                ?: return@updateSi null
+            if (list.none { it.id == noteId }) return@updateSi null
+            list.map {
+                if (it.id == noteId) poser(it, blocks).copy(updatedAt = System.currentTimeMillis()) else it
+            }
         }
-        val item = repo.find(noteId) ?: return
-        val key = synchronized(verrou) { item.lockOwnerId?.let { keys[it] } } ?: return
-        repo.updateItem(noteId) { it.copy(blocks = emptyList(), encrypted = encodeBlocks(key, blocks)) }
+    }
+
+    /**
+     * Le contenu [blocks] dans la note [courante], en clair ou chiffré selon sa protection **du
+     * moment**. À appeler dans une transformation du dépôt : décider avant, c'est laisser le temps
+     * à un autre écran de poser ou de retirer la protection, et enregistrer en clair dans un
+     * dossier protégé, ou avec une clé qui n'ouvre plus rien. Inchangée si elle est fermée.
+     */
+    private fun poser(courante: Item, blocks: List<Block>): Item {
+        val porteur = courante.lockOwnerId ?: return courante.copy(blocks = blocks, encrypted = null)
+        val cle = keyOf(porteur) ?: return courante
+        return courante.copy(blocks = emptyList(), encrypted = encodeBlocks(cle, blocks))
     }
 }

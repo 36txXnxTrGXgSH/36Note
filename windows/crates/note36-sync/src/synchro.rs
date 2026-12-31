@@ -45,19 +45,21 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use note36_core::coffres::{self, ErreurCoffre, Releve};
+use note36_core::chiffrement;
+use note36_core::coffres::{self, ErreurCoffre, Incoherence, Releve};
 use note36_core::corbeille::{ErreurCorbeille, Origine};
-use note36_core::empreinte::empreinte;
+use note36_core::empreinte::{empreinte, empreinte_texte};
 use note36_core::fusion::Fusion;
 use note36_core::images::{self, ErreurImage};
 use note36_core::magasin::{ErreurMagasin, Magasin};
-use note36_core::modele::Block;
-use note36_core::modele::Item;
-use note36_core::operations::Operations;
+use note36_core::modele::{Block, Item, LockInfo};
+use note36_core::operations::{Operations, TITRE_MAX};
 use note36_core::suppressions::{self, AvisSuppression};
+use note36_core::traces;
 use note36_core::trousseau::{ErreurAcces, Trousseau};
 
-use crate::decision::{Action, Compteurs, Plan, TypeConflit, decider_sur_manifeste, empreintes};
+use crate::decision::{Action, Compteurs, Decision, Plan, TypeConflit, decider_sur_manifeste, empreintes};
+use crate::groupes::{self, Cotes, Raison, Retenu};
 use crate::mode_fichier::ErreurSync;
 use crate::pont::ErreurPont;
 use crate::registre::{self, ErreurRegistre, Registre};
@@ -186,6 +188,15 @@ pub struct EtatDistant {
     pub liste: Option<ListeDeclaree>,
     /// Identifiant de l'appareil de l'autre côté (téléphone), s'il en annonce un (D-037).
     pub appareil: Option<String>,
+    /// Éléments dont l'état n'est pas celui de la liste de l'autre côté, sans doute parce qu'un
+    /// autre appareil vient de les changer. Admis s'ils apportent du neuf au PC. S'ils sont tels
+    /// que le PC les connaît déjà, c'est peut-être la suite qui n'est pas arrivée (note en cours
+    /// de suppression, version précédente) : la synchro attend.
+    pub hors_liste: BTreeSet<String>,
+    /// Parmi eux, ceux que ce PC a lui-même mis dans cet état (son propre manifeste, renommé par
+    /// le service cloud, le dit), avec l'empreinte que donne la liste (`None` : absent). La liste
+    /// ne connaît pas encore ce changement, ou bien elle en annonce un autre, à attendre.
+    pub faits_ici: BTreeMap<String, Option<String>>,
 }
 
 impl EtatDistant {
@@ -230,6 +241,9 @@ pub struct Envoi {
     /// Parent connu (base du registre) de chaque élément à supprimer : l'autre côté découpe ses
     /// envois par sous-arbres entiers, les enfants avant leur dossier (D-037).
     pub parents: BTreeMap<String, Option<String>>,
+    /// Éléments (écrits ou supprimés) à envoyer ensemble ou pas du tout : un dossier dont le
+    /// verrou change et ce qu'il protège ([`crate::groupes`]).
+    pub groupes: Vec<BTreeSet<String>>,
 }
 
 impl Envoi {
@@ -243,8 +257,8 @@ impl Envoi {
 pub struct Retour {
     pub refuses: BTreeMap<String, String>,
     /// Parmi `refuses`, ceux qui ne sont **pas partis** (trop volumineux pour l'autre côté,
-    /// FR-112) : l'autre côté ne les a pas vus, leur accord précédent reste valable et ils
-    /// n'empêchent pas d'enregistrer celui des autres.
+    /// FR-112) ou qu'il n'accepte pas pour eux-mêmes (titre trop long…) : il n'a pas changé, leur
+    /// accord précédent reste valable et ils n'empêchent pas d'enregistrer celui des autres.
     pub non_envoyes: BTreeSet<String>,
 }
 
@@ -255,6 +269,9 @@ pub struct Conclusion<'a> {
     pub avis_locaux: &'a [AvisSuppression],
     /// Empreintes convenues des deux côtés après la synchro.
     pub accordees: &'a BTreeMap<String, String>,
+    /// Empreintes des versions concurrentes qui sont maintenant dans les notes : seules elles
+    /// peuvent être mises de côté.
+    pub concurrentes_reprises: &'a BTreeSet<String>,
     pub maintenant: i64,
 }
 
@@ -270,6 +287,16 @@ pub trait Distant {
     fn conclure(&mut self, _fin: &Conclusion<'_>) -> Resultat<()> {
         Ok(())
     }
+    /// L'autre côté refuse-t-il qu'un verrou change sans les sous-dossiers qu'il protège, même
+    /// inchangés ?
+    fn sous_dossiers_exiges(&self) -> bool {
+        false
+    }
+    /// Conflit tranché : la version concurrente de cette empreinte était celle du PC, montrée à
+    /// l'utilisateur ; elle n'apprend plus rien. `false` : elle n'a pas pu être mise de côté.
+    fn concurrente_tranchee(&mut self, _empreinte: &str) -> Resultat<bool> {
+        Ok(true)
+    }
 }
 
 /// Résultat de l'analyse : le plan et de quoi l'appliquer.
@@ -280,8 +307,18 @@ pub struct Analyse {
     pub etat_distant: EtatDistant,
     /// Éléments distants lus (copies vers le PC, conflits).
     pub distants: BTreeMap<String, Item>,
-    /// Versions concurrentes qui diffèrent des deux côtés : proposées en conflit.
-    pub concurrentes: Vec<Item>,
+    /// Versions concurrentes (copies d'un service cloud) qui ne sont ni la version de l'autre
+    /// côté ni celle du PC : chacune devient une nouvelle note, prévue dans `plan` et `distants`
+    /// comme une copie vers le PC. Nouvel identifiant → empreinte de la version.
+    pub concurrentes: BTreeMap<String, String>,
+    /// Empreintes de celles qui n'ont plus à l'être (déjà ajoutées, ou supprimées depuis).
+    pub concurrentes_connues: BTreeSet<String>,
+    /// Version de l'autre côté (dernier accord) de ce qui n'a changé que sur le PC et n'a donc pas
+    /// à être lu : elle dit où l'élément est rangé là-bas, et ce qui l'y protège.
+    pub anciens: BTreeMap<String, Item>,
+    /// Dossiers protégés qui ne peuvent pas se synchroniser ([`groupes::tenir`]), par identifiant :
+    /// ce qui en dépend n'a aucune action dans `plan`.
+    pub retenus: BTreeMap<String, Retenu>,
     /// Éléments du PC au moment de l'analyse (seuil de suppressions, D-032).
     pub taille_locale: usize,
     /// Empreinte de chaque élément du PC au moment de l'analyse : un élément changé depuis
@@ -467,6 +504,28 @@ pub fn analyser(magasin: &Magasin, source: &str, distant: &mut dyn Distant) -> R
     if appareil_change {
         registre = Registre::default();
     }
+    let deja_connu =
+        |id: &&String| registre.elements.get(*id).map(|a| &a.empreinte) == etat.empreintes.get(*id);
+    // Le changement est de ce PC, et rien d'autre n'est annoncé : la liste en donne un état d'avant,
+    // ou une version déjà là sous un autre nom. Supprimé ici, il n'a plus d'accord : une version
+    // plus récente, si elle arrive, sera un conflit.
+    let fait_ici = |id: &String| match etat.faits_ici.get(id) {
+        None => false,
+        Some(None) => true,
+        Some(Some(annonce)) => {
+            let accord = registre.elements.get(id);
+            accord.is_none_or(|a| a.avant.contains(annonce))
+                || (etat.concurrentes.iter()).any(|c| &c.id == id && &empreinte(c) == annonce)
+        }
+    };
+    let en_retard = (etat.hors_liste.iter())
+        .filter(|id| deja_connu(id) && !fait_ici(id))
+        .count();
+    if en_retard > 0 {
+        return Err(ErreurSynchro::ListeIncomplete(format!(
+            "{en_retard} changement(s) d'un autre appareil pas encore arrivé(s)"
+        )));
+    }
 
     let premier = decider_sur_manifeste(
         &empreintes_locales,
@@ -479,21 +538,59 @@ pub fn analyser(magasin: &Magasin, source: &str, distant: &mut dyn Distant) -> R
     );
     let mut a_lire = premier.a_lire_distant(&etat.empreintes);
 
-    // Copie concurrente différente des deux versions : conflit proposé.
-    let concurrentes: Vec<Item> = etat
-        .concurrentes
-        .iter()
-        .filter(|c| {
-            let e = empreinte(c);
-            etat.empreintes.get(&c.id) != Some(&e) && empreintes_locales.get(&c.id) != Some(&e)
-        })
-        .cloned()
-        .collect();
-    for c in &concurrentes {
-        if etat.empreintes.contains_key(&c.id) && !a_lire.contains(&c.id) {
-            a_lire.push(c.id.clone());
+    // Versions concurrentes qui diffèrent de celle de l'autre côté. Celle du PC, que le service
+    // cloud a renommée au profit d'une autre : conflit entre les deux, même si l'accord dit que
+    // seul l'autre côté a changé. Une troisième version : une nouvelle note.
+    let mut renommees: Vec<&Item> = Vec::new();
+    let mut nouvelles: BTreeMap<String, Item> = BTreeMap::new();
+    let mut concurrentes: BTreeMap<String, String> = BTreeMap::new();
+    let mut concurrentes_connues: BTreeSet<String> = BTreeSet::new();
+    for c in &etat.concurrentes {
+        let e = empreinte(c);
+        if etat.empreintes.get(&c.id) == Some(&e) {
+            continue;
+        }
+        if empreintes_locales.get(&c.id) == Some(&e) {
+            renommees.push(c);
+            if etat.empreintes.contains_key(&c.id) && !a_lire.contains(&c.id) {
+                a_lire.push(c.id.clone());
+            }
+            continue;
+        }
+        if c.est_dossier() {
+            // Un dossier n'a pas de contenu à garder ; seul son verrou compte (des notes ont pu
+            // être chiffrées avec) : dans ce cas sa copie reste où elle est.
+            if c.lock.is_none() {
+                concurrentes_connues.insert(e);
+            }
+            continue;
+        }
+        // Même identifiant à chaque passage et sur chaque PC : jamais deux fois la même version.
+        let nouveau = id_de_version(&c.id, &e);
+        let connue = empreintes_locales.contains_key(&nouveau)
+            || etat.empreintes.contains_key(&nouveau)
+            || registre.elements.contains_key(&nouveau)
+            || avis_locaux.contains(&nouveau)
+            || etat.avis.contains(&nouveau);
+        if connue {
+            concurrentes_connues.insert(e);
+        } else {
+            nouvelles.insert(nouveau.clone(), en_copie(c, nouveau.clone(), " (copie)"));
+            concurrentes.insert(nouveau, e);
         }
     }
+    // Ce qui part d'ici est resté là-bas tel qu'au dernier accord ; sans base lisible, il est lu.
+    let partants: BTreeSet<String> = (premier.decisions.iter())
+        .filter(|(id, d)| {
+            matches!(d.action, Action::CopierVersDistant | Action::SupprimerDistant)
+                && etat.empreintes.contains_key(*id)
+        })
+        .map(|(id, _)| id.clone())
+        .collect();
+    let mut anciens = registre::lire_bases(magasin, source, &partants)?;
+    a_lire.extend(partants.into_iter().filter(|id| !anciens.contains_key(id)));
+    a_lire.sort();
+    a_lire.dedup();
     let lus = distant.lire(&a_lire)?;
     let mut plan = decider_sur_manifeste(
         &empreintes_locales,
@@ -504,31 +601,196 @@ pub fn analyser(magasin: &Magasin, source: &str, distant: &mut dyn Distant) -> R
         &local,
         &lus,
     );
-    for c in &concurrentes {
-        let decision = plan
-            .decisions
-            .entry(c.id.clone())
-            .or_insert(crate::decision::Decision {
-                action: Action::Rien,
+    for c in renommees {
+        let conflit = if etat.empreintes.contains_key(&c.id) {
+            TypeConflit::ModifieDesDeuxCotes
+        } else {
+            TypeConflit::ModifieIciSupprimeLaBas
+        };
+        if !matches!(plan.action(&c.id), Action::Conflit(_)) {
+            let decision = Decision {
+                action: Action::Conflit(conflit),
                 a_la_racine: false,
-                protege: false,
-            });
-        if !matches!(decision.action, Action::Conflit(_)) {
-            decision.action = Action::Conflit(TypeConflit::ModifieDesDeuxCotes);
-            decision.a_la_racine = false;
-            decision.protege = c.encrypted.is_some();
+                protege: c.encrypted.is_some(),
+            };
+            plan.decisions.insert(c.id.clone(), decision);
         }
     }
+    let mut distants: BTreeMap<String, Item> = lus.into_iter().map(|i| (i.id.clone(), i)).collect();
+    anciens.retain(|id, _| !distants.contains_key(id));
+    let retenus = retenir(
+        &Cotes::new(
+            &plan,
+            &local,
+            (&empreintes_locales, &etat.empreintes),
+            &distants,
+            &anciens,
+            distant.sous_dossiers_exiges(),
+        ),
+        &plan,
+    );
+    for id in retenus.values().flat_map(|r| &r.membres) {
+        if let Some(decision) = plan.decisions.get_mut(id) {
+            decision.action = Action::Rien;
+        }
+    }
+    for id in nouvelles.keys() {
+        let decision = Decision {
+            action: Action::CopierVersLocal,
+            a_la_racine: false,
+            protege: false,
+        };
+        plan.decisions.insert(id.clone(), decision);
+    }
+    distants.extend(nouvelles);
     Ok(Analyse {
         source: source.to_owned(),
         plan,
-        distants: lus.into_iter().map(|i| (i.id.clone(), i)).collect(),
+        distants,
+        anciens,
+        retenus,
         etat_distant: etat,
         concurrentes,
+        concurrentes_connues,
         taille_locale: local.len(),
         empreintes_locales,
         appareil_change,
     })
+}
+
+/// Dossiers protégés qui ne peuvent pas passer, tout accepté et ouvert, avec les conflits qui en
+/// dépendent : trancher l'un d'eux copierait un contenu dont l'autre côté n'a pas la clé.
+fn retenir(cotes: &Cotes<'_>, plan: &Plan) -> BTreeMap<String, Retenu> {
+    let acceptes = (plan.automatiques(true).into_iter()).map(str::to_owned).collect();
+    let connu = |dossier: &str, verrou: &LockInfo| cotes.verrou_connu(dossier, verrou);
+    let tenue = groupes::tenir(cotes, &acceptes, &connu);
+    let mut retenus = tenue.retenus;
+    // Sans message, on ne cache rien : l'élément reste au plan, donc en attente.
+    retenus.retain(|_, r| r.message().is_some());
+    for (id, decision) in &plan.decisions {
+        if matches!(decision.action, Action::Conflit(_)) {
+            for dossier in cotes.dependances(id, &tenue.desaccords) {
+                let retenu = (retenus.entry(dossier.to_owned())).or_insert_with(|| Retenu {
+                    titre: cotes.titre(dossier),
+                    raison: Raison::DeuxCotes,
+                    membres: BTreeSet::from([dossier.to_owned()]),
+                });
+                retenu.membres.insert(id.clone());
+            }
+        }
+    }
+    retenus
+}
+
+/// Identifiant (forme d'un UUID v4) de la note qui reprendra la version `empreinte` de `id`.
+fn id_de_version(id: &str, empreinte: &str) -> String {
+    let h = empreinte_texte(&format!("{id}\n{empreinte}"));
+    format!(
+        "{}-{}-4{}-a{}-{}",
+        &h[..8],
+        &h[8..12],
+        &h[12..15],
+        &h[15..18],
+        &h[18..30]
+    )
+}
+
+/// `item` en nouvelle note `id`, contenu tel que stocké (chiffré s'il l'était). Le titre est
+/// raccourci au besoin pour garder `suffixe` : le téléphone refuse un titre de plus de
+/// [`TITRE_MAX`] unités.
+fn en_copie(item: &Item, id: String, suffixe: &str) -> Item {
+    // Une note qui porte son propre verrou se désigne elle-même.
+    let porteuse = item.lock_owner_id.as_deref() == Some(item.id.as_str());
+    let mut place = TITRE_MAX.saturating_sub(suffixe.encode_utf16().count());
+    let debut: String = item
+        .title
+        .chars()
+        .take_while(|c| {
+            let tient = c.len_utf16() <= place;
+            place = place.saturating_sub(c.len_utf16());
+            tient
+        })
+        .collect();
+    Item {
+        lock_owner_id: if porteuse {
+            Some(id.clone())
+        } else {
+            item.lock_owner_id.clone()
+        },
+        id,
+        title: format!("{debut}{suffixe}"),
+        ..item.clone()
+    }
+}
+
+/// Une version chiffrée s'ouvre-t-elle avec la clé, ouverte ici, de son dossier protégé ? Un autre
+/// PC a pu la chiffrer avec l'ancien mot de passe : ajoutée sans le vérifier, elle serait illisible,
+/// et son fichier, rangé, ne serait plus relu par personne.
+fn version_lisible(base: &[Item], trousseau: &Trousseau, item: &Item) -> bool {
+    let Some(charge) = &item.encrypted else {
+        return true;
+    };
+    // Une note protégée par son propre mot de passe apporte son verrou.
+    let porteur = item.lock_owner_id.as_deref().filter(|p| *p != item.id);
+    let Some(porteur) = porteur else {
+        return item.lock.is_some();
+    };
+    let verrou = (base.iter().find(|i| i.id == porteur)).and_then(|p| p.lock.as_ref());
+    (verrou.zip(trousseau.cle_de(porteur)))
+        .and_then(|(verrou, cle)| chiffrement::verifier_cle_brute(verrou, cle.octets()))
+        .is_some_and(|cle| chiffrement::dechiffrer_texte(&cle, charge).is_ok())
+}
+
+/// Ajoute au PC la version concurrente `item`, dans sa propre transaction : un coffre fermé n'en
+/// retient qu'elle. Rend `false` si elle doit attendre : règle des coffres, contenu qui ne s'ouvre
+/// pas ici ([`version_lisible`]), verrou différent des deux côtés (`desaccords`). Rien n'est écrit.
+fn ajouter_concurrente(
+    magasin: &Magasin,
+    trousseau: &Trousseau,
+    plan: &Plan,
+    item: &Item,
+    desaccords: &BTreeSet<String>,
+    distant: &mut dyn Distant,
+) -> Resultat<bool> {
+    let dossier_donnees = magasin.emplacement().racine().to_path_buf();
+    let mut recues = preparer_images(trousseau, &dossier_donnees, item, distant)?;
+    // Une image déjà là est celle de la note d'origine : jamais remplacée.
+    recues.retain(|image| !image.remplacer);
+    let mut posees: Vec<String> = Vec::new();
+    let issue = magasin.modifier(|base| {
+        let releve = Releve::de(base);
+        let mut item = item.clone();
+        // Parent absent, ou qui part dans cette synchro : à la racine.
+        item.parent_id = item
+            .parent_id
+            .filter(|p| base.iter().any(|i| &i.id == p) && plan.action(p) != Action::SupprimerLocal);
+        let id = item.id.clone();
+        let lisible = version_lisible(base, trousseau, &item);
+        base.push(item);
+        // Le verrou de son dossier diffère de l'autre côté, où la copie part ensuite : elle attend.
+        let accorde = coffres::porteur_de(base, &id).is_none_or(|p| !desaccords.contains(p));
+        if !lisible || !accorde {
+            base.pop();
+            return Ok(None);
+        }
+        let bilan = coffres::faire_respecter(&releve, &mut base[..], [&id], trousseau)?;
+        poser_nouvelles(&dossier_donnees, &recues, &mut posees)?;
+        Ok::<_, ErreurSynchro>(Some(bilan))
+    });
+    match issue {
+        Ok(None) => Ok(false),
+        Ok(Some(bilan)) => {
+            trousseau.oublier_contenu(bilan.modifies());
+            Ok(true)
+        }
+        Err(erreur) => {
+            images::effacer(&dossier_donnees, &posees);
+            match erreur {
+                ErreurSynchro::Coffre(_) => Ok(false),
+                autre => Err(autre),
+            }
+        }
+    }
 }
 
 /// Analyse puis applique : avec `copier_sans_demander`, tout ce qui n'a changé que d'un côté ;
@@ -591,11 +853,40 @@ pub fn appliquer(
     }
     // D-037 : ce qui a changé sur le PC depuis l'analyse n'est pas touché (vérifié encore dans
     // la transaction pour ce qui arrive).
-    rapport.modifies_depuis_analyse = changes_depuis_analyse(analyse, &magasin.lire()?);
+    let avant = magasin.lire()?;
+    rapport.modifies_depuis_analyse = changes_depuis_analyse(analyse, &avant);
     let modifies = rapport.modifies_depuis_analyse.clone();
-    let accepte = |id: &str, action: Action| {
-        acceptes.contains(id) && !retenues.contains(id) && !modifies.contains(id) && plan.action(id) == action
+    let mut admis: BTreeSet<String> = (acceptes.iter())
+        .filter(|id| !retenues.contains(*id) && !modifies.contains(*id))
+        .filter(|id| !analyse.concurrentes.contains_key(*id))
+        .cloned()
+        .collect();
+    // Ce qui laisserait une note protégée illisible, ou ferait tout refuser, attend.
+    let ouvre = |dossier: &str, verrou: &LockInfo| {
+        (trousseau.cle_de(dossier))
+            .is_some_and(|cle| chiffrement::verifier_cle_brute(verrou, cle.octets()).is_some())
     };
+    // Changés ici depuis l'analyse, même sans action au plan (mot de passe d'un dossier) : l'autre
+    // côté a toujours la version d'avant, qu'il faut lui demander.
+    let actuelles = empreintes(&avant);
+    let mut anciens = analyse.anciens.clone();
+    let partis: Vec<String> = (analyse.empreintes_locales.iter())
+        .filter(|(id, e)| actuelles.get(*id) != Some(*e))
+        .filter(|(id, e)| analyse.etat_distant.empreintes.get(*id) == Some(*e))
+        .map(|(id, _)| id.clone())
+        .collect();
+    if !partis.is_empty() {
+        anciens.extend(distant.lire(&partis)?.into_iter().map(|i| (i.id.clone(), i)));
+    }
+    let cotes = Cotes::new(
+        plan,
+        &avant,
+        (&actuelles, &analyse.etat_distant.empreintes),
+        &analyse.distants,
+        &anciens,
+        distant.sous_dossiers_exiges(),
+    );
+    let mut tenue = groupes::tenir(&cotes, &admis, &ouvre);
     let dossier_donnees = magasin.emplacement().racine().to_path_buf();
 
     // 1-2. Vers le PC : une transaction avec la règle des coffres ; les images nouvelles posées
@@ -603,7 +894,7 @@ pub fn appliquer(
     let mut arrivees: Vec<Item> = Vec::new();
     let mut images_recues: Vec<ImageRecue> = Vec::new();
     for id in plan.copies_ordonnees(false) {
-        if !accepte(id, Action::CopierVersLocal) {
+        if !tenue.passent.contains(id) || plan.action(id) != Action::CopierVersLocal {
             continue;
         }
         let Some(item) = analyse.distants.get(id) else {
@@ -616,20 +907,64 @@ pub fn appliquer(
         images_recues.extend(preparer_images(trousseau, &dossier_donnees, &item, distant)?);
         arrivees.push(item);
     }
+    // Les notes supprimées là-bas d'abord : restées en place, elles feraient refuser le nouveau
+    // verrou de leur dossier. La corbeille garde celui qui les ouvre. Une note modifiée pendant ce
+    // temps reste, et son dossier attend avec elle.
+    let operations = Operations::new(magasin, trousseau);
+    let notes: Vec<&String> = (tenue.passent.iter())
+        .filter(|id| plan.action(id) == Action::SupprimerLocal)
+        .filter(|id| avant.iter().any(|i| &i.id == *id && i.est_note()))
+        .collect();
+    let mut gardees: BTreeSet<String> = BTreeSet::new();
+    for id in notes {
+        let telle_quelle = |concernes: &[&Item]| {
+            concernes.len() == 1 && analyse.empreintes_locales.get(id) == Some(&empreinte(concernes[0]))
+        };
+        match operations.supprimer_si(id, Origine::Synchro, &telle_quelle) {
+            Ok(Some(_)) | Err(ErreurCorbeille::Introuvable { .. }) => {
+                rapport.appliques.insert(id.clone());
+            }
+            Ok(None) => {
+                gardees.insert(id.clone());
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+    if !gardees.is_empty() {
+        admis.retain(|id| !gardees.contains(id));
+        rapport.modifies_depuis_analyse.extend(gardees);
+        tenue = groupes::tenir(&cotes, &admis, &ouvre);
+        arrivees.retain(|i| tenue.passent.contains(&i.id));
+    }
+    let accepte = |id: &str, action: Action| tenue.passent.contains(id) && plan.action(id) == action;
     let racines_locales: BTreeSet<&str> = plan
         .decisions
         .iter()
         .filter(|(id, d)| d.a_la_racine && accepte(id, Action::CopierVersDistant))
         .map(|(id, _)| id.as_str())
         .collect();
-    if !arrivees.is_empty() || !racines_locales.is_empty() {
+    // Dossiers à supprimer que la règle des coffres vient de changer (dossier parent qui n'est plus
+    // protégé) : c'est sous cette forme qu'ils sont encore « tels quels ».
+    let mut attendues_ici = analyse.empreintes_locales.clone();
+    if !arrivees.is_empty() || !racines_locales.is_empty() || !tenue.a_renvoyer.is_empty() {
         let mut posees: Vec<String> = Vec::new();
         let issue = magasin.modifier(|base| {
+            // Mot de passe changé ici pendant la réception des images : tout a été décidé avec
+            // l'ancien. Rien n'est écrit, la synchro suivante repart de là.
+            if let Some(dossier) = verrou_change(&avant, base) {
+                return Err(ErreurSynchro::Coffre(ErreurCoffre::CoffreIncoherent {
+                    element: dossier,
+                    raison: Incoherence::VerrouChange,
+                }));
+            }
             let releve = Releve::de(base);
             // Encore la même version qu'à l'analyse ? Sinon, rien pour cet élément.
             let change = |base: &Vec<Item>, id: &str| {
                 base.iter().find(|i| i.id == id).map(empreinte) != analyse.empreintes_locales.get(id).cloned()
             };
+            let partants: Vec<&String> = (plan.decisions.keys())
+                .filter(|id| accepte(id, Action::SupprimerLocal) && !change(base, id))
+                .collect();
             let mut ecartes: BTreeSet<String> = BTreeSet::new();
             let mut ecrits: Vec<String> = Vec::new();
             for item in &arrivees {
@@ -651,7 +986,17 @@ pub fn appliquer(
                     ecrits.push((*id).to_owned());
                 }
             }
+            // Un sous-dossier inchangé que le téléphone exige avec son dossier : « déjà dans cet
+            // état », il ne compterait pas. Sa date avance d'une milliseconde.
+            for item in base.iter_mut() {
+                if tenue.a_renvoyer.contains(&item.id) && !ecartes.contains(&item.id) {
+                    item.updated_at += 1;
+                }
+            }
             let bilan = coffres::faire_respecter(&releve, &mut base[..], &ecrits, trousseau)?;
+            for item in base.iter().filter(|i| partants.contains(&&i.id)) {
+                attendues_ici.insert(item.id.clone(), empreinte(item));
+            }
             let recues: Vec<ImageRecue> = images_recues
                 .iter()
                 .filter(|img| {
@@ -674,10 +1019,25 @@ pub fn appliquer(
         };
         trousseau.oublier_contenu(ecrits.iter().chain(bilan.modifies()));
         trousseau.oublier(&bilan.verrous_changes);
+        if devenue_protegee(&avant, &magasin.lire()?) {
+            traces::effacer_ou_signaler(magasin);
+        }
         arrivees.retain(|i| !ecartes.contains(&i.id));
         rapport.modifies_depuis_analyse.extend(ecartes);
         rapport.appliques.extend(arrivees.iter().map(|i| i.id.clone()));
         remplacer_images(&dossier_donnees, &recues)?;
+    }
+    let mut concurrentes_reprises = analyse.concurrentes_connues.clone();
+    for (id, version) in &analyse.concurrentes {
+        if acceptes.contains(id)
+            && !modifies.contains(id)
+            && let Some(item) = analyse.distants.get(id)
+            && ajouter_concurrente(magasin, trousseau, plan, item, &tenue.desaccords, distant)?
+        {
+            rapport.appliques.insert(id.clone());
+            concurrentes_reprises.insert(version.clone());
+            arrivees.push(item.clone());
+        }
     }
 
     // 3. Suppressions propagées sur le PC, parents d'abord ; un dossier qui garderait un
@@ -692,7 +1052,6 @@ pub fn appliquer(
         .collect();
     a_supprimer.sort_by_key(|id| (profondeur(id, &index), *id));
     let partants: BTreeSet<&str> = a_supprimer.iter().copied().collect();
-    let operations = Operations::new(magasin, trousseau);
     for id in a_supprimer {
         let garde = actuels.iter().any(|i| {
             !partants.contains(i.id.as_str()) && {
@@ -717,9 +1076,19 @@ pub fn appliquer(
             rapport.en_attente.insert(id.to_owned());
             continue;
         }
-        match operations.supprimer(id, Origine::Synchro) {
-            Ok(_) | Err(ErreurCorbeille::Introuvable { .. }) => {
+        // Encore telles qu'à l'analyse, sous le verrou ? Une saisie pendant la synchro garde sa
+        // note (et le dossier qui la contient).
+        let telles_quelles = |concernes: &[&Item]| {
+            concernes
+                .iter()
+                .all(|i| partants.contains(i.id.as_str()) && attendues_ici.get(&i.id) == Some(&empreinte(i)))
+        };
+        match operations.supprimer_si(id, Origine::Synchro, &telles_quelles) {
+            Ok(Some(_)) | Err(ErreurCorbeille::Introuvable { .. }) => {
                 rapport.appliques.insert(id.to_owned());
+            }
+            Ok(None) => {
+                rapport.modifies_depuis_analyse.insert(id.to_owned());
             }
             Err(e) => return Err(e.into()),
         }
@@ -747,6 +1116,11 @@ pub fn appliquer(
             })
             .map(|i| i.id.clone()),
     );
+    for id in &tenue.a_renvoyer {
+        if !envoyes.contains(id) && !rapport.modifies_depuis_analyse.contains(id) {
+            envoyes.push(id.clone());
+        }
+    }
     for id in &envoyes {
         let Some(item) = locaux.get(id.as_str()) else {
             continue;
@@ -766,13 +1140,13 @@ pub fn appliquer(
     {
         if let Some(valeur) = attendue(id) {
             envoi.supprimer.push((id.clone(), valeur));
-            let parent = registre::lire_base(magasin, &analyse.source, id)
-                .ok()
-                .flatten()
-                .and_then(|b| b.parent_id);
-            envoi.parents.insert(id.clone(), parent);
+            let parent = analyse.anciens.get(id).or(analyse.distants.get(id));
+            envoi
+                .parents
+                .insert(id.clone(), parent.and_then(|b| b.parent_id.clone()));
         }
     }
+    envoi.groupes = tenue.ensembles;
     let mut non_envoyes: BTreeSet<String> = BTreeSet::new();
     if !envoi.est_vide() {
         let retour = distant.appliquer(&envoi)?;
@@ -797,10 +1171,23 @@ pub fn appliquer(
             rapport.en_attente.insert(id.clone());
         }
     }
+    for id in tenue.pas_vides {
+        rapport.refuses.insert(id.clone(), PAS_VIDE_LA_BAS.to_owned());
+        non_envoyes.insert(id);
+    }
+    for (dossier, retenu) in tenue.retenus.iter().chain(&analyse.retenus) {
+        if let Some(message) = retenu.message() {
+            rapport.refuses.insert(dossier.clone(), message);
+            non_envoyes.insert(dossier.clone());
+        }
+        rapport.en_attente.extend(retenu.membres.iter().cloned());
+    }
 
     // 5. Accord : ce que l'autre côté a maintenant, là où les deux côtés concordent.
     let mut accordes: Vec<Item> = Vec::new();
-    let mut conserves: BTreeSet<String> = BTreeSet::new();
+    let mut conserves: BTreeSet<String> = (analyse.retenus.values())
+        .flat_map(|r| r.membres.clone())
+        .collect();
     let envoyes_ok: HashMap<&str, &Item> = envoi
         .ecrire
         .iter()
@@ -808,6 +1195,9 @@ pub fn appliquer(
         .map(|(i, _)| (i.id.as_str(), i))
         .collect();
     for (id, decision) in &plan.decisions {
+        if conserves.contains(id) {
+            continue;
+        }
         let local = locaux.get(id.as_str()).copied();
         if let Some(envoye) = envoyes_ok.get(id.as_str()) {
             accordes.push((*envoye).clone());
@@ -839,11 +1229,12 @@ pub fn appliquer(
     distant.conclure(&Conclusion {
         avis_locaux: &avis_locaux,
         accordees: &accordees,
+        concurrentes_reprises: &concurrentes_reprises,
         maintenant,
     })?;
-    // FR-112 : un élément qui n'est pas parti (trop volumineux) garde son accord précédent
-    // (`conserves`) et n'empêche pas d'enregistrer celui des autres ; tout autre refus (409 :
-    // l'autre côté a changé) laisse le registre tel quel.
+    // FR-112 : un élément qui n'est pas parti (trop volumineux) ou que l'autre côté n'accepte pas
+    // (400) garde son accord précédent (`conserves`) et n'empêche pas d'enregistrer celui des
+    // autres ; tout autre refus (409 : l'autre côté a changé) laisse le registre tel quel.
     if rapport.refuses.keys().all(|id| non_envoyes.contains(id)) {
         // Autre appareil : les accords de l'ancien ne valent plus, aucun n'est gardé.
         if analyse.appareil_change {
@@ -890,6 +1281,37 @@ pub fn fusion_conflit(
         .filter(|b| b.lock_owner_id == pc.lock_owner_id)
         .and_then(en_clair);
     crate::decision::fusion_proposee(conflit, base.as_ref(), &pc, &distant)
+}
+
+/// Dossier supprimé de l'autre côté, gardé ici parce qu'il n'est pas vide.
+const DOSSIER_PAS_VIDE: &str = "Dossier supprimé de l'autre côté mais qui contient encore des éléments ici : \
+     gardez-le, ou déplacez-les d'abord";
+
+/// Dossier supprimé ici, gardé de l'autre côté pour la même raison.
+const PAS_VIDE_LA_BAS: &str = "Dossier supprimé ici mais qui contient encore des éléments de l'autre côté : \
+     il partira avec eux";
+
+/// Conflit sur une note dont le dossier protégé n'a pas le même mot de passe des deux côtés.
+const VERROUS_DIFFERENTS: &str = "Le dossier protégé de cette note n'a pas le même mot de passe des \
+     deux côtés : synchronisez-le d'abord, puis refaites ce choix";
+
+/// Un dossier (ou une note) présent dans `avant` et `apres`, dont le mot de passe n'y est pas le même.
+/// Un élément supprimé entre-temps n'en est pas un : son verrou part avec lui.
+fn verrou_change(avant: &[Item], apres: &[Item]) -> Option<String> {
+    let verrou = |i: &Item| i.lock.as_ref().map(|v| (v.salt.clone(), v.check.clone()));
+    let avant: HashMap<&str, _> = avant.iter().map(|i| (i.id.as_str(), verrou(i))).collect();
+    (apres.iter())
+        .find(|i| avant.get(i.id.as_str()).is_some_and(|v| *v != verrou(i)))
+        .map(|i| i.id.clone())
+}
+
+/// Une note en clair dans `avant` est-elle protégée dans `apres` ?
+fn devenue_protegee(avant: &[Item], apres: &[Item]) -> bool {
+    let en_clair: BTreeSet<&str> = (avant.iter())
+        .filter(|i| i.est_note() && i.encrypted.is_none())
+        .map(|i| i.id.as_str())
+        .collect();
+    (apres.iter()).any(|i| i.encrypted.is_some() && en_clair.contains(i.id.as_str()))
 }
 
 /// Décision prise sur un conflit.
@@ -953,11 +1375,9 @@ pub fn resoudre_conflit(
         Choix::GarderLesDeux => {
             // La version de l'autre côté garde l'identifiant ; celle du PC devient une copie
             // « <titre> (PC) » des deux côtés (même contenu stocké, chiffré s'il l'était).
-            copie = local.clone().map(|l| Item {
-                id: note36_core::modele::nouvel_id(),
-                title: format!("{} (PC)", l.title),
-                ..l
-            });
+            copie = local
+                .as_ref()
+                .map(|l| en_copie(l, note36_core::modele::nouvel_id(), " (PC)"));
             lu.clone()
         }
         Choix::Fusion { titre, blocs } => {
@@ -971,6 +1391,62 @@ pub fn resoudre_conflit(
         }
     };
 
+    // Supprimés de ce côté avec la note, ses dossiers reviennent avec elle.
+    let mut rapportes: Vec<Item> = Vec::new();
+    if choix != Choix::GarderPc {
+        let mut parent = retenu.as_ref().and_then(|i| i.parent_id.clone());
+        while let Some(id) = parent.filter(|p| !analyse.empreintes_locales.contains_key(p)) {
+            let Some(dossier) = distant.lire(&[id])?.pop() else {
+                break;
+            };
+            parent = dossier.parent_id.clone();
+            rapportes.push(dossier);
+            if rapportes.len() > analyse.etat_distant.empreintes.len() {
+                break;
+            }
+        }
+    }
+    let manque_la_bas = |items: &[Item], item: &Item| {
+        let mut manquants: Vec<Item> = Vec::new();
+        let mut parent = item.parent_id.clone();
+        while let Some(dossier) = (parent.filter(|p| !analyse.etat_distant.empreintes.contains_key(p)))
+            .and_then(|p| items.iter().find(|i| i.id == p))
+            .filter(|_| manquants.len() < items.len())
+        {
+            parent = dossier.parent_id.clone();
+            manquants.push(dossier.clone());
+        }
+        manquants
+    };
+
+    // Une version chiffrée ne passe d'un côté à l'autre que si le verrou y est le même.
+    let versions = || retenu.iter().chain(&copie).filter(|i| i.encrypted.is_some());
+    let dossiers: BTreeSet<String> = versions()
+        .filter_map(|i| i.lock_owner_id.clone())
+        .filter(|dossier| versions().all(|i| &i.id != dossier))
+        .collect();
+    if !dossiers.is_empty() {
+        let mut ici = magasin.lire()?.to_vec();
+        ici.extend(rapportes.iter().cloned());
+        let mut la_bas = distant.lire(&dossiers.iter().cloned().collect::<Vec<_>>())?;
+        for item in retenu.iter().chain(&copie) {
+            la_bas.extend(manque_la_bas(&ici, item));
+        }
+        for dossier in dossiers {
+            let verrou = |items: &[Item]| {
+                let item = items.iter().find(|i| i.id == dossier)?;
+                item.lock.as_ref().map(|v| (v.salt.clone(), v.check.clone()))
+            };
+            if verrou(&ici).is_none() || verrou(&ici) != verrou(&la_bas) {
+                return Ok(Rapport {
+                    en_attente: BTreeSet::from([id.to_owned()]),
+                    refuses: BTreeMap::from([(id.to_owned(), VERROUS_DIFFERENTS.to_owned())]),
+                    ..Rapport::default()
+                });
+            }
+        }
+    }
+
     // Côté PC : images préparées avant, posées seulement si la transaction est admise (FR-107).
     let dossier_donnees = magasin.emplacement().racine().to_path_buf();
     if choix != Choix::GarderPc {
@@ -978,7 +1454,7 @@ pub fn resoudre_conflit(
             Some(item) => {
                 let recues = preparer_images(trousseau, &dossier_donnees, item, distant)?;
                 let mut ecrits = vec![id.to_owned()];
-                ecrits.extend(copie.iter().map(|c| c.id.clone()));
+                ecrits.extend(copie.iter().chain(&rapportes).map(|c| c.id.clone()));
                 let mut posees: Vec<String> = Vec::new();
                 let issue = magasin.modifier(|base| {
                     let releve = Releve::de(base);
@@ -993,6 +1469,12 @@ pub fn resoudre_conflit(
                         None => base.push(item.clone()),
                     }
                     base.extend(copie.iter().cloned());
+                    for dossier in &rapportes {
+                        // Déjà revenu avec une autre note.
+                        if base.iter().all(|i| i.id != dossier.id) {
+                            base.push(dossier.clone());
+                        }
+                    }
                     let bilan = coffres::faire_respecter(&releve, &mut base[..], &ecrits, trousseau)?;
                     poser_nouvelles(&dossier_donnees, &recues, &mut posees)?;
                     Ok(Some(bilan))
@@ -1013,14 +1495,29 @@ pub fn resoudre_conflit(
                 };
                 trousseau.oublier_contenu(ecrits.iter().chain(bilan.modifies()));
                 trousseau.oublier(&bilan.verrous_changes);
+                if devenue_protegee(local.as_slice(), &magasin.lire()?) {
+                    traces::effacer_ou_signaler(magasin);
+                }
                 remplacer_images(&dossier_donnees, &recues)?;
                 ecrit.vers_pc += 1;
             }
-            None => match Operations::new(magasin, trousseau).supprimer(id, Origine::Synchro) {
-                Ok(_) => ecrit.supprimees += 1,
-                Err(ErreurCorbeille::Introuvable { .. }) => {}
-                Err(e) => return Err(e.into()),
-            },
+            None => {
+                // Ce que l'autre côté a supprimé avec le dossier est déjà parti (`appliquer`). Ce
+                // qui reste a été gardé, ou attend un choix : le dossier ne l'emporte pas.
+                let seul = |concernes: &[&Item]| concernes.len() == 1;
+                match Operations::new(magasin, trousseau).supprimer_si(id, Origine::Synchro, &seul) {
+                    Ok(Some(_)) => ecrit.supprimees += 1,
+                    Err(ErreurCorbeille::Introuvable { .. }) => {}
+                    Ok(None) => {
+                        return Ok(Rapport {
+                            en_attente: BTreeSet::from([id.to_owned()]),
+                            refuses: BTreeMap::from([(id.to_owned(), DOSSIER_PAS_VIDE.to_owned())]),
+                            ..Rapport::default()
+                        });
+                    }
+                    Err(e) => return Err(e.into()),
+                }
+            }
         }
     }
 
@@ -1044,6 +1541,16 @@ pub fn resoudre_conflit(
     if let Some(c) = &copie_stockee {
         a_envoyer.push((c.clone(), None));
     }
+    let mut dossiers: Vec<Item> = Vec::new();
+    for (item, _) in &a_envoyer {
+        for dossier in manque_la_bas(&finals, item) {
+            if dossiers.iter().all(|d| d.id != dossier.id) {
+                dossiers.push(dossier);
+            }
+        }
+    }
+    a_envoyer.splice(0..0, dossiers.iter().map(|d| (d.clone(), None)));
+    dossiers.extend(rapportes);
     for (item, attendue) in a_envoyer {
         verifier_forme_stockee(&item)?;
         for image in images_de(&item) {
@@ -1072,10 +1579,21 @@ pub fn resoudre_conflit(
         } else {
             registre.elements.keys().filter(|k| *k != id).cloned().collect()
         };
-        let accordes: Vec<Item> = stocke.into_iter().chain(copie_stockee.clone()).collect();
+        let accordes: Vec<Item> = (stocke.into_iter())
+            .chain(copie_stockee.clone())
+            .chain(dossiers)
+            .collect();
         registre::enregistrer_accord_partiel(magasin, &analyse.source, &accordes, &conserves, maintenant)?;
         if let Some(appareil) = appareil {
             registre::enregistrer_appareil(magasin, &analyse.source, appareil)?;
+        }
+        if let Some(version) = analyse.empreintes_locales.get(id) {
+            // Tout est déjà fait : un fichier tenu par un autre programme n'en fait pas un échec. Sa
+            // version est notée comme supprimée, sur ce PC et les autres : elle ne reviendra pas en
+            // « (copie) », et la prochaine synchro rangera le fichier.
+            if !distant.concurrente_tranchee(version)? {
+                suppressions::noter(magasin, &id_de_version(id, version), maintenant)?;
+            }
         }
         rapport.registre_mis_a_jour = true;
         rapport.appliques.insert(id.to_owned());

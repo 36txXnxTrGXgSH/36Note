@@ -1,35 +1,53 @@
 package com.note36.app
 
+import android.content.ContentResolver
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
 import androidx.core.content.IntentCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.note36.app.data.Changelog
+import com.note36.app.data.NotesRepository
 import com.note36.app.data.exchange.Exporter
 import com.note36.app.ui.NotesViewModel
-import com.note36.app.ui.IMPORT_REFUSE
-import com.note36.app.ui.PENDING_IMPORT
 import com.note36.app.ui.browser.BrowserScreen
 import com.note36.app.ui.common.ConfirmDialog
 import com.note36.app.ui.common.NouveautesDialog
@@ -64,7 +82,8 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        handleIncoming(intent)
+        // Une activité recréée par Android reçoit de nouveau l'intention d'origine, déjà traitée.
+        if (savedInstanceState == null) handleIncoming(intent)
 
         setContent {
             val notesViewModel: NotesViewModel = viewModel()
@@ -128,35 +147,22 @@ class MainActivity : FragmentActivity() {
                 noteDemandee = null
                 val note = notesViewModel.find(demande)
                 if (note != null && note.isNote) {
+                    notesViewModel.showSettings = false
                     notesViewModel.openFolder(note.parentId)
                     notesViewModel.openNote(note.id)
                 }
             }
 
             LaunchedEffect(pendingUri, pendingText) {
-                val uri = pendingUri
-                val text = pendingText
-                when {
-                    uri != null -> {
-                        // Lecture hors du thread principal : le fichier peut venir du cloud.
-                        val bytes = withContext(Dispatchers.IO) {
-                            Exporter.readBytes(this@MainActivity, uri)
-                        }
-                        val name = withContext(Dispatchers.IO) { displayName(uri) }
-                        val count = if (bytes == null) 0
-                        else notesViewModel.importBytes(bytes, pendingTitle ?: name)
-                        notifyImport(count)
-                        pendingUri = null
-                        pendingTitle = null
-                    }
-
-                    text != null -> {
-                        val count = notesViewModel.importContent(text, pendingTitle)
-                        notifyImport(count)
-                        pendingText = null
-                        pendingTitle = null
-                    }
+                val titre = pendingTitle
+                pendingUri?.let { uri ->
+                    val fournisseur = applicationContext.contentResolver
+                    notesViewModel.lancerImport(uri, fermerLaNote = true) { titre ?: displayName(fournisseur, uri) }
                 }
+                pendingText?.let { notesViewModel.lancerImport(it, titre) }
+                pendingUri = null
+                pendingText = null
+                pendingTitle = null
             }
 
             Note36Theme(themeMode = themeMode, dynamicColor = dynamicColor) {
@@ -190,6 +196,9 @@ class MainActivity : FragmentActivity() {
 
     override fun onResume() {
         super.onResume()
+        // De retour, que l'écran ait été caché ou non : le menu de partage d'Android ne le couvre
+        // pas entièrement. La prochaine sortie est une vraie sortie, qui referme les coffres.
+        AppForeground.consumeExpectation()
         viewModelRef?.purgeExpired()
     }
 
@@ -245,25 +254,49 @@ class MainActivity : FragmentActivity() {
         setIntent(Intent(this, MainActivity::class.java))
     }
 
-    private fun notifyImport(count: Int) {
-        // L'utilisateur doit d'abord choisir quelle version conserver : rien à annoncer.
-        // Import refusé (coffre fermé) : la boîte de dialogue d'importMessage l'explique déjà.
-        if (count == PENDING_IMPORT || count == IMPORT_REFUSE) return
-        if (count > 0) viewModelRef?.closeNote()
-        val message = when {
-            count <= 0 -> "Import impossible : contenu illisible ou dossier verrouillé"
-            count == 1 -> "1 élément importé dans 36Note"
-            else -> "$count éléments importés dans 36Note"
-        }
-        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
-    }
-
-    private fun displayName(uri: Uri): String? = runCatching {
-        contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+    private fun displayName(fournisseur: ContentResolver, uri: Uri): String? = runCatching {
+        fournisseur.query(uri, null, null, null, null)?.use { cursor ->
             val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
             if (index >= 0 && cursor.moveToFirst()) cursor.getString(index) else null
         }
     }.getOrNull()
+}
+
+/**
+ * Dit que les notes ne s'enregistrent plus, ou que leur fichier était abîmé au démarrage.
+ *
+ * Sans cet avis, tout s'affiche normalement alors que rien n'est écrit : on s'en aperçoit une fois
+ * l'application fermée, trop tard.
+ */
+@Composable
+private fun AvisEnregistrement(repository: NotesRepository) {
+    val echec by repository.echecEcriture.collectAsState()
+    var echecLu by remember(echec) { mutableStateOf(false) }
+    if (echec && !echecLu) {
+        ConfirmDialog(
+            title = "Vos notes ne s'enregistrent plus",
+            message = "Le téléphone refuse l'écriture, sans doute faute de place. Libérez de la place " +
+                "sans fermer 36Note : l'enregistrement reprend tout seul.",
+            confirmLabel = "D'accord",
+            seulBouton = true,
+            onDismiss = { echecLu = true },
+            onConfirm = { echecLu = true }
+        )
+    }
+
+    var fichierLu by rememberSaveable { mutableStateOf(false) }
+    if (repository.fichierIllisible && !fichierLu) {
+        ConfirmDialog(
+            title = "Fichier de notes abîmé",
+            message = "36Note n'a pas pu relire vos notes telles qu'elles étaient et a repris la dernière " +
+                "copie lisible, s'il y en avait une. Le fichier abîmé est gardé sur ce téléphone. " +
+                "Si vous synchronisez avec un PC, il rendra les notes qui manquent ici.",
+            confirmLabel = "D'accord",
+            seulBouton = true,
+            onDismiss = { fichierLu = true },
+            onConfirm = { fichierLu = true }
+        )
+    }
 }
 
 @Composable
@@ -272,11 +305,54 @@ private fun AppRoot(viewModel: NotesViewModel, activity: FragmentActivity) {
         if (!viewModel.navigateUp()) activity.finish()
     }
 
+    /*
+     * Enregistrement d'une sauvegarde dans un dossier choisi : `CreateDocument` ouvre le sélecteur du
+     * système, et l'application reçoit une URI valable pour cette seule écriture. Aucune permission de
+     * stockage n'est demandée.
+     *
+     * Ici, et non dans les Réglages : Android peut fermer 36Note pendant que le sélecteur est ouvert, et
+     * au retour les Réglages ne le sont plus. Personne ne recevrait la réponse, il resterait un fichier
+     * vide. Seule la petite liste des éléments choisis survit (`null` : toute la base).
+     */
+    var aEnregistrer by rememberSaveable { mutableStateOf<ArrayList<String>?>(null) }
+    val enregistreur = rememberLauncherForActivityResult(
+        // Pas `application/json` : Android ajouterait « .json » au nom, et le PC n'y reconnaîtrait plus
+        // une sauvegarde.
+        ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri ->
+        val choisis = aEnregistrer?.toSet()
+        aEnregistrer = null
+        if (uri != null) viewModel.enregistrerSauvegarde(uri, choisis) // `null` : l'utilisateur a renoncé.
+    }
+
     val openNoteId = viewModel.openNoteId
     when {
-        viewModel.showSettings -> SettingsScreen(viewModel)
+        viewModel.showSettings -> SettingsScreen(viewModel, enregistrer = { nom, choisis ->
+            aEnregistrer = choisis?.let { ArrayList(it) }
+            enregistreur.launch(nom)
+            AppForeground.expectExternalActivity()
+        })
         openNoteId != null -> NoteEditorScreen(viewModel, openNoteId, activity)
         else -> BrowserScreen(viewModel, activity)
+    }
+
+    AvisEnregistrement((activity.applicationContext as Note36App).repository)
+
+    /*
+     * Android photographie l'écran pour la liste des applications récentes au moment où l'on sort.
+     * Les coffres se referment juste après, mais l'image, elle, resterait. Avant Android 13, il n'y
+     * a pas de réglage pour cette seule image : les captures d'écran sont alors refusées aussi,
+     * tant qu'un coffre est ouvert.
+     */
+    val coffreOuvert = viewModel.unlockedIds.isNotEmpty()
+    SideEffect {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            activity.setRecentsScreenshotEnabled(!coffreOuvert)
+        } else if (coffreOuvert) {
+            activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
     }
 
     // Choix de la version à conserver, quel que soit l'écran d'où vient l'import
@@ -294,8 +370,54 @@ private fun AppRoot(viewModel: NotesViewModel, activity: FragmentActivity) {
             title = "Import",
             message = message,
             confirmLabel = "D'accord",
+            seulBouton = true,
             onDismiss = { viewModel.importMessage = null },
             onConfirm = { viewModel.importMessage = null }
         )
+    }
+
+    viewModel.sauvegardeMessage?.let { message ->
+        ConfirmDialog(
+            title = "Sauvegarde",
+            message = message,
+            confirmLabel = "D'accord",
+            seulBouton = true,
+            onDismiss = { viewModel.sauvegardeMessage = null },
+            onConfirm = { viewModel.sauvegardeMessage = null }
+        )
+    }
+
+    LaunchedEffect(viewModel.annonce) {
+        viewModel.annonce?.let { Toast.makeText(activity, it, Toast.LENGTH_LONG).show() }
+        viewModel.annonce = null
+    }
+
+    viewModel.travailEnCours?.let { BandeauTravail(it) }
+}
+
+/** Un import ou une sauvegarde en cours : on le voit, et on peut continuer à se servir de 36Note. */
+@Composable
+private fun BandeauTravail(texte: String) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .navigationBarsPadding()
+            .padding(16.dp),
+        contentAlignment = Alignment.BottomCenter
+    ) {
+        Surface(
+            shape = MaterialTheme.shapes.medium,
+            color = MaterialTheme.colorScheme.inverseSurface,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+        ) {
+            Row(
+                Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.inverseOnSurface)
+                Text(texte, style = MaterialTheme.typography.bodyMedium)
+            }
+        }
     }
 }

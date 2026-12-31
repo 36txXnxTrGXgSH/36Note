@@ -18,7 +18,9 @@
 //!
 //! Le mode rapide ne change pas : tout est réservé à la page.
 
-use egui::{Context, CornerRadius, Event, Id, Key, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use egui::{
+    Context, CornerRadius, Event, Id, ImeEvent, Key, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
+};
 use note36_core::copie_tableau::{self, CelluleCollee, Rectangle, StyleCellules};
 use note36_core::lignes::Position;
 use note36_core::modele::TableData;
@@ -35,6 +37,31 @@ thread_local! {
     /// n'avait pas d'image (le collage ordinaire suffit alors).
     static DERNIERE_COPIE: std::cell::RefCell<Option<(String, TableData)>> =
         const { std::cell::RefCell::new(None) };
+}
+
+thread_local! {
+    /// Dernier tableau entier copié ou coupé dans une page : HTML et texte mis au presse-papiers, et
+    /// le tableau. Sans lui, une seule colonne, un guillemet, l'en-tête ou la mise en forme des
+    /// cellules se perdaient au collage. En mémoire seulement, comme [`DERNIERE_COPIE`].
+    static DERNIER_TABLEAU: std::cell::RefCell<Option<(String, String, TableData)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Garde `table`, dont `html` et `texte` viennent d'être mis au presse-papiers.
+pub(super) fn garder_tableau(html: String, texte: &str, table: TableData) {
+    DERNIER_TABLEAU.with(|d| *d.borrow_mut() = Some((html, texte_compare(texte), table)));
+}
+
+/// Le tableau de [`DERNIER_TABLEAU`], si `texte` collé et le HTML du presse-papiers sont bien les
+/// siens : le même texte copié ailleurs depuis reste du texte.
+fn tableau_garde(texte: &str) -> Option<TableData> {
+    let cherche = texte_compare(texte);
+    DERNIER_TABLEAU.with(|d| {
+        let d = d.borrow();
+        let (html, _, table) = d.as_ref().filter(|(_, t, _)| *t == cherche)?;
+        let lu = html::lire_presse_papiers()?;
+        (html::fragment_cf_html(&lu).unwrap_or(&lu) == html).then(|| table.clone())
+    })
 }
 
 /// Texte tabulé comparable : `\r\n` en `\n`, sans les fins de ligne finales.
@@ -422,9 +449,12 @@ impl Redaction {
                 self.coller_dans_tableau(ui, n, r.l0, r.c0, texte);
                 Some(true)
             }
-            Event::Text(texte) if !texte.chars().any(char::is_control) => {
+            Event::Text(texte) | Event::Ime(ImeEvent::Commit(texte))
+                if !texte.chars().any(char::is_control) =>
+            {
                 let (l, c) = s.fin;
                 let texte = texte.clone();
+                self.preedition.clear();
                 self.edition
                     .modifier_tableau(n, |t| t.definir_cellule(l, c, &texte));
                 self.cellules = None;
@@ -539,17 +569,19 @@ impl Redaction {
             r.edition.ouvrir_paragraphe_apres(n);
         };
         match evenement {
-            Event::Text(texte) if !texte.chars().any(char::is_control) => {
+            Event::Text(texte) | Event::Ime(ImeEvent::Commit(texte))
+                if !texte.chars().any(char::is_control) =>
+            {
+                self.preedition.clear();
                 ouvrir(self);
                 self.edition.inserer(texte);
                 self.edition.enregistrer(ms, true);
                 Some(true)
             }
-            Event::Paste(texte) => {
+            // Le collage suit son chemin ordinaire dans ce paragraphe : grille, mise en forme.
+            Event::Paste(_) => {
                 ouvrir(self);
-                self.edition.inserer(texte);
-                self.edition.enregistrer(ms, false);
-                Some(true)
+                None
             }
             Event::Key {
                 key,
@@ -654,15 +686,15 @@ impl Redaction {
     }
 
     /// Colle dans le tableau de la ligne `n` à partir de la cellule (`l`, `c`) ; une borne
-    /// dépassée affiche le message des bornes et ne change rien.
+    /// dépassée affiche la raison et ne change rien.
     pub(super) fn coller_dans_tableau(&mut self, ui: &Ui, n: usize, l: usize, c: usize, texte: &str) {
         let grille = Self::grille_collee(texte);
         let mut refus = None;
         self.edition.modifier_tableau(n, |t| {
             refus = copie_tableau::coller(t, l, c, &grille).err();
         });
-        if refus.is_some() {
-            self.avis_tableau = Some(ui.input(|i| i.time));
+        if let Some(refus) = refus {
+            self.avis = Some((ui.input(|i| i.time), refus.message()));
         } else {
             let hauteur = grille.len().max(1) - 1;
             let largeur = grille.iter().map(Vec::len).max().unwrap_or(1).max(1) - 1;
@@ -678,8 +710,8 @@ impl Redaction {
 
     /// `texte` collé dans le tableau de la ligne `n` à partir de (`l`, `c`) est-il une copie de
     /// cellules à images faite ici (D-064) ? Si oui, le propriétaire en copie les fichiers puis
-    /// les colle d'un coup (`ActionImage::CollerCellules`) — ou, au-delà des bornes, le message
-    /// des bornes s'affiche — et vrai est rendu : le texte ne doit pas être collé en plus.
+    /// les colle d'un coup (`ActionImage::CollerCellules`) — ou, au-delà des bornes, la raison du
+    /// refus s'affiche — et vrai est rendu : le texte ne doit pas être collé en plus.
     pub(super) fn coller_copie_avec_images(
         &mut self,
         ui: &Ui,
@@ -698,8 +730,8 @@ impl Redaction {
             return false;
         };
         let mut essai = t.clone();
-        if copie_tableau::coller_tableau(&mut essai, l, c, &source).is_err() {
-            self.avis_tableau = Some(ui.input(|i| i.time));
+        if let Err(refus) = copie_tableau::coller_tableau(&mut essai, l, c, &source) {
+            self.avis = Some((ui.input(|i| i.time), refus.message()));
             return true;
         }
         self.action_image = Some(super::image_vue::ActionImage::CollerCellules { bloc, l, c, source });
@@ -737,14 +769,30 @@ impl Redaction {
     }
 
     /// Collage d'une grille hors d'un tableau (texte tabulé, comme Android) : un nouveau
-    /// tableau sans en-tête à la ligne du curseur. Faux si le texte n'est pas une grille, ou si
+    /// tableau sans en-tête à la ligne du curseur ; un tableau entier copié ou coupé ici revient tel
+    /// quel. Faux si le texte n'est pas une grille, ou si
     /// le presse-papiers porte pour lui un HTML sans tableau (Word, page web : ses tabulations
-    /// sont des puces ou des retraits, le HTML est collé à la place, FR-122).
+    /// sont des puces ou des retraits, le HTML est collé à la place, FR-122), ou du texte autour
+    /// d'un tableau : ses paragraphes ne sont pas des rangées.
     pub(super) fn coller_un_tableau(&mut self, texte: &str) -> bool {
-        if self.page.is_none()
-            || !texte.contains('\t')
+        if self.page.is_none() {
+            return false;
+        }
+        if let Some(table) = tableau_garde(texte) {
+            self.edition.inserer_table(table);
+            return true;
+        }
+        if !texte.contains('\t')
             || copie_tableau::depuis_texte(texte).is_none()
             || html::html_sans_tableau(texte)
+        {
+            return false;
+        }
+        let rangees = copie_tableau::depuis_texte(texte).map_or(0, |g| g.len());
+        if texte.lines().any(|l| !l.is_empty() && !l.contains('\t'))
+            && html::lire_presse_papiers()
+                .and_then(|h| html::importer_tableau(&h))
+                .is_some_and(|g| g.len() != rangees)
         {
             return false;
         }
@@ -958,7 +1006,10 @@ mod tests {
         let large = vec!["c"; 101].join("\t");
         traiter(&mut r, &ctx, &[Event::Paste(large)]);
         assert_eq!(table(&r).nb_colonnes(), 3);
-        assert!(r.avis_tableau.is_some());
+        assert_eq!(
+            r.avis.map(|(_, a)| a),
+            Some("Tableau trop large (100 colonnes au plus)")
+        );
     }
 
     #[test]

@@ -40,6 +40,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -60,6 +61,7 @@ import androidx.compose.ui.unit.dp
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.os.Build
+import android.os.PersistableBundle
 import android.widget.Toast
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -116,6 +118,12 @@ private val VIRTUAL_VIEWPORT_HEIGHT = 420.dp
 
 private val ROW_HEIGHT = 44.dp
 
+/** La note affichée est-elle protégée par un mot de passe ? Sa copie est alors marquée sensible. */
+val LocalNoteProtegee = compositionLocalOf { false }
+
+/** `ClipDescription.EXTRA_IS_SENSITIVE`, dont le nom n'existe qu'à partir d'Android 13. */
+private const val COPIE_SENSIBLE = "android.content.extra.IS_SENSITIVE"
+
 /**
  * Tableau éditable : nombre de lignes et de colonnes libre, tri par appui sur l'en-tête,
  * et affichage virtualisé au-delà de quelques dizaines de lignes pour rester fluide
@@ -130,6 +138,7 @@ fun TableBlockEditor(
     onTextClick: (() -> Unit)? = null,
     onCellSelection: (cellKey: String?, selection: TextRange) -> Unit = { _, _ -> }
 ) {
+    val protege = LocalNoteProtegee.current
     val scrollState = rememberScrollState()
     val borderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
     val headerBackground = accent.copy(alpha = 0.18f)
@@ -237,17 +246,20 @@ fun TableBlockEditor(
         val coordonnees = grille ?: return null
         if (!coordonnees.isAttached) return null
         val p = coordonnees.localToRoot(position)
-        return bornes.entries.firstOrNull { (cle, r) -> cle.first < table.rowCount && cle.second < table.colCount && r.contains(p) }?.key
+        // Le tableau du moment : le geste qui appelle cette fonction garde celle du premier affichage.
+        val t = tableCourante
+        return bornes.entries.firstOrNull { (cle, r) -> cle.first < t.rowCount && cle.second < t.colCount && r.contains(p) }?.key
     }
 
     fun copier(r: CopieTableau.Rectangle) {
         val sous = CopieTableau.extraire(table, r)
         // Les images ne voyagent pas par le presse-papiers : on garde la copie pour le collage.
-        CopieTableau.derniereCopie = sous
+        CopieTableau.retenir(sous, protege)
         val presse = contexte.getSystemService(ClipboardManager::class.java) ?: return
-        presse.setPrimaryClip(
-            ClipData.newHtmlText("Tableau 36Note", CopieTableau.versTexte(sous), CopieTableau.versHtml(sous, ::couleurCss))
-        )
+        val copie = ClipData.newHtmlText("Tableau 36Note", CopieTableau.versTexte(sous), CopieTableau.versHtml(sous, ::couleurCss))
+        // Android affiche ce qu'on vient de copier, et les claviers le gardent dans leur historique.
+        if (protege) copie.description.extras = PersistableBundle().apply { putBoolean(COPIE_SENSIBLE, true) }
+        presse.setPrimaryClip(copie)
         // Depuis Android 13, le système confirme lui-même la copie.
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
             Toast.makeText(contexte, "Copié : ${r.lignes} × ${r.colonnes}", Toast.LENGTH_SHORT).show()
@@ -956,11 +968,10 @@ private fun StyledCellField(
 
     var field by remember(key) { mutableStateOf(TextFieldValue(text, TextRange(text.length))) }
 
-    // Le texte peut changer sans passer par le clavier (tri, annulation)
-    LaunchedEffect(text) {
-        if (text != field.text) {
-            field = TextFieldValue(text, TextRange(field.selection.start.coerceIn(0, text.length)))
-        }
+    // Le texte peut changer sans passer par le clavier (tri, annulation). Dans la composition, pas
+    // dans un effet : celui-ci arriverait après la frappe suivante et la remettrait en arrière.
+    if (text != field.text) {
+        field = TextFieldValue(text, TextRange(field.selection.start.coerceIn(0, text.length)))
     }
 
     BasicTextField(

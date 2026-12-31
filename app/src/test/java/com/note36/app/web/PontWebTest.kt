@@ -1281,6 +1281,304 @@ class PontWebTest {
         assertTrue(etat.getString("nomAppareil").isNotBlank())
     }
 
+    // ------------------------------------------------------------ deux écrans, coupures, téléphone plein
+
+    private fun enregistrer(note: Item, base: Long, texte: String, page: String? = null, revision: Int? = null): Pair<Int, String> = post(
+        "/api/note",
+        JSONObject().put("id", note.id).put("base", base).put("titre", note.title).put("portionsAJour", true)
+            .put("blocs", JSONArray().put(JSONObject().put("id", note.blocks.first().id).put("type", "TEXT").put("text", texte)))
+            .apply { if (page != null) put("page", page) }
+            .apply { if (revision != null) put("revision", revision) }.toString()
+    )
+
+    private fun texteDe(note: Item): String = app.access.blocksOf(app.repository.find(note.id)!!)!!.first().text
+
+    /**
+     * La synchronisation peut poser une version **plus ancienne** que celle que la page a lue
+     * (conflit tranché pour le PC, horloge en retard) : c'est quand même une autre version.
+     */
+    @Test
+    fun `une version plus ancienne posee entre-temps n'est pas ecrasee non plus`() {
+        val note = creerNoteEnClair("Journal", texte = "lue par la page")
+        app.repository.update { liste ->
+            liste.map {
+                if (it.id == note.id) it.copy(updatedAt = note.updatedAt - 600_000, blocks = listOf(note.blocks.first().copy(text = "choisie"))) else it
+            }
+        }
+        assertEquals(409, enregistrer(note, note.updatedAt, "ancienne page").first)
+        assertEquals("choisie", texteDe(note))
+    }
+
+    @Test
+    fun `redimensionner une image dit la version trouvee, pour que la page sache ce qu'elle ignore`() {
+        val note = creerNoteEnClair("Photo", texte = "légende")
+        val image = Block(type = BlockType.IMAGE, image = poserImage("octets"))
+        app.repository.updateItem(note.id) { it.copy(blocks = it.blocks + image) }
+        val lue = app.repository.find(note.id)!!.updatedAt
+        Thread.sleep(5)
+        app.repository.updateItem(note.id) { it.copy(blocks = it.blocks + Block(text = "ajouté sur le téléphone")) }
+        val surLeTelephone = app.repository.find(note.id)!!.updatedAt
+
+        val (statut, corps) = post("/api/image-taille", JSONObject().put("id", note.id).put("bloc", image.id).put("largeurPc", 200).toString())
+        assertEquals(200, statut)
+        val avant = JSONObject(corps).optLong("avant")
+        assertEquals("La réponse doit dire quelle version a été modifiée", surLeTelephone, avant)
+        assertTrue(avant != lue)
+    }
+
+    /** Un téléphone plein : un dossier occupé tient la place du fichier de notes. */
+    private fun remplir(): () -> Unit {
+        val fichier = java.io.File(app.filesDir, "36note.json")
+        fichier.delete()
+        fichier.mkdirs()
+        java.io.File(fichier, "occupe").writeText("x")
+        return { fichier.deleteRecursively() }
+    }
+
+    @Test
+    fun `telephone plein, une ecriture ne se dit pas enregistree`() {
+        val note = creerNoteEnClair("Journal", texte = "avant")
+        val liberer = remplir()
+        try {
+            val (statut, corps) = enregistrer(note, note.updatedAt, "trop")
+            assertEquals(corps, 507, statut)
+            // La date suit quand même : la page réessaie sans se faire refuser sa propre écriture.
+            val modifie = JSONObject(corps).getLong("modifie")
+            assertEquals(app.repository.find(note.id)!!.updatedAt, modifie)
+            assertEquals(507, post("/api/creer", JSONObject().put("type", "note").put("titre", "Neuve").toString()).first)
+
+            liberer()
+            assertEquals(200, enregistrer(note, modifie, "trop").first)
+            assertTrue(java.io.File(app.filesDir, "36note.json").readText().contains("trop"))
+        } finally {
+            liberer()
+        }
+    }
+
+    @Test
+    fun `une ecriture dont la reponse s'est perdue peut etre refaite, par la meme page seulement`() {
+        val note = creerNoteEnClair("Journal", texte = "début")
+        val base = note.updatedAt
+        Thread.sleep(5)
+        assertEquals(200, enregistrer(note, base, "un", page = "page-1").first)
+        assertEquals("Réponse perdue : la page repart de l'ancienne date", 200, enregistrer(note, base, "un deux", page = "page-1").first)
+        assertEquals("un deux", texteDe(note))
+        assertEquals("Un autre onglet n'a pas vu ce texte", 409, enregistrer(note, base, "autre", page = "page-2").first)
+        Thread.sleep(5)
+        app.repository.updateItem(note.id) { it.copy(blocks = listOf(it.blocks.first().copy(text = "téléphone"))) }
+        assertEquals("Le téléphone a écrit depuis", 409, enregistrer(note, base, "un deux trois", page = "page-1").first)
+        assertEquals("téléphone", texteDe(note))
+    }
+
+    @Test
+    fun `une requete abandonnee qui arrive apres la suivante ne remet pas l'ancien texte`() {
+        val note = creerNoteEnClair("Journal", texte = "début")
+        val autre = creerNoteEnClair("Autre", texte = "début")
+        val base = note.updatedAt
+        Thread.sleep(5)
+        assertEquals(200, enregistrer(note, base, "un deux", page = "page-1", revision = 9).first)
+        assertEquals("Partie avant, arrivée après", 409, enregistrer(note, base, "un", page = "page-1", revision = 4).first)
+        assertEquals("un deux", texteDe(note))
+        // La même, refaite (réponse perdue), et la suivante passent toujours ; une autre note a son propre fil.
+        assertEquals(200, enregistrer(note, base, "un deux", page = "page-1", revision = 9).first)
+        assertEquals(200, enregistrer(note, base, "un deux trois", page = "page-1", revision = 10).first)
+        assertEquals(200, enregistrer(autre, autre.updatedAt, "x", page = "page-1", revision = 3).first)
+        // Une page d'avant n'envoie pas `revision` : rien ne change pour elle.
+        assertEquals(200, enregistrer(autre, autre.updatedAt, "x y", page = "page-1").first)
+        assertEquals("x y", texteDe(autre))
+    }
+
+    private fun blocNeuf(texte: String) = JSONArray()
+        .put(JSONObject().put("id", java.util.UUID.randomUUID().toString()).put("type", "TEXT").put("text", texte))
+
+    /** Le connecteur IA déjà installé prend 507 pour un échec et recommence : tout serait en double. */
+    @Test
+    fun `telephone plein, un ajout ou une creation recommences ne se font qu'une fois`() {
+        val note = creerNoteEnClair("Courses", texte = "pain")
+        // Les blocs portent un identifiant tiré à chaque essai.
+        fun ajout(texte: String) = post("/api/ajouter", JSONObject().put("id", note.id).put("position", "fin").put("blocs", blocNeuf(texte)).toString())
+        fun creation() = post("/api/creer", JSONObject().put("type", "note").put("titre", "Neuve").put("blocs", blocNeuf("x")).toString())
+        fun textes() = app.access.blocksOf(app.repository.find(note.id)!!)!!.map { it.text }
+        fun neuves() = app.repository.items.value.count { it.title == "Neuve" }
+
+        val liberer = remplir()
+        try {
+            repeat(3) { assertEquals(507, ajout("lait").first) }
+            assertEquals(listOf("pain", "lait"), textes())
+            assertEquals("Un autre ajout n'est pas une répétition", 507, ajout("œufs").first)
+            assertEquals(listOf("pain", "lait", "œufs"), textes())
+            val ids = List(3) { creation() }.map { (statut, corps) -> assertEquals(507, statut); JSONObject(corps).getString("id") }
+            assertEquals(1, neuves())
+            assertEquals("Toutes les réponses nomment la note créée", 1, ids.toSet().size)
+        } finally {
+            liberer()
+        }
+        assertEquals(200, ajout("lait").first)
+        assertEquals(200, creation().first)
+        assertEquals(listOf("pain", "lait", "œufs"), textes())
+        assertEquals(1, neuves())
+        // Écrite et annoncée : la même demande est de nouveau une demande.
+        assertEquals(200, ajout("lait").first)
+        assertEquals(200, creation().first)
+        assertEquals(listOf("pain", "lait", "œufs", "lait"), textes())
+        assertEquals(2, neuves())
+    }
+
+    @Test
+    fun `telephone plein, une note creee puis supprimee se recree`() {
+        val liberer = remplir()
+        try {
+            fun creation() = JSONObject(post("/api/creer", JSONObject().put("type", "note").put("titre", "Neuve").toString()).second).getString("id")
+            val premiere = creation()
+            app.repository.delete(premiere)
+            assertTrue(creation() != premiere)
+            assertEquals(1, app.repository.items.value.count { it.title == "Neuve" })
+        } finally {
+            liberer()
+        }
+    }
+
+    /** La clé s'en va entre le contrôle du verrou et l'écriture, comme si l'on reverrouillait à cet instant. */
+    private fun retirerLaCle(id: String) {
+        val champ = com.note36.app.data.NoteAccess::class.java.getDeclaredField("keys").apply { isAccessible = true }
+        (champ.get(app.access) as MutableMap<*, *>).remove(id)
+    }
+
+    @Test
+    fun `coffre referme pendant une ecriture, la reponse ne dit pas ok`() {
+        val (dossier, note) = coffreVerrouille(secret = "SECRET")
+        ouvrir(dossier.id, "motdepasse36")
+        val item = app.repository.find(note.id)!!
+        app.access.blocksOf(item)
+        retirerLaCle(dossier.id)
+
+        val (statut, corps) = post(
+            "/api/note",
+            JSONObject().put("id", note.id).put("base", item.updatedAt).put("blocs", blocsJson("jamais écrit")).toString()
+        )
+        assertEquals(corps, 423, statut)
+        assertEquals("Rien n'a été écrit", item.encrypted, app.repository.find(note.id)!!.encrypted)
+    }
+
+    @Test
+    fun `coffre referme pendant une creation, aucune note n'y nait en clair`() {
+        val (dossier, _) = coffreVerrouille(secret = "SECRET")
+        ouvrir(dossier.id, "motdepasse36")
+        retirerLaCle(dossier.id)
+        val avant = app.repository.items.value.size
+        val (statut, corps) = post(
+            "/api/creer",
+            JSONObject().put("parent", dossier.id).put("type", "note").put("titre", "Neuve").put("blocs", blocsJson("en clair")).toString()
+        )
+        assertEquals(corps, 423, statut)
+        assertEquals(avant, app.repository.items.value.size)
+    }
+
+    // ------------------------------------------------------------ extinction, machines sans code
+
+    @Test
+    fun `une page sans personne devant sonde sans repousser l'extinction du pont`() {
+        val avant = appairage.derniereActivite()
+        Thread.sleep(20)
+        assertEquals(200, get("/api/arbre", entetes = mapOf("X-36-Veille" to "1")).first)
+        assertEquals("Un onglet oublié ne tient pas le pont ouvert", avant, appairage.derniereActivite())
+        assertEquals(200, get("/api/arbre").first)
+        assertTrue("Une vraie requête, si", appairage.derniereActivite() > avant)
+    }
+
+    @Test
+    fun `deconnecter tous les navigateurs ne fait pas passer le pont pour inutilise`() {
+        appairage.toutRevoquer()
+        assertTrue(System.currentTimeMillis() - appairage.derniereActivite() < 10_000)
+    }
+
+    @Test
+    fun `un JSON imbrique sans fin est refuse, l'application reste debout`() {
+        val tombes = java.util.Collections.synchronizedList(mutableListOf<Throwable>())
+        val precedent = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { _, e -> tombes += e }
+        try {
+            val statut = runCatching { post("/api/appairer", "[".repeat(100_000)).first }.getOrDefault(0)
+            assertEquals("Un fil est tombé, donc l'application", emptyList<String>(), tombes.map { it.javaClass.simpleName })
+            assertTrue("statut $statut", statut == 400 || statut == 500)
+            assertEquals(200, get("/api/arbre").first)
+        } finally {
+            Thread.setDefaultUncaughtExceptionHandler(precedent)
+        }
+    }
+
+    @Test
+    fun `une grande image annoncee sans jeton est refusee sans attendre ses octets`() {
+        Socket("127.0.0.1", port).use { prise ->
+            prise.soTimeout = 3000
+            prise.getOutputStream().write(
+                ("POST /api/image HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n" +
+                    "Content-Length: 20000000\r\n\r\n").toByteArray()
+            )
+            val reponse = runCatching { prise.getInputStream().bufferedReader().readLine() }.getOrElse { it.javaClass.simpleName }
+            assertEquals("La mémoire ne se réserve pas sans jeton", "HTTP/1.1 400 Bad Request", reponse)
+        }
+        val routeur = WebRouter(app, appairage)
+        assertTrue(routeur.grosCorpsImageAdmis(mapOf("x-36-jeton" to jeton)))
+        assertFalse(routeur.grosCorpsImageAdmis(mapOf("x-36-jeton" to "invente")))
+        assertFalse(routeur.grosCorpsImageAdmis(emptyMap()))
+    }
+
+    /** Envoie [taille] octets en marquant une pause plus longue que le budget d'une requête ordinaire. */
+    private fun envoiLent(budgetMs: Long, taille: Int, jeton: String? = null): Int {
+        val libre = ServerSocket(0).use { it.localPort }
+        val lent = HttpServer(
+            libre, grosCorpsSync = { _, _ -> true }, grosCorpsImage = { it["x-36-jeton"] == "bon" }, budgetMs = budgetMs
+        ) { HttpResponse.json("{}") }
+        lent.start()
+        try {
+            val connexion = URL("http://127.0.0.1:$libre/api/sync/appliquer").openConnection() as HttpURLConnection
+            connexion.requestMethod = "POST"
+            connexion.doOutput = true
+            connexion.setFixedLengthStreamingMode(taille)
+            jeton?.let { connexion.setRequestProperty("X-36-Jeton", it) }
+            return runCatching {
+                connexion.outputStream.use {
+                    it.write(ByteArray(taille / 2))
+                    it.flush()
+                    Thread.sleep(budgetMs * 2)
+                    it.write(ByteArray(taille / 4))
+                    it.flush()
+                    Thread.sleep(100)
+                    it.write(ByteArray(taille - taille / 2 - taille / 4))
+                }
+                connexion.responseCode
+            }.getOrDefault(0)
+        } finally {
+            lent.stop()
+        }
+    }
+
+    @Test
+    fun `un gros envoi admis a le temps de passer sur une liaison lente, un petit garde son budget`() {
+        assertEquals("4,5 Mo", 200, envoiLent(budgetMs = 400, taille = 4_500_000))
+        assertTrue("Un petit corps qui traîne libère son fil", envoiLent(budgetMs = 400, taille = 40_000) != 200)
+    }
+
+    /** Une photo de 2,6 Mo, en Bluetooth : sous les 4 Mio, elle avait vingt secondes en tout. */
+    @Test
+    fun `avec un jeton, un corps moyen a aussi le temps de passer`() {
+        assertEquals("Jeton valide", 200, envoiLent(budgetMs = 400, taille = 400_000, jeton = "bon"))
+        assertTrue("Sans jeton, le budget reste court", envoiLent(budgetMs = 400, taille = 400_000, jeton = "invente") != 200)
+    }
+
+    /** Un enregistrement qui se réessaie dans un onglet oublié ne tient pas le pont allumé. */
+    @Test
+    fun `admettre un corps ne compte pas comme un geste quand la page dit que personne n'est devant`() {
+        val routeur = WebRouter(app, appairage)
+        val avant = appairage.derniereActivite()
+        Thread.sleep(20)
+        assertTrue(routeur.grosCorpsImageAdmis(mapOf("x-36-jeton" to jeton, "x-36-veille" to "1")))
+        assertEquals(avant, appairage.derniereActivite())
+        assertTrue(routeur.grosCorpsImageAdmis(mapOf("x-36-jeton" to jeton)))
+        assertTrue(appairage.derniereActivite() > avant)
+    }
+
     private fun creerDossier(titre: String): Item {
         val maintenant = System.currentTimeMillis()
         val item = Item(

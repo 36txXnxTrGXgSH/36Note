@@ -48,7 +48,7 @@ class ProtectedEditingTest {
         viewModel.computeDispatcher = mainDispatcher
 
         folderId = viewModel.createFolder(null, "Coffre")!!
-        assertTrue(viewModel.setLock(folderId, password))
+        assertTrue(viewModel.poserMotDePasse(folderId, password))
         noteId = viewModel.createNote(folderId, "Secret")!!
     }
 
@@ -81,7 +81,7 @@ class ProtectedEditingTest {
         // Le reverrouillage efface la clé : ce qui restait à chiffrer doit l'être avant.
         viewModel.relockAll()
 
-        assertTrue(viewModel.unlock(folderId, password))
+        assertTrue(viewModel.ouvrirCoffre(folderId, password))
         assertEquals(secret, storedText())
     }
 
@@ -93,7 +93,7 @@ class ProtectedEditingTest {
         // Sans la clé, l'écriture doit être sans effet — et ne pas polluer le cache en clair.
         write("écrasement")
 
-        assertTrue(viewModel.unlock(folderId, password))
+        assertTrue(viewModel.ouvrirCoffre(folderId, password))
         assertEquals(secret, storedText())
     }
 

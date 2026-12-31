@@ -516,3 +516,46 @@ fn titre_en_saisie_valide_en_quittant_la_page() {
     v.attendre_ecritures();
     assert_eq!(item(&m, &a).title, "Recette du dimanche");
 }
+
+/// Coffre refermé (inactivité, Verrouiller tout) pendant la saisie du titre : il est écrit.
+#[test]
+fn titre_en_saisie_garde_quand_le_coffre_se_referme() {
+    let (_d, m) = magasin("titre-verrou");
+    let t = Arc::new(Trousseau::nouveau());
+    let (_, a, _) = deux_pages(&m, &t);
+    Operations::new(&m, &t).proteger(&a, MOT_DE_PASSE, false).unwrap();
+    let mut v = vue(&m, &t);
+    ouvrir_page(&mut v, &a);
+    let en_tete = v.editeur.as_mut().unwrap().redaction_mut().en_tete_mut().unwrap();
+    en_tete.commencer_saisie();
+    en_tete.saisie = Some("Recette du soir".to_owned());
+    v.verrouiller(None);
+    v.attendre_ecritures();
+    v.noter_verrouillage();
+    assert!(v.editeur.is_none(), "page reverrouillée");
+    v.attendre_ecritures();
+    assert_eq!(item(&m, &a).title, "Recette du soir");
+}
+
+/// Fenêtre fermée (Alt+F4) pendant la saisie du titre : il part à l'écriture, et la fermeture
+/// attend (`en_attente`) qu'il soit écrit.
+#[test]
+fn titre_en_saisie_ecrit_a_la_fermeture() {
+    let (_d, m) = magasin("titre-fermeture");
+    let t = Arc::new(Trousseau::nouveau());
+    let (_, a, _) = deux_pages(&m, &t);
+    let mut v = vue(&m, &t);
+    ouvrir_page(&mut v, &a);
+    let en_tete = v.editeur.as_mut().unwrap().redaction_mut().en_tete_mut().unwrap();
+    en_tete.commencer_saisie();
+    en_tete.saisie = Some("Compte rendu du 12".to_owned());
+    // Un enregistrement périodique ne ferme pas la saisie en cours.
+    v.tout_enregistrer();
+    let en_tete = v.editeur.as_mut().unwrap().redaction_mut().en_tete_mut().unwrap();
+    assert!(en_tete.saisie.is_some());
+    v.valider_titre();
+    assert!(v.en_attente(), "la fermeture attend");
+    v.attendre_ecritures();
+    assert!(!v.en_attente());
+    assert_eq!(item(&m, &a).title, "Compte rendu du 12");
+}

@@ -159,6 +159,50 @@ class PartageActivityTest {
         assertTrue(dechiffre, dechiffre.contains("secret") && dechiffre.contains("https://exemple.fr/article"))
     }
 
+    @Test
+    fun `quitter l'ecran sans repondre referme la note protegee`() {
+        app.settings.setApercuLiens(true)
+        val (verrou, cle) = Crypto.createLock("motdepasse36")
+        val cible = note("Coffre", "")
+        app.repository.updateItem(cible.id) {
+            it.copy(
+                lock = verrou, lockOwnerId = cible.id, blocks = emptyList(),
+                encrypted = app.access.encodeBlocks(cle, listOf(Block(type = BlockType.TEXT, text = "secret")))
+            )
+        }
+        val recu = PartageActivity.Recu("https://exemple.fr/article", null, null)
+        val ecran = Robolectric.buildActivity(PartageActivity::class.java, partage("https://exemple.fr/article")).setup()
+        ecran.get().essayerMotDePasse(recu, app.repository.find(cible.id)!!, "motdepasse36")
+        attendre { !app.access.isLocked(app.repository.find(cible.id)!!) }
+        assertFalse(app.access.isLocked(app.repository.find(cible.id)!!))
+
+        ecran.pause().stop() // bouton Accueil, « Ajouter l'aperçu ? » encore affiché
+
+        assertTrue("Le coffre est resté ouvert", app.access.isLocked(app.repository.find(cible.id)!!))
+    }
+
+    @Test
+    fun `quitter pendant la preparation d'une image illisible referme aussi`() {
+        val (verrou, cle) = Crypto.createLock("motdepasse36")
+        val cible = note("Coffre", "")
+        app.repository.updateItem(cible.id) {
+            it.copy(
+                lock = verrou, lockOwnerId = cible.id, blocks = emptyList(),
+                encrypted = app.access.encodeBlocks(cle, listOf(Block(type = BlockType.TEXT, text = "secret")))
+            )
+        }
+        val recu = PartageActivity.Recu(null, null, android.net.Uri.parse("content://absente/image"))
+        val ecran = Robolectric.buildActivity(PartageActivity::class.java, partage("x")).setup()
+        ecran.get().essayerMotDePasse(recu, app.repository.find(cible.id)!!, "motdepasse36")
+        attendre { ecran.get().enCours }
+        assertFalse(app.access.isLocked(app.repository.find(cible.id)!!))
+
+        ecran.pause().stop()
+        attendre { !ecran.get().enCours }
+
+        assertTrue("Le coffre est resté ouvert", app.access.isLocked(app.repository.find(cible.id)!!))
+    }
+
     /** Laisse tourner le fil principal un instant (la vérification du mot de passe est en tâche de fond). */
     private fun attendre(condition: () -> Boolean) {
         val limite = System.currentTimeMillis() + 3_000

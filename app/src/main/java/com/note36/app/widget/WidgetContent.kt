@@ -127,10 +127,11 @@ object WidgetContent {
      * téléphone applique à chaque frappe. L'employer ici garantit qu'un mot coloré depuis
      * l'application ne se retrouve pas décalé parce qu'on a corrigé une faute depuis le bureau.
      *
-     * Retourne la liste inchangée quand la ligne n'existe plus — la note a pu être modifiée
-     * ailleurs entre l'affichage du widget et l'enregistrement.
+     * [ancien] est ce que la fenêtre a lu ou écrit à cet endroit en dernier (plusieurs lignes, si on
+     * y a tapé des retours). La liste revient inchangée s'il n'y est plus : la note a été modifiée
+     * ailleurs entre-temps, et écrire à ce rang écraserait une autre ligne.
      */
-    fun replaceLine(blocks: List<Block>, blockId: String, rang: Int, nouveau: String): List<Block> {
+    fun replaceLine(blocks: List<Block>, blockId: String, rang: Int, nouveau: String, ancien: String? = null): List<Block> {
         val propre = nouveau.replace("\r", "")
         return blocks.map { bloc ->
             if (bloc.id != blockId) return@map bloc
@@ -139,19 +140,20 @@ object WidgetContent {
                 // d'inventer un découpage des cellules, ou de confondre une légende et un fichier.
                 BlockType.TABLE, BlockType.IMAGE -> bloc
 
-                BlockType.TEXT -> bloc.copy(
+                BlockType.TEXT -> if (ancien != null && bloc.text != ancien) bloc else bloc.copy(
                     text = propre,
                     spans = TextStyles.remap(bloc.spans, bloc.text, propre)
                 )
 
                 BlockType.BULLET, BlockType.NUMBERED -> {
-                    val lignes = decouper(bloc.text).toMutableList()
+                    val lignes = bloc.text.split("\n") // vidée, une liste garde sa ligne en cours de saisie
                     if (rang !in lignes.indices) return@map bloc
+                    val attendu = (ancien ?: lignes[rang]).split("\n")
+                    if (lignes.drop(rang).take(attendu.size) != attendu) return@map bloc
                     // Un retour à la ligne collé depuis le presse-papiers donne deux éléments
                     // d'un coup, puisque les éléments sont justement séparés par des retours à
                     // la ligne : c'est ce qu'on attend en collant une liste dans une liste.
-                    lignes[rang] = propre
-                    val texte = lignes.joinToString("\n")
+                    val texte = (lignes.take(rang) + propre + lignes.drop(rang + attendu.size)).joinToString("\n")
                     bloc.copy(text = texte, spans = TextStyles.remap(bloc.spans, bloc.text, texte))
                 }
             }

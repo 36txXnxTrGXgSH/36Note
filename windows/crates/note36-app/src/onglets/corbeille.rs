@@ -263,7 +263,8 @@ impl EcranCorbeille {
                             .clicked()
                         {
                             self.confirmation = Some(Confirmation::Tout {
-                                nombre: entrees.len(),
+                                // Une ligne peut être un dossier entier.
+                                nombre: entrees.iter().map(|e| e.nombre).sum(),
                             });
                         }
                     }

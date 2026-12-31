@@ -162,6 +162,39 @@ fn poignee_apercu_en_direct_et_une_seule_ecriture() {
     assert!(!p.redaction.edition.peut_annuler());
 }
 
+/// Une image ajoutée ailleurs pendant qu'on tire une poignée : c'est toujours l'image tirée qui
+/// change de taille, et l'image choisie le reste.
+#[test]
+fn poignee_tiree_pendant_un_changement_fait_ailleurs() {
+    let ctx = Context::default();
+    let mut p = ouverte(&ctx);
+    let rect = rect_de(&p, "bloc-a");
+    cliquer(&ctx, &mut p, rect.center());
+    let coin = rect.right_bottom();
+    evenements(&ctx, &mut p, vec![Event::PointerMoved(coin), bouton(coin, true)]);
+    evenements(&ctx, &mut p, vec![Event::PointerMoved(coin + vec2(40.0, 20.0))]);
+    assert!(p.redaction.geste_image_en_cours());
+    let mut blocs = p.blocs();
+    blocs.insert(0, image("b"));
+    let ailleurs = Item {
+        title: "Photos".into(),
+        blocks: blocs,
+        updated_at: 5,
+        ..Item::default()
+    };
+    p.changement_externe(&ailleurs, &Trousseau::nouveau());
+    evenements(&ctx, &mut p, vec![]);
+    evenements(&ctx, &mut p, vec![bouton(coin + vec2(40.0, 20.0), false)]);
+    let largeurs: Vec<(String, i32)> = images_de(&p.blocs())
+        .into_iter()
+        .map(|i| (i.id, i.largeur_pc))
+        .collect();
+    assert_eq!(largeurs[0], ("b".into(), 0), "l'image arrivée n'est pas touchée");
+    assert_eq!(largeurs[1].0, "a");
+    assert_ne!(largeurs[1].1, 0, "l'image tirée a sa nouvelle taille");
+    assert!(p.redaction.image_choisie(2));
+}
+
 #[test]
 fn bornes_cote_gauche_et_echap() {
     let ctx = Context::default();

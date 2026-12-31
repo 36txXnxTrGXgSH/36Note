@@ -27,6 +27,7 @@ import com.note36.app.data.StyleSpan
 import com.note36.app.data.TableData
 import com.note36.app.data.ThemeMode
 import com.note36.app.ui.NotesViewModel
+import com.note36.app.ui.poserMotDePasse
 import java.io.ByteArrayOutputStream
 import java.io.File
 import org.junit.Assume
@@ -144,7 +145,7 @@ class CapturesPresentationTest {
         vm.createNote(voyages, "Valise — à ne pas oublier", colorIndex = 11)
 
         vm.createNote(coffre, "Codes du portail", colorIndex = 3)
-        vm.setLock(coffre, "exemple-de-mot-de-passe")
+        vm.poserMotDePasse(coffre, "exemple-de-mot-de-passe")
         vm.relockAll()
         vm.flush()
         return Ids(travail, reunion, commandes, voyages, carnet, coffre)

@@ -84,7 +84,9 @@ class WebRouter(private val context: Context, private val appairage: Pairing) {
             }
 
             requete.path.startsWith("/api/") -> {
-                if (!appairage.autorise(requete.header("X-36-Jeton"))) {
+                // La page annonce elle-même ses sondages sans personne devant.
+                val actif = requete.header("X-36-Veille") == null
+                if (!appairage.autorise(requete.header("X-36-Jeton"), actif)) {
                     HttpResponse.erreur(401, "Jeton absent ou invalide")
                 } else {
                     api.traiter(requete)
@@ -103,6 +105,10 @@ class WebRouter(private val context: Context, private val appairage: Pairing) {
     fun grosCorpsSyncAdmis(distante: java.net.InetAddress?, entetes: Map<String, String>): Boolean =
         (distante?.isLoopbackAddress == true || settings.syncReseau.value) &&
             appairage.autorise(entetes["x-36-jeton"])
+
+    /** Les 24 Mo d'une image (`/api/image`) : même règle, un jeton valide d'abord. */
+    fun grosCorpsImageAdmis(entetes: Map<String, String>): Boolean =
+        appairage.autorise(entetes["x-36-jeton"], actif = entetes["x-36-veille"] == null)
 
     private fun appairer(requete: HttpRequest): HttpResponse {
         if (requete.method != "POST") return HttpResponse.erreur(405, "Méthode refusée")

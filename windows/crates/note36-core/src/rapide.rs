@@ -82,7 +82,7 @@ pub fn blocs_affiches(titre: &str, corps: Vec<Block>) -> Vec<Block> {
 ///   numéro), nettoyée comme tout titre ([`nettoyer_titre`] : contrôles et blancs de bord
 ///   retirés, 200 unités UTF-16 au plus) ; sa mise en forme n'est pas gardée (texte simple) ;
 /// - le corps commence à la ligne suivante : les autres lignes de ce premier bloc (même type,
-///   même alignement) puis les blocs suivants, inchangés ;
+///   même alignement, même style) puis les blocs suivants, inchangés ;
 /// - ce qu'un titre trop long ne peut pas garder n'est **jamais perdu** : il devient la première
 ///   ligne du corps ;
 /// - une note qui commence par un tableau ou une image a un titre vide et garde tous ses blocs.
@@ -115,6 +115,7 @@ pub fn separer_titre(mut affiches: Vec<Block>) -> (String, Vec<Block>) {
             id: premier.id.clone(),
             genre: premier.genre.clone(),
             alignement: premier.alignement.clone(),
+            style: premier.style.clone(),
             extra: premier.extra.clone(),
             ..Block::default()
         };
@@ -350,6 +351,7 @@ impl Operations<'_> {
         let (titre, blocs) = separer_titre(affiches);
         verifier_bornes(&blocs)?;
         self.magasin.modifier(|base| {
+            self.trousseau.fermer_perimes(base);
             let item = trouver(base, id)?;
             if !item.est_note() {
                 return Err(ErreurOperation::PasUneNote { id: id.to_owned() });
@@ -413,6 +415,9 @@ impl Operations<'_> {
     ) -> Result<Enregistrement, ErreurOperation> {
         verifier_bornes(&corps)?;
         let issue = self.magasin.modifier(|base| {
+            // Mot de passe changé ailleurs : le coffre se referme, l'éditeur garde son texte et
+            // redemande le mot de passe.
+            self.trousseau.fermer_perimes(base);
             let porteur = porteur_attendu(base, id);
             let item = trouver(base, id)?;
             if !item.est_note() {

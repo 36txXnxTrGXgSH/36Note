@@ -52,6 +52,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -69,8 +70,6 @@ import com.note36.app.data.Settings
 import com.note36.app.data.SortMode
 import com.note36.app.data.exchange.Exporter
 import com.note36.app.ui.NotesViewModel
-import com.note36.app.ui.IMPORT_REFUSE
-import com.note36.app.ui.PENDING_IMPORT
 import com.note36.app.ui.common.ColorPickerDialog
 import com.note36.app.ui.common.ConfirmDialog
 import com.note36.app.ui.common.ServeurBouton
@@ -78,6 +77,7 @@ import com.note36.app.ui.common.CreatePasswordDialog
 import com.note36.app.ui.common.ExpiryDialog
 import com.note36.app.ui.common.FolderPickerDialog
 import com.note36.app.ui.common.LockFlow
+import com.note36.app.ui.common.messageSansProtection
 import com.note36.app.ui.common.LockModeDialog
 import com.note36.app.ui.common.TextPromptDialog
 import com.note36.app.ui.common.UnlockDialog
@@ -122,6 +122,10 @@ fun BrowserScreen(viewModel: NotesViewModel, activity: FragmentActivity?) {
     var unlockError by remember { mutableStateOf<String?>(null) }
 
     val currentFolder = all.firstOrNull { it.id == viewModel.currentFolderId }
+    // Le dossier ouvert vient de disparaître (supprimé depuis le PC, arrivé à échéance) : retour à l'accueil.
+    LaunchedEffect(currentFolder, viewModel.currentFolderId) {
+        if (viewModel.currentFolderId != null && currentFolder == null) viewModel.openFolder(null)
+    }
     val query = viewModel.query
 
     // Nombre de notes contenues dans chaque dossier, calculé en un seul passage.
@@ -129,7 +133,7 @@ fun BrowserScreen(viewModel: NotesViewModel, activity: FragmentActivity?) {
 
     val visible = remember(all, viewModel.currentFolderId, query, viewModel.unlockedIds, sortMode) {
         val candidates = if (query.isBlank()) {
-            all.filter { it.parentId == viewModel.currentFolderId }
+            viewModel.contenu(viewModel.currentFolderId, all)
         } else {
             all.filter { item ->
                 item.title.contains(query, ignoreCase = true) ||
@@ -151,24 +155,7 @@ fun BrowserScreen(viewModel: NotesViewModel, activity: FragmentActivity?) {
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         val destination = importTargetId
         importTargetId = null
-        if (uri != null) {
-            scope.launch {
-                val bytes = withContext(Dispatchers.IO) { Exporter.readBytes(context, uri) }
-                val count = if (bytes != null) {
-                    viewModel.importBytes(bytes, targetFolderId = destination)
-                } else {
-                    0
-                }
-                // PENDING_IMPORT : l'application demande d'abord quelle version conserver
-                // IMPORT_REFUSE : la raison s'affiche déjà dans la boîte de dialogue de l'import
-                if (count != PENDING_IMPORT && count != IMPORT_REFUSE) {
-                    snackbar.showSnackbar(
-                        if (count > 0) "$count élément(s) importé(s)"
-                        else "Import impossible : fichier illisible ou dossier verrouillé"
-                    )
-                }
-            }
-        }
+        if (uri != null) viewModel.lancerImport(uri, destination)
     }
 
     Scaffold(
@@ -447,12 +434,11 @@ fun BrowserScreen(viewModel: NotesViewModel, activity: FragmentActivity?) {
                         }
                     }
 
-                    ItemAction.SHARE_DOCUMENT -> Exporter.shareAsFile(
-                        context,
-                        Exporter.safeFileName(sheetItem.title, "36note"),
-                        viewModel.exportedDocument(sheetItem),
-                        "application/json"
-                    )
+                    ItemAction.SHARE_DOCUMENT -> scope.launch {
+                        Exporter.partagerSauvegarde(context, Exporter.safeFileName(sheetItem.title, "36note")) {
+                            viewModel.ecrireDocument(it, sheetItem)
+                        }?.let { snackbar.showSnackbar(it) }
+                    }
 
                     ItemAction.SHARE_TEXT -> {
                         if (viewModel.isLocked(sheetItem)) {
@@ -591,8 +577,11 @@ fun BrowserScreen(viewModel: NotesViewModel, activity: FragmentActivity?) {
                     }
                 },
                 onSubmit = { password ->
-                    if (viewModel.unlock(owner.id, password)) afterUnlock()
-                    else unlockError = "Mot de passe incorrect"
+                    when (viewModel.unlock(owner.id, password)) {
+                        true -> afterUnlock()
+                        false -> unlockError = "Mot de passe incorrect"
+                        null -> unlockError = null
+                    }
                 }
             )
         }
@@ -618,14 +607,14 @@ fun BrowserScreen(viewModel: NotesViewModel, activity: FragmentActivity?) {
 
         is BrowserDialog.RemoveProtection -> ConfirmDialog(
             title = "Retirer la protection",
-            message = "Le contenu sera de nouveau enregistré en clair sur l'appareil.",
+            message = messageSansProtection(viewModel.protectionAuDessus(current.id)),
             confirmLabel = "Retirer",
             onDismiss = { dialog = null },
             onConfirm = {
                 val ok = viewModel.removeLock(current.id)
                 dialog = null
                 scope.launch {
-                    snackbar.showSnackbar(if (ok) "Protection retirée" else "Déverrouillez d'abord l'élément")
+                    snackbar.showSnackbar(if (ok) "Protection retirée" else viewModel.raisonDuRefus(current.id))
                 }
             }
         )

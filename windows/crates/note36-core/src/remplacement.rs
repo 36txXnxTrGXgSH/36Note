@@ -104,33 +104,26 @@ pub fn occurrences(texte: &str, requete: &str, o: Options) -> Vec<(usize, usize)
     trouvees
 }
 
-/// Décale les portions pour le remplacement de `ancien` unités UTF-16 à partir de `debut` par
-/// `nouveau` unités : le texte remplaçant hérite des portions qui couvraient le remplacé.
-fn recaler_portions(portions: &mut Vec<StyleSpan>, debut: i32, ancien: i32, nouveau: i32) {
-    let fin = debut + ancien;
-    let delta = nouveau - ancien;
-    let placer_debut = |p: i32| {
-        if p <= debut {
-            p
-        } else if p >= fin {
-            p + delta
-        } else {
-            debut
-        }
-    };
-    let placer_fin = |p: i32| {
-        if p <= debut {
-            p
-        } else if p >= fin {
-            p + delta
-        } else {
-            debut + nouveau
-        }
+/// Un passage remplacé, en unités UTF-16 du texte d'origine, et le décalage qu'ont déjà pris les
+/// positions qui le précèdent.
+struct Passage {
+    debut: i32,
+    fin: i32,
+    decalage: i32,
+}
+
+/// Recale les portions après le remplacement des `passages` (dans l'ordre) par `nouveau` unités
+/// chacun, `total` étant le décalage après le dernier : le texte remplaçant hérite des portions
+/// qui couvraient le remplacé.
+fn recaler_portions(portions: &mut Vec<StyleSpan>, passages: &[Passage], nouveau: i32, total: i32) {
+    // `dedans` : ce que devient, depuis le début du passage, une borne posée à l'intérieur.
+    let placer = |p: i32, dedans: i32| match passages.get(passages.partition_point(|x| x.fin <= p)) {
+        Some(x) if p > x.debut => x.debut + x.decalage + dedans,
+        Some(x) => p + x.decalage,
+        None => p + total,
     };
     for s in portions.iter_mut() {
-        let (a, b) = (placer_debut(s.start), placer_fin(s.end));
-        s.start = a;
-        s.end = b;
+        (s.start, s.end) = (placer(s.start, 0), placer(s.end, nouveau));
     }
     portions.retain(|s| s.end > s.start);
 }
@@ -144,14 +137,28 @@ pub fn remplacer_texte(
     o: Options,
 ) -> usize {
     let trouvees = occurrences(texte, requete, o);
-    let nouveau16 = i32::try_from(longueur_utf16(remplacement)).unwrap_or(i32::MAX);
-    // De la fin vers le début : les positions de devant ne bougent pas.
-    for &(a, b) in trouvees.iter().rev() {
-        let debut16 = i32::try_from(longueur_utf16(&texte[..a])).unwrap_or(i32::MAX);
-        let ancien16 = i32::try_from(longueur_utf16(&texte[a..b])).unwrap_or(i32::MAX);
-        recaler_portions(portions, debut16, ancien16, nouveau16);
-        texte.replace_range(a..b, remplacement);
+    if trouvees.is_empty() {
+        return 0;
     }
+    let en_unites = |t: &str| i32::try_from(longueur_utf16(t)).unwrap_or(i32::MAX);
+    let nouveau = en_unites(remplacement);
+    // Un seul passage du début à la fin : reprendre le texte à chaque occurrence figerait la
+    // fenêtre sur une grande note.
+    let mut resultat = String::with_capacity(texte.len());
+    let mut passages = Vec::with_capacity(trouvees.len());
+    let (mut octet, mut unite, mut decalage) = (0, 0, 0);
+    for &(a, b) in &trouvees {
+        let debut = unite + en_unites(&texte[octet..a]);
+        let fin = debut + en_unites(&texte[a..b]);
+        passages.push(Passage { debut, fin, decalage });
+        resultat.push_str(&texte[octet..a]);
+        resultat.push_str(remplacement);
+        (octet, unite) = (b, fin);
+        decalage += nouveau - (fin - debut);
+    }
+    resultat.push_str(&texte[octet..]);
+    recaler_portions(portions, &passages, nouveau, decalage);
+    *texte = resultat;
     trouvees.len()
 }
 
@@ -459,5 +466,35 @@ mod tests {
         );
         assert_eq!(blocs[3].text, "photo de pomme", "image ni cherchée ni modifiée");
         assert_eq!(compter(&blocs, "pomme", mot), 0);
+    }
+
+    /// Plusieurs remplacements : une portion qui commence, finit ou tient dans un mot remplacé
+    /// suit le nouveau mot, celles d'entre deux gardent leur texte.
+    #[test]
+    fn portions_a_cheval_sur_plusieurs_remplacements() {
+        // « é😀 mot un mot deux mot » : les « mot » sont en 4..7, 11..14 et 20..23.
+        let depart = "é😀 mot un mot deux mot";
+        let gras = |debut, fin| StyleSpan {
+            bold: true,
+            ..StyleSpan::nouvelle(debut, fin)
+        };
+        for (par, attendu) in [
+            ("parole", [(0, 10), (4, 13), (14, 32), (22, 24), (26, 32)]),
+            ("x", [(0, 5), (4, 8), (9, 17), (12, 14), (16, 17)]),
+        ] {
+            let mut texte = depart.to_owned();
+            let mut portions = vec![gras(0, 5), gras(5, 10), gras(12, 21), gras(16, 18), gras(21, 22)];
+            let n = remplacer_texte(&mut texte, &mut portions, "mot", par, Options::default());
+            assert_eq!(n, 3);
+            assert_eq!(texte, depart.replace("mot", par));
+            let bornes: Vec<_> = portions.iter().map(|s| (s.start, s.end)).collect();
+            assert_eq!(bornes, attendu, "{par}");
+        }
+        // Remplacé par rien : la portion qui tenait dans le mot disparaît.
+        let mut texte = depart.to_owned();
+        let mut portions = vec![gras(5, 6), gras(5, 10)];
+        remplacer_texte(&mut texte, &mut portions, "mot", "", Options::default());
+        let bornes: Vec<_> = portions.iter().map(|s| (s.start, s.end)).collect();
+        assert_eq!(bornes, [(4, 7)]);
     }
 }

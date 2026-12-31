@@ -5,6 +5,7 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 
 pub mod decision;
+pub mod groupes;
 pub mod mode_fichier;
 pub mod pont;
 pub mod registre;

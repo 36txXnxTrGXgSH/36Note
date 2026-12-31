@@ -43,6 +43,12 @@ const MANIFESTE: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    // Bibliothèques liées au programme : cherchées dans le seul dossier système de Windows
+    // (LOAD_LIBRARY_SEARCH_SYSTEM32), jamais à côté de l'exécutable (dossier des téléchargements,
+    // clé USB).
+    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        println!("cargo:rustc-link-arg-bins=/DEPENDENTLOADFLAG:0x800");
+    }
     println!("cargo:rerun-if-changed=../note36-app/ressources/dessin_icones.rs");
     println!("cargo:rerun-if-env-changed={VARIABLE_BINAIRES}");
     println!("cargo::rustc-check-cfg=cfg(binaires_embarques)");

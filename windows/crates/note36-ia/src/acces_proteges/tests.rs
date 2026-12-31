@@ -363,3 +363,39 @@ fn cle_oubliee_apres_le_delai_sans_usage() {
         REFUS_NOTE_PROTEGEE
     );
 }
+
+/// L'utilisateur change le mot de passe du coffre dans l'application pendant que le connecteur
+/// tient encore l'ancienne clé : le coffre est de nouveau protégé pour l'IA, qui n'y crée pas de
+/// note que plus personne ne pourrait lire.
+#[test]
+fn mot_de_passe_change_dans_l_application() {
+    const NOUVEAU: &str = "coffre-change-invente-71";
+    let mut banc = Banc::nouveau(Some(Duration::from_secs(60)));
+    banc.reussir("lire_note", json!({ "id": "s", "mot_de_passe": MDP_COFFRE }));
+    {
+        let (magasin, _) = Magasin::ouvrir(Emplacement::dans(&banc.dossier.0)).unwrap();
+        Operations::new(&magasin, &Trousseau::nouveau())
+            .changer_mot_de_passe("c", MDP_COFFRE, NOUVEAU)
+            .unwrap();
+    }
+    let avant = banc.items();
+    let liste = banc.reussir("lister", json!({ "profondeur": 3 }));
+    assert!(
+        !liste.contains("Secret"),
+        "titres du coffre encore montrés : {liste}"
+    );
+    assert_eq!(
+        banc.refuser("lire_note", json!({ "id": "s" })),
+        REFUS_NOTE_PROTEGEE
+    );
+    assert_eq!(
+        banc.refuser(
+            "creer_note",
+            json!({ "titre": "Perdue", "contenu": "texte", "dossier": "c" })
+        ),
+        crate::outils_lecture::REFUS_DOSSIER_PROTEGE
+    );
+    assert_eq!(banc.items(), avant);
+    let lu = banc.reussir("lire_note", json!({ "id": "s", "mot_de_passe": NOUVEAU }));
+    assert!(lu.contains(SECRET), "{lu}");
+}

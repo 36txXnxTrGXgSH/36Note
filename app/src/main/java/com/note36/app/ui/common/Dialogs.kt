@@ -1,5 +1,14 @@
 package com.note36.app.ui.common
 
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -38,6 +47,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,9 +56,12 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import com.note36.app.data.Item
 import com.note36.app.ui.theme.Palette
 import com.note36.app.util.Expiry
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 
 /**
  * Longueur minimale du mot de passe protégeant une note.
@@ -116,7 +129,8 @@ fun ColorPickerDialog(
                                 color = MaterialTheme.colorScheme.onSurface,
                                 shape = CircleShape
                             )
-                            .clickable { onPick(index) }
+                            .selectable(index == current, role = Role.RadioButton) { onPick(index) }
+                            .semantics { contentDescription = Palette.noms[index] }
                     ) {
                         if (index == current) {
                             Icon(Icons.Default.Check, contentDescription = null, tint = Color.White)
@@ -223,10 +237,10 @@ private fun LockModeOption(
         verticalAlignment = Alignment.Top,
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
             .padding(vertical = 4.dp)
     ) {
-        RadioButton(selected = selected, onClick = onClick)
+        RadioButton(selected = selected, onClick = null, modifier = Modifier.minimumInteractiveComponentSize())
         Column(Modifier.padding(start = 4.dp)) {
             Text(title, style = MaterialTheme.typography.bodyMedium)
             Text(
@@ -256,14 +270,33 @@ fun LockModeDialog(
     )
 }
 
+/** Calcul lancé par le bouton d'une fenêtre, un seul à la fois ; la fenêtre fermée l'abandonne. */
+private class Calcul(private val scope: CoroutineScope) {
+    var enCours by mutableStateOf(false)
+        private set
+
+    fun lancer(action: suspend () -> Unit) {
+        if (enCours) return
+        enCours = true
+        scope.launch { try { action() } finally { enCours = false } }
+    }
+}
+
+@Composable
+private fun rememberCalcul(): Calcul {
+    val scope = rememberCoroutineScope()
+    return remember { Calcul(scope) }
+}
+
 /** Création d'un mot de passe pour protéger une note ou un dossier. */
 @Composable
 fun CreatePasswordDialog(
     targetName: String,
     biometricAvailable: Boolean,
     onDismiss: () -> Unit,
-    onConfirm: (password: String, useBiometric: Boolean, autoRelock: Boolean) -> Unit
+    onConfirm: suspend (password: String, useBiometric: Boolean, autoRelock: Boolean) -> Unit
 ) {
+    val calcul = rememberCalcul()
     var password by remember { mutableStateOf("") }
     var confirmation by remember { mutableStateOf("") }
     var useBiometric by remember { mutableStateOf(biometricAvailable) }
@@ -277,10 +310,13 @@ fun CreatePasswordDialog(
     }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!calcul.enCours) onDismiss() },
+        // Sur un petit écran, le clavier cachait les boutons sans qu'on puisse descendre jusqu'à eux.
+        properties = DialogProperties(decorFitsSystemWindows = false),
+        modifier = Modifier.imePadding(),
         title = { Text("Protéger « $targetName »") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
                     "Le contenu sera chiffré (AES-256). Le mot de passe n'est stocké nulle part : " +
                         "s'il est perdu, le contenu est irrécupérable.",
@@ -292,7 +328,7 @@ fun CreatePasswordDialog(
                     label = { Text("Mot de passe") },
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Next),
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
@@ -302,7 +338,7 @@ fun CreatePasswordDialog(
                     singleLine = true,
                     isError = error != null,
                     visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
                     modifier = Modifier.fillMaxWidth()
                 )
                 if (error != null) {
@@ -313,6 +349,7 @@ fun CreatePasswordDialog(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .fillMaxWidth()
+                            .toggleable(value = useBiometric, role = Role.Switch, onValueChange = { useBiometric = it })
                             .padding(vertical = 4.dp)
                     ) {
                         Icon(Icons.Default.Fingerprint, contentDescription = null)
@@ -323,7 +360,7 @@ fun CreatePasswordDialog(
                                 .weight(1f)
                                 .padding(start = 8.dp)
                         )
-                        Switch(checked = useBiometric, onCheckedChange = { useBiometric = it })
+                        Switch(checked = useBiometric, onCheckedChange = null, modifier = Modifier.minimumInteractiveComponentSize())
                     }
                 }
                 LockModeOptions(autoRelock = autoRelock, onChange = { autoRelock = it })
@@ -331,11 +368,11 @@ fun CreatePasswordDialog(
         },
         confirmButton = {
             TextButton(
-                enabled = password.length >= MIN_PASSWORD_LENGTH && password == confirmation,
-                onClick = { onConfirm(password, useBiometric, autoRelock) }
-            ) { Text("Protéger") }
+                enabled = !calcul.enCours && password.length >= MIN_PASSWORD_LENGTH && password == confirmation,
+                onClick = { calcul.lancer { onConfirm(password, useBiometric, autoRelock) } }
+            ) { Text(if (calcul.enCours) "Chiffrement…" else "Protéger") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Annuler") } }
+        dismissButton = { TextButton(enabled = !calcul.enCours, onClick = onDismiss) { Text("Annuler") } }
     )
 }
 
@@ -347,12 +384,13 @@ fun UnlockDialog(
     errorMessage: String?,
     onDismiss: () -> Unit,
     onBiometric: () -> Unit,
-    onSubmit: (String) -> Unit
+    onSubmit: suspend (String) -> Unit
 ) {
     var password by remember { mutableStateOf("") }
+    val calcul = rememberCalcul()
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!calcul.enCours) onDismiss() },
         title = { Text("Déverrouiller « $targetName »") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -372,15 +410,19 @@ fun UnlockDialog(
                     Text(errorMessage, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 }
                 if (biometricEnabled) {
-                    Button(onClick = onBiometric, modifier = Modifier.fillMaxWidth()) {
+                    Button(enabled = !calcul.enCours, onClick = onBiometric, modifier = Modifier.fillMaxWidth()) {
                         Icon(Icons.Default.Fingerprint, contentDescription = null)
                         Text("  Utiliser la biométrie")
                     }
                 }
             }
         },
-        confirmButton = { TextButton(onClick = { onSubmit(password) }) { Text("Ouvrir") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Annuler") } }
+        confirmButton = {
+            TextButton(enabled = !calcul.enCours, onClick = { calcul.lancer { onSubmit(password) } }) {
+                Text(if (calcul.enCours) "Ouverture…" else "Ouvrir")
+            }
+        },
+        dismissButton = { TextButton(enabled = !calcul.enCours, onClick = onDismiss) { Text("Annuler") } }
     )
 }
 
@@ -476,6 +518,8 @@ fun ConfirmDialog(
     title: String,
     message: String,
     confirmLabel: String = "Confirmer",
+    /** Simple information : rien à annuler. */
+    seulBouton: Boolean = false,
     onDismiss: () -> Unit,
     onConfirm: () -> Unit
 ) {
@@ -485,9 +529,11 @@ fun ConfirmDialog(
         text = { Text(message) },
         confirmButton = {
             TextButton(onClick = onConfirm) {
-                Text(confirmLabel, color = MaterialTheme.colorScheme.error)
+                Text(confirmLabel, color = if (seulBouton) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Annuler") } }
+        dismissButton = if (seulBouton) null else {
+            { TextButton(onClick = onDismiss) { Text("Annuler") } }
+        }
     )
 }

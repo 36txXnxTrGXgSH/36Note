@@ -11,7 +11,8 @@ n'efface pas. Et quand j'efface dans la vue complète, arrête de me demander un
 - [x] Vue complète : plus de fenêtre « La sélection contient … : les supprimer aussi ? » ; même
       effacement direct, une étape d'annulation. « Supprimer » du clic droit fait de même.
 - [x] Couper en note rapide n'emporte un tableau que si l'on peut le recoller : seule une image
-      seule part avec Ctrl+X ; sinon seul le texte est coupé (le presse-papiers n'y porte que du texte).
+      seule part avec Ctrl+X ; sinon Couper est refusé, rien n'est retiré ni copié, et un avis le dit
+      (le presse-papiers n'y porte que du texte).
 - [x] Ctrl+Maj+X (Barré) n'efface toujours rien.
 
 ## Journal

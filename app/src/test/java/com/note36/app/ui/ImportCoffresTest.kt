@@ -48,7 +48,7 @@ class ImportCoffresTest {
         viewModel = NotesViewModel(ApplicationProvider.getApplicationContext<Note36App>())
         viewModel.computeDispatcher = mainDispatcher
         coffreId = viewModel.createFolder(null, "Coffre")!!
-        assertTrue(viewModel.setLock(coffreId, "motdepasse36"))
+        assertTrue(viewModel.poserMotDePasse(coffreId, "motdepasse36"))
         secreteId = viewModel.createNote(coffreId, "Secret")!!
         viewModel.updateBlocks(secreteId, listOf(Block(id = "b1", type = BlockType.TEXT, text = "contenu d'origine")))
         viewModel.closeNote()
@@ -131,7 +131,7 @@ class ImportCoffresTest {
 
         assertEquals(avant, viewModel.find(secreteId))
         assertTrue(viewModel.importMessage.orEmpty().startsWith("Ouvrez d'abord le dossier protégé"))
-        assertTrue(viewModel.unlock(coffreId, "motdepasse36"))
+        assertTrue(viewModel.ouvrirCoffre(coffreId, "motdepasse36"))
         assertEquals("contenu d'origine", texte(viewModel.find(secreteId)!!))
     }
 

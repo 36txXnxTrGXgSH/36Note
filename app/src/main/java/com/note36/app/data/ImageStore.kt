@@ -69,7 +69,13 @@ object ImageStore {
     private fun dossier(context: Context): File =
         File(context.applicationContext.filesDir, DOSSIER).apply { mkdirs() }
 
-    fun fichier(context: Context, id: String): File = File(dossier(context), "$id.img")
+    /** [id] peut venir d'un fichier reçu : il ne doit pas désigner un autre dossier (`../`). */
+    fun fichier(context: Context, id: String): File {
+        require(id.isNotEmpty() && id.all { it.isLetterOrDigit() || it == '-' || it == '_' }) { "identifiant d'image refusé" }
+        return File(dossier(context), "$id.img")
+    }
+
+    fun existe(context: Context, id: String): Boolean = runCatching { fichier(context, id).exists() }.getOrDefault(false)
 
     /**
      * Enregistre une image choisie par l'utilisateur, et retourne la référence à poser dans le
@@ -122,7 +128,7 @@ object ImageStore {
             val cle = ByteArray(32).also { SecureRandom().nextBytes(it) }
             val id = UUID.randomUUID().toString()
             val chiffre = Crypto.encrypt(Crypto.keyFromBytes(cle), preparee.octets)
-            fichier(context, id).writeText(chiffre)
+            if (!remplacerChiffre(context, id, chiffre)) return null
             ImageRef(
                 id = id,
                 key = Crypto.b64(cle),
@@ -142,11 +148,12 @@ object ImageStore {
      * donc d'avoir ouvert la note — or une sauvegarde s'importe sans mot de passe.
      */
     fun reposerChiffre(context: Context, id: String, contenuChiffre: String): Boolean = try {
-        val cible = fichier(context, id)
         // Une image déjà présente n'est pas réécrite : le même identifiant désigne le même
-        // contenu, et réécrire ferait perdre l'original si l'archive était tronquée.
-        if (!cible.exists()) cible.writeText(contenuChiffre)
-        true
+        // contenu, et réécrire ferait perdre l'original si l'archive était tronquée. Seule
+        // exception, un fichier resté à moitié écrit : il est le début exact du contenu reçu.
+        val present = lireChiffre(context, id)
+        val incomplet = present != null && present.length < contenuChiffre.length && contenuChiffre.startsWith(present)
+        if (present == null || incomplet) remplacerChiffre(context, id, contenuChiffre) else true
     } catch (t: Throwable) {
         Log.e(TAG, "Réinstallation de l'image $id impossible", t)
         false
@@ -161,13 +168,14 @@ object ImageStore {
         val cible = fichier(context, id)
         cible.parentFile?.mkdirs()
         val temporaire = File.createTempFile("$id-", ".tmp", cible.parentFile)
-        temporaire.writeText(contenuChiffre)
-        if (!temporaire.renameTo(cible)) {
-            cible.delete()
+        try {
+            temporaire.ecrireSurLeSupport(contenuChiffre)
             if (!temporaire.renameTo(cible)) {
-                temporaire.delete()
-                error("renommage impossible")
+                cible.delete()
+                if (!temporaire.renameTo(cible)) error("renommage impossible")
             }
+        } finally {
+            temporaire.delete()
         }
         true
     } catch (t: Throwable) {
@@ -221,8 +229,9 @@ object ImageStore {
         else {
             val cle = ByteArray(32).also { SecureRandom().nextBytes(it) }
             val id = UUID.randomUUID().toString()
-            fichier(context, id).writeText(Crypto.encrypt(Crypto.keyFromBytes(cle), octets))
-            reference.copy(id = id, key = Crypto.b64(cle), version = 0)
+            if (remplacerChiffre(context, id, Crypto.encrypt(Crypto.keyFromBytes(cle), octets)))
+                reference.copy(id = id, key = Crypto.b64(cle), version = 0)
+            else null
         }
     } catch (t: Throwable) {
         Log.e(TAG, "Copie de l'image ${reference.id} impossible", t)
@@ -254,14 +263,15 @@ object ImageStore {
         val sortie = ByteArrayOutputStream()
         tournee.compress(if (enPng) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG, QUALITE, sortie)
         val cle = Crypto.keyFromBytes(Crypto.unb64(reference.key))
-        fichier(context, reference.id).writeText(Crypto.encrypt(cle, sortie.toByteArray()))
+        // Jamais sur place : c'est la seule copie de la photo, une écriture coupée la détruirait.
+        val ecrite = remplacerChiffre(context, reference.id, Crypto.encrypt(cle, sortie.toByteArray()))
         val resultat = reference.copy(
             width = tournee.width, height = tournee.height, version = reference.version + 1,
             mime = if (enPng) "image/png" else "image/jpeg"
         )
         if (tournee !== image) tournee.recycle()
         image.recycle()
-        resultat
+        resultat.takeIf { ecrite }
     } catch (t: Throwable) {
         Log.e(TAG, "Rotation de l'image ${reference.id} impossible", t)
         null

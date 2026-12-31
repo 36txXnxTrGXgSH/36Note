@@ -16,6 +16,7 @@ import com.note36.app.data.StyleSpan
 import com.note36.app.data.Suppressions
 import com.note36.app.data.TableData
 import com.note36.app.data.TextStyles
+import com.note36.app.data.idsDesImages
 import com.note36.app.data.exchange.Exporter
 import com.note36.app.ui.theme.Palette
 import kotlinx.serialization.builtins.ListSerializer
@@ -94,21 +95,21 @@ class WebApi(context: Context) {
         "/api/markdown" -> markdown(requete)
         "/api/image" -> when (requete.method) {
             "GET" -> image(requete)
-            "POST" -> ecriture(requete) { ajouterImage(it) }
+            "POST" -> ecriture(requete, longue = true) { ajouterImage(it) }
             else -> HttpResponse.erreur(405, "Méthode refusée")
         }
         "/api/style" -> ecriture(requete) { style(it) }
         "/api/image-taille" -> ecriture(requete) { taillerImage(it) }
         "/api/tableau" -> ecriture(requete) { modifierTableau(it) }
         "/api/coller" -> ecriture(requete) { coller(it) }
-        "/api/image-pivoter" -> ecriture(requete) { pivoterImage(it) }
-        "/api/creer" -> ecriture(requete) { creer(it) }
+        "/api/image-pivoter" -> ecriture(requete, longue = true) { pivoterImage(it) }
+        "/api/creer" -> ecriture(requete, cumulable = true) { creer(it) }
         "/api/renommer" -> ecriture(requete) { renommer(it) }
         "/api/couleur" -> ecriture(requete) { couleur(it) }
         "/api/epingler" -> ecriture(requete) { epingler(it) }
         "/api/deplacer" -> ecriture(requete) { deplacer(it) }
         "/api/supprimer" -> ecriture(requete) { supprimer(it) }
-        "/api/ajouter" -> ecriture(requete) { ajouter(it) }
+        "/api/ajouter" -> ecriture(requete, cumulable = true) { ajouter(it) }
         "/api/remplacer" -> ecriture(requete) { remplacer(it) }
         else -> HttpResponse.erreur(404, "Point d'entrée inconnu")
     }
@@ -400,25 +401,8 @@ class WebApi(context: Context) {
         if (!item.isNote) return HttpResponse.erreur(400, "Cet élément est un dossier")
         if (access.isLocked(item)) return HttpResponse.erreur(423, "Note verrouillée")
         val blocs = access.blocksOf(item) ?: return HttpResponse.erreur(423, "Note verrouillée")
-        /*
-         * Image de cellule (1.27, D-064) : `bloc` (un tableau), `ligne`, `colonne`. La cellule est
-         * vérifiée AVANT de poser le fichier : une requête refusée ne laisse aucun fichier orphelin.
-         */
-        val dansCellule = corps.has("ligne") || corps.has("colonne")
-        val tableau = if (dansCellule) {
-            val vise = blocs.firstOrNull { it.id == corps.optString("bloc") }
-                ?: return HttpResponse.erreur(404, "Bloc introuvable")
-            val table = vise.table ?: return HttpResponse.erreur(400, "Ce bloc n'est pas un tableau")
-            val l = corps.optInt("ligne", -1)
-            val c = corps.optInt("colonne", -1)
-            if (l !in 0 until table.rowCount || c !in 0 until (table.rows.getOrNull(l)?.size ?: 0)) {
-                return HttpResponse.erreur(400, "Cellule hors du tableau")
-            }
-            if (table.imagesAt(l, c).size >= IMAGES_PAR_CELLULE_MAX) return HttpResponse.erreur(413, "Trop d'images dans cette cellule")
-            Triple(vise, l, c)
-        } else null
-        if (tableau == null && blocs.size >= BLOCS_MAX) return HttpResponse.erreur(413, "Trop de blocs dans cette note")
-        if (blocs.sumOf { it.images.size } >= BLOCS_MAX) return HttpResponse.erreur(413, "Trop d'images dans cette note")
+        // Vérifié AVANT de poser le fichier : une requête refusée ne laisse aucun fichier orphelin.
+        refusDePlace(blocs, corps)?.let { return it }
 
         val octets = try {
             android.util.Base64.decode(corps.optString("donnees"), android.util.Base64.DEFAULT)
@@ -430,26 +414,59 @@ class WebApi(context: Context) {
         val reference = ImageStore.enregistrerOctets(app, octets)
             ?: return HttpResponse.erreur(400, "Format d'image non reconnu")
 
-        if (tableau != null) {
-            val (vise, l, c) = tableau
-            access.stageBlocks(item.id, blocs.map { if (it.id == vise.id) it.copy(table = vise.table!!.ajouterImage(l, c, reference)) else it })
-            access.flushPendingEncrypt()
-            // La date renvoyée évite le 409 du prochain enregistrement de la page.
-            return HttpResponse.json(
-                JSONObject().put("ok", true).put("bloc", vise.id).put("image", reference.id)
-                    .put("ligne", l).put("colonne", c)
-                    .put("modifie", repo.find(item.id)?.updatedAt ?: 0L).toString()
-            )
-        }
+        /*
+         * La note est relue ici : préparer une grande photo prend du temps, et ce qui a été écrit
+         * entre-temps (une phrase tapée dans la page, une autre machine) serait effacé par les
+         * blocs lus plus haut.
+         */
+        val reponse = synchronized(verrouEcritures) { poserImage(item.id, reference, corps) }
+        if (reponse.status != 200) ImageStore.effacer(app, listOf(reference.id))
+        return reponse
+    }
 
-        val bloc = Block(
-            type = BlockType.IMAGE,
-            image = reference,
-            text = nettoyerTitre(corps.optString("legende"))
-        )
-        access.stageBlocks(item.id, blocs + bloc)
-        access.flushPendingEncrypt()
-        return HttpResponse.json(JSONObject().put("ok", true).put("bloc", bloc.id).toString())
+    /** `null` si l'image demandée par [corps] a sa place dans [blocs], sinon le refus à renvoyer. */
+    private fun refusDePlace(blocs: List<Block>, corps: JSONObject): HttpResponse? {
+        if (blocs.sumOf { it.images.size } >= BLOCS_MAX) return HttpResponse.erreur(413, "Trop d'images dans cette note")
+        if (!dansCellule(corps)) {
+            return if (blocs.size >= BLOCS_MAX) HttpResponse.erreur(413, "Trop de blocs dans cette note") else null
+        }
+        val vise = blocs.firstOrNull { it.id == corps.optString("bloc") }
+            ?: return HttpResponse.erreur(404, "Bloc introuvable")
+        val table = vise.table ?: return HttpResponse.erreur(400, "Ce bloc n'est pas un tableau")
+        val l = corps.optInt("ligne", -1)
+        val c = corps.optInt("colonne", -1)
+        return when {
+            l !in 0 until table.rowCount || c !in 0 until (table.rows.getOrNull(l)?.size ?: 0) ->
+                HttpResponse.erreur(400, "Cellule hors du tableau")
+            table.imagesAt(l, c).size >= IMAGES_PAR_CELLULE_MAX ->
+                HttpResponse.erreur(413, "Trop d'images dans cette cellule")
+            else -> null
+        }
+    }
+
+    /** Image de cellule (1.27, D-064) : `bloc` (un tableau), `ligne`, `colonne`. */
+    private fun dansCellule(corps: JSONObject) = corps.has("ligne") || corps.has("colonne")
+
+    /** Le fichier est posé : la référence rejoint la note telle qu'elle est maintenant. */
+    private fun poserImage(noteId: String, reference: ImageRef, corps: JSONObject): HttpResponse {
+        val blocs = repo.find(noteId)?.let { access.blocksOf(it) }
+            ?: return HttpResponse.erreur(423, "Note verrouillée ou supprimée")
+        refusDePlace(blocs, corps)?.let { return it }
+        val reponse = JSONObject().put("ok", true)
+        if (dansCellule(corps)) {
+            val bloc = corps.optString("bloc")
+            val l = corps.optInt("ligne")
+            val c = corps.optInt("colonne")
+            poser(noteId, blocs.map { if (it.id == bloc) it.copy(table = it.table!!.ajouterImage(l, c, reference)) else it })
+                ?.let { return it }
+            reponse.put("bloc", bloc).put("image", reference.id).put("ligne", l).put("colonne", c)
+        } else {
+            val bloc = Block(type = BlockType.IMAGE, image = reference, text = nettoyerTitre(corps.optString("legende")))
+            poser(noteId, blocs + bloc)?.let { return it }
+            reponse.put("bloc", bloc.id)
+        }
+        // La date renvoyée évite le 409 au prochain enregistrement de la page.
+        return HttpResponse.json(reponse.put("modifie", repo.find(noteId)?.updatedAt ?: 0L).toString())
     }
 
     /**
@@ -512,8 +529,7 @@ class WebApi(context: Context) {
         if (nouvelle.rowCount > LIGNES_MAX) return HttpResponse.erreur(413, "Tableau trop haut")
         if (nouvelle.colCount > COLONNES_MAX) return HttpResponse.erreur(413, "Tableau trop large")
 
-        access.stageBlocks(item.id, blocs.map { if (it.id == blocId) it.copy(table = nouvelle) else it })
-        access.flushPendingEncrypt()
+        poser(item.id, blocs.map { if (it.id == blocId) it.copy(table = nouvelle) else it })?.let { return it }
         return HttpResponse.json(
             JSONObject()
                 .put("ok", true)
@@ -552,8 +568,7 @@ class WebApi(context: Context) {
             val reference = vise.image ?: return HttpResponse.erreur(400, "Ce bloc n'est pas une image")
             blocs.map { if (it.id == blocId) it.copy(image = reference.copy(largeurPc = largeurPc)) else it }
         }
-        access.stageBlocks(item.id, nouveaux)
-        access.flushPendingEncrypt()
+        poser(item.id, nouveaux)?.let { return it }
         /*
          * La nouvelle date de modification est renvoyée, et ce n'est pas un détail.
          *
@@ -562,11 +577,16 @@ class WebApi(context: Context) {
          * cette date en retour, la page garde l'ancienne et son enregistrement suivant est
          * refusé en 409 — « cette note a été modifiée sur le téléphone », alors que c'est elle
          * qui vient de la modifier. Le test navigateur a attrapé exactement cela.
+         *
+         * `avant` est la version que cette opération a trouvée. La page ne relit pas la note : si
+         * ce n'est pas celle qu'elle connaît, adopter la nouvelle date lui ferait croire qu'elle a
+         * vu ce qui a été écrit ailleurs, et son enregistrement suivant l'effacerait.
          */
         return HttpResponse.json(
             JSONObject()
                 .put("ok", true)
                 .put("largeurPc", largeurPc)
+                .put("avant", item.updatedAt)
                 .put("modifie", repo.find(item.id)?.updatedAt ?: 0L)
                 .toString()
         )
@@ -629,9 +649,7 @@ class WebApi(context: Context) {
             )
         }
 
-        val nouveaux = blocs.map { if (it.id == blocId) it.copy(spans = portions) else it }
-        access.stageBlocks(item.id, nouveaux)
-        access.flushPendingEncrypt()
+        poser(item.id, blocs.map { if (it.id == blocId) it.copy(spans = portions) else it })?.let { return it }
         return HttpResponse.json(JSONObject().put("ok", true).put("change", true).toString())
     }
 
@@ -652,10 +670,7 @@ class WebApi(context: Context) {
             else -> return HttpResponse.erreur(400, "Style de paragraphe inconnu : « $valeur »")
         }
         val change = nouveaux != blocs
-        if (change) {
-            access.stageBlocks(item.id, nouveaux)
-            access.flushPendingEncrypt()
-        }
+        if (change) poser(item.id, nouveaux)?.let { return it }
         return HttpResponse.json(JSONObject().put("ok", true).put("change", change).toString())
     }
 
@@ -730,8 +745,7 @@ class WebApi(context: Context) {
             change = true
         }
         if (change) {
-            access.stageBlocks(item.id, blocs.map { if (it.id == vise.id) it.copy(table = nouvelle) else it })
-            access.flushPendingEncrypt()
+            poser(item.id, blocs.map { if (it.id == vise.id) it.copy(table = nouvelle) else it })?.let { return it }
         }
         return HttpResponse.json(
             JSONObject()
@@ -762,17 +776,23 @@ class WebApi(context: Context) {
         val quarts = if (corps.optInt("sens", 1) < 0) -1 else 1
         val tournee = ImageStore.pivoter(app, reference, quarts)
             ?: return HttpResponse.erreur(500, "Rotation impossible : image illisible")
-        access.stageBlocks(item.id, blocs.map {
-            when {
-                it.id != vise.id -> it
-                voulue != null -> it.copy(table = it.table!!.modifierImage(voulue) { tournee })
-                else -> it.copy(image = tournee)
-            }
-        })
-        access.flushPendingEncrypt()
-        return HttpResponse.json(
-            JSONObject().put("ok", true).put("modifie", repo.find(item.id)?.updatedAt ?: 0L).toString()
-        )
+        // Tourner une grande photo prend du temps : comme pour l'ajout, la note est relue, et seul
+        // ce que la rotation change est reporté.
+        fun reporter(image: ImageRef) =
+            image.copy(width = tournee.width, height = tournee.height, version = tournee.version, mime = tournee.mime)
+        return synchronized(verrouEcritures) {
+            val frais = repo.find(item.id)?.let { access.blocksOf(it) }
+                ?: return HttpResponse.erreur(423, "Note verrouillée ou supprimée")
+            poser(item.id, frais.map {
+                when {
+                    it.id != vise.id -> it
+                    voulue != null -> it.copy(table = it.table?.modifierImage(voulue, ::reporter))
+                    else -> it.copy(image = it.image?.let(::reporter))
+                }
+            }) ?: HttpResponse.json(
+                JSONObject().put("ok", true).put("modifie", repo.find(item.id)?.updatedAt ?: 0L).toString()
+            )
+        }
     }
 
     /** Surligneur demandé : une teinte de la palette, ou `null`. */
@@ -855,8 +875,7 @@ class WebApi(context: Context) {
         }
 
         val nouvelle = table.copy(rows = lignes, cellSpans = portions)
-        access.stageBlocks(item.id, blocs.map { if (it.id == vise.id) it.copy(table = nouvelle) else it })
-        access.flushPendingEncrypt()
+        poser(item.id, blocs.map { if (it.id == vise.id) it.copy(table = nouvelle) else it })?.let { return it }
         return HttpResponse.json(
             JSONObject()
                 .put("ok", true)
@@ -876,8 +895,23 @@ class WebApi(context: Context) {
      * empêche un formulaire hébergé sur un autre site de déclencher une écriture depuis le
      * navigateur de quelqu'un du réseau. Un formulaire HTML ne sait poser que trois types de
      * contenu, et `application/json` n'en fait pas partie.
+     *
+     * Une seule écriture à la fois : le serveur a huit fils, et chacune relit la note, la modifie
+     * puis la réécrit. [longue] (images) prend elle-même le verrou, une fois l'image préparée.
+     *
+     * Et une réponse « ok » s'affiche « Enregistré » : elle ne part qu'une fois le fichier écrit.
+     * Sinon (téléphone plein), 507 avec le corps habituel : la modification est dans la mémoire du
+     * téléphone, et la date renvoyée évite à la page de se faire refuser son nouvel essai.
+     *
+     * [cumulable] : refaite, la demande ajouterait une seconde fois. Après un 507, la même demande
+     * reçoit donc la première réponse, sans rien refaire.
      */
-    private fun ecriture(requete: HttpRequest, action: (JSONObject) -> HttpResponse): HttpResponse {
+    private fun ecriture(
+        requete: HttpRequest,
+        longue: Boolean = false,
+        cumulable: Boolean = false,
+        action: (JSONObject) -> HttpResponse
+    ): HttpResponse {
         if (requete.method != "POST") return HttpResponse.erreur(405, "Méthode refusée")
         if (requete.header("Content-Type")?.startsWith("application/json") != true) {
             return HttpResponse.erreur(415, "Type de contenu refusé")
@@ -890,7 +924,88 @@ class WebApi(context: Context) {
         } catch (e: Exception) {
             return HttpResponse.erreur(400, "JSON illisible")
         }
-        return action(corps)
+        val demande = if (cumulable) empreinte(requete.path, corps) else null
+        val faite = demande?.let(::dejaFaite)
+        val reponse = faite ?: if (longue) action(corps) else synchronized(verrouEcritures) { action(corps) }
+        if (reponse.status != 200) return reponse
+        if (repo.ecrireMaintenant()) {
+            demande?.let(nonEcrites::remove)
+            return reponse
+        }
+        if (demande != null && faite == null) retenir(demande, corps, reponse)
+        return HttpResponse.json(
+            JSONObject(String(reponse.body, Charsets.UTF_8))
+                .put("erreur", "Le téléphone n'a plus de place : la modification n'est pas enregistrée dans son fichier")
+                .toString(),
+            507
+        )
+    }
+
+    private val verrouEcritures = Any()
+
+    /** Demande faite en mémoire seulement : sa réponse, l'élément visé et sa date d'alors. */
+    private class NonEcrite(val reponse: HttpResponse, val element: String, val modifie: Long?, val quand: Long)
+
+    private val nonEcrites = java.util.Collections.synchronizedMap(
+        object : LinkedHashMap<java.util.UUID, NonEcrite>() {
+            override fun removeEldestEntry(ancienne: Map.Entry<java.util.UUID, NonEcrite>) = size > NON_ECRITES_MAX
+        }
+    )
+
+    /** Ce que demande [corps], sans les identifiants de blocs, tirés à chaque essai. Rien n'en est lisible. */
+    private fun empreinte(chemin: String, corps: JSONObject): java.util.UUID {
+        val copie = JSONObject(corps.toString())
+        val blocs = copie.optJSONArray("blocs")
+        for (i in 0 until (blocs?.length() ?: 0)) blocs?.optJSONObject(i)?.remove("id")
+        return java.util.UUID.nameUUIDFromBytes("$chemin $copie".toByteArray())
+    }
+
+    private fun retenir(demande: java.util.UUID, corps: JSONObject, reponse: HttpResponse) {
+        val cree = JSONObject(String(reponse.body, Charsets.UTF_8)).optString("id")
+        val element = cree.ifEmpty { corps.optString("id") }
+        // Une création ne se confond plus avec la suivante dès qu'on a écrit dans la note créée.
+        val modifie = if (cree.isEmpty()) null else repo.find(cree)?.updatedAt
+        nonEcrites[demande] = NonEcrite(reponse, element, modifie, System.currentTimeMillis())
+    }
+
+    /** La réponse d'une même demande, faite il y a peu et toujours en place, ou `null`. */
+    private fun dejaFaite(demande: java.util.UUID): HttpResponse? {
+        val faite = nonEcrites[demande] ?: return null
+        val element = repo.find(faite.element)
+        val valable = element != null && !access.isLocked(element) &&
+            (faite.modifie == null || faite.modifie == element.updatedAt) &&
+            System.currentTimeMillis() - faite.quand in 0..NON_ECRITE_MS
+        return if (valable) faite.reponse else null
+    }
+
+    /**
+     * Écrit les blocs d'une note ; `null` si c'est fait, sinon le refus à renvoyer.
+     *
+     * Le coffre a pu se refermer depuis le contrôle, et sa clé avec lui : `stageBlocks` renonce
+     * alors en silence, et « ok » ferait croire à la page qu'elle peut oublier la saisie.
+     */
+    private fun poser(noteId: String, blocs: List<Block>): HttpResponse? {
+        val avant = repo.find(noteId)?.encrypted
+        val aChiffrer = access.stageBlocks(noteId, blocs)
+        access.flushPendingEncrypt()
+        val apres = repo.find(noteId) ?: return HttpResponse.erreur(404, "Note introuvable")
+        // Chiffrer deux fois le même texte ne donne jamais le même résultat : s'il n'a pas changé,
+        // rien n'a été écrit.
+        val ecrit = if (aChiffrer) apres.encrypted != avant else apres.lockOwnerId == null
+        return if (ecrit) null else HttpResponse.erreur(423, "Note verrouillée")
+    }
+
+    /**
+     * Dernière écriture de chaque page ouverte : note, date d'où elle partait, date obtenue, et
+     * rang de cette écriture dans la page (−1 : page d'avant, qui ne l'envoie pas).
+     *
+     * Une réponse peut se perdre en route après l'écriture (Wi-Fi qui décroche) : la page repart
+     * alors de l'ancienne date, et son propre texte passerait pour une modification du téléphone.
+     */
+    private data class EcritureDePage(val note: String, val base: Long, val modifie: Long, val revision: Long)
+
+    private val ecrituresDesPages = object : LinkedHashMap<String, EcritureDePage>() {
+        override fun removeEldestEntry(ancienne: Map.Entry<String, EcritureDePage>) = size > PAGES_MAX
     }
 
     private fun ecrireNote(requete: HttpRequest): HttpResponse = ecriture(requete) { corps ->
@@ -904,8 +1019,16 @@ class WebApi(context: Context) {
         // avait à l'ouverture. Si elle ne correspond plus, c'est que le téléphone a écrit entre
         // temps — et écraser silencieusement le travail de l'autre côté est exactement ce qu'un
         // pont ne doit jamais faire.
+        // « Autre date », et non « plus récente » : la synchronisation peut poser une version plus
+        // ancienne, choisie sur le PC.
         val base = corps.optLong("base", 0L)
-        if (base > 0L && item.updatedAt > base) {
+        val page = corps.optString("page").take(64)
+        val revision = corps.optLong("revision", -1L)
+        val derniere = ecrituresDesPages[page]?.takeIf { it.note == item.id }
+        val dejaRecue = derniere != null && derniere.base == base && derniere.modifie == item.updatedAt
+        // Abandonnée par la page, puis arrivée après la suivante : elle remettrait l'ancien texte.
+        val depassee = derniere != null && revision in 0 until derniere.revision
+        if (depassee || (base > 0L && item.updatedAt != base && !dejaRecue)) {
             return@ecriture HttpResponse.erreur(
                 409,
                 "Cette note a été modifiée sur le téléphone : rechargez-la avant d'enregistrer"
@@ -932,19 +1055,14 @@ class WebApi(context: Context) {
 
         // Le pont n'attend pas : contrairement à l'éditeur du téléphone, qui regroupe les
         // frappes, une requête d'enregistrement est déjà un geste délibéré.
-        access.stageBlocks(item.id, blocs)
-        access.flushPendingEncrypt()
+        poser(item.id, blocs)?.let { return@ecriture it }
 
         val titre = corps.optString("titre").takeIf { corps.has("titre") }
         if (titre != null) repo.updateItem(item.id) { it.copy(title = nettoyerTitre(titre)) }
 
-        val apres = repo.find(item.id)
-        HttpResponse.json(
-            JSONObject()
-                .put("ok", true)
-                .put("modifie", apres?.updatedAt ?: 0L)
-                .toString()
-        )
+        val modifie = repo.find(item.id)?.updatedAt ?: 0L
+        if (page.isNotEmpty()) ecrituresDesPages[page] = EcritureDePage(item.id, base, modifie, revision)
+        HttpResponse.json(JSONObject().put("ok", true).put("modifie", modifie).toString())
     }
 
     private fun creer(corps: JSONObject): HttpResponse {
@@ -970,8 +1088,32 @@ class WebApi(context: Context) {
                 return HttpResponse.erreur(400, "Contenu illisible")
             }
         } else emptyList()
-        val maintenant = System.currentTimeMillis()
         val owner = parent?.lockOwnerId
+        // Dans un dossier protégé, le contenu naît chiffré : jamais un passage en clair sur le
+        // disque, même bref. Sans clé (coffre refermé à l'instant), rien ne naît.
+        val key = owner?.let {
+            access.keyOf(it) ?: return HttpResponse.erreur(423, "Dossier verrouillé : ouvrez-le sur le téléphone")
+        }
+        // Copie d'une note (deux écrans l'ont modifiée) : elle garde ses images de cellule. Jamais
+        // depuis un coffre vers l'extérieur.
+        val source = corps.optString("copieDe").takeIf { it.isNotEmpty() }?.let(repo::find)
+            ?.takeIf { it.lockOwnerId == null || it.lockOwnerId == owner }
+        val maintenant = System.currentTimeMillis()
+        val blocs = when {
+            dossier -> emptyList()
+            // Une note neuve n'a encore aucune image : une référence reçue ne désigne rien.
+            initiaux.isNotEmpty() -> imagesDeCellulesConnues(
+                initiaux,
+                source?.let { access.blocksOf(it) }.orEmpty(),
+                source?.let { retirees(it.id) }.orEmpty()
+            )
+            else -> listOf(Block(type = BlockType.TEXT, text = ""))
+        }.let { repris ->
+            if (source == null) repris
+            else avecImagesCopiees(repris) ?: return HttpResponse.erreur(
+                507, "Le téléphone n'a plus de place pour les images de cette note : elle n'est pas copiée"
+            )
+        }
         var item = Item(
             parentId = parentId,
             type = if (dossier) ItemType.FOLDER else ItemType.NOTE,
@@ -980,22 +1122,42 @@ class WebApi(context: Context) {
             createdAt = maintenant,
             updatedAt = maintenant,
             lockOwnerId = owner,
-            blocks = when {
-                dossier -> emptyList()
-                // Une note neuve n'a encore aucune image : une référence reçue ne désigne rien.
-                initiaux.isNotEmpty() -> imagesDeCellulesConnues(initiaux, emptyList())
-                else -> listOf(Block(type = BlockType.TEXT, text = ""))
-            }
+            blocks = blocs,
+            imageIds = idsDesImages(blocs)
         )
-        // Dans un dossier protégé, le contenu naît chiffré : jamais un passage en clair sur le
-        // disque, même bref.
-        val key = owner?.let { access.keyOf(it) }
         if (key != null && !dossier) {
             access.cache(item.id, item.blocks)
             item = item.copy(blocks = emptyList(), encrypted = access.encodeBlocks(key, item.blocks))
         }
         repo.upsert(item)
         return HttpResponse.json(JSONObject().put("id", item.id).toString())
+    }
+
+    /**
+     * Les mêmes blocs, chaque image dans son propre fichier (`ImageStore.dupliquer`) : deux notes
+     * sur un même fichier, et tourner la photo de l'une tournerait celle de l'autre. `null` si la
+     * place manque ; une image qui n'a déjà plus de fichier lisible garde sa référence.
+     */
+    internal fun avecImagesCopiees(
+        blocs: List<Block>,
+        copier: (ImageRef) -> ImageRef? = { ImageStore.dupliquer(app, it) }
+    ): List<Block>? {
+        val copies = mutableListOf<String>()
+        var place = true
+        fun copie(image: ImageRef): ImageRef {
+            val neuve = if (place) copier(image) else null
+            if (neuve != null) copies += neuve.id
+            else if (place && ImageStore.lire(app, image) != null) place = false
+            return neuve ?: image
+        }
+        val neufs = blocs.map { bloc ->
+            bloc.copy(
+                image = bloc.image?.let(::copie),
+                table = bloc.table?.let { t -> t.copy(cellImages = t.cellImages.mapValues { (_, images) -> images.map(::copie) }) }
+            )
+        }
+        if (!place) ImageStore.effacer(app, copies)
+        return if (place) neufs else null
     }
 
     /**
@@ -1079,8 +1241,7 @@ class WebApi(context: Context) {
         } catch (e: IllegalArgumentException) {
             return HttpResponse.erreur(413, e.message.orEmpty())
         }
-        access.stageBlocks(item.id, tous)
-        access.flushPendingEncrypt()
+        poser(item.id, tous)?.let { return it }
         return HttpResponse.json(
             JSONObject()
                 .put("ok", true)
@@ -1119,8 +1280,7 @@ class WebApi(context: Context) {
             } catch (e: IllegalArgumentException) {
                 return HttpResponse.erreur(413, e.message.orEmpty())
             }
-            access.stageBlocks(item.id, nouveaux)
-            access.flushPendingEncrypt()
+            poser(item.id, nouveaux)?.let { return it }
         }
         return HttpResponse.json(
             JSONObject()
@@ -1256,7 +1416,7 @@ class WebApi(context: Context) {
         retirees: Map<String, ImageRef> = emptyMap()
     ): List<Block> {
         if (recus.none { it.table?.cellImages?.isNotEmpty() == true }) return recus
-        val connues = retirees.filterKeys { ImageStore.fichier(app, it).exists() } +
+        val connues = retirees.filterKeys { ImageStore.existe(app, it) } +
             actuels.flatMap { it.images }.associateBy { it.id }
         return recus.map { bloc ->
             val table = bloc.table ?: return@map bloc
@@ -1334,6 +1494,11 @@ class WebApi(context: Context) {
         const val IMAGES_PAR_CELLULE_MAX = 50
         /** Images de cellule retirées par la page dont on garde la référence, par note. */
         const val RETIREES_MAX = 200
+        /** Pages dont on garde la dernière écriture. */
+        const val PAGES_MAX = 32
+        /** Demandes faites en mémoire seulement qu'on sait reconnaître, et pendant combien de temps. */
+        const val NON_ECRITES_MAX = 20
+        const val NON_ECRITE_MS = 10 * 60_000L
         /** Largeur d'image la plus petite qu'accepte le navigateur, en pixels CSS. */
         const val LARGEUR_PC_MIN = 48
 

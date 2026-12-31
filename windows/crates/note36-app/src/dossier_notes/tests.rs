@@ -470,3 +470,123 @@ fn version_normale_sans_portable_dossier_interface_inchange() {
         Some(PathBuf::from(r"C:\inventé\36Note"))
     );
 }
+
+// ---- Notes illisibles, copie de secours ----
+
+/// Ce que la fenêtre montre après quelques images ; `clic` : libellé du bouton cliqué ensuite.
+fn montrer(
+    dossier: &mut DossierNotes,
+    magasin: Option<&Arc<Magasin>>,
+    clic: Option<&str>,
+) -> (String, Demandes) {
+    let ctx = egui::Context::default();
+    let theme = Prereglage::Sombre.theme(Mode::Complete);
+    let mut demandes = Demandes::default();
+    let mut image = |evenements: Vec<egui::Event>| {
+        let entree = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1000.0, 700.0),
+            )),
+            events: evenements,
+            ..egui::RawInput::default()
+        };
+        let rendu = ctx.run(entree, |ctx| {
+            let d = dossier.afficher(ctx, &theme, magasin, (false, false));
+            demandes.fermer |= d.fermer;
+        });
+        rendu
+            .shapes
+            .iter()
+            .filter_map(|forme| match &forme.shape {
+                egui::Shape::Text(t) => Some((t.galley.text().to_owned(), t.visual_bounding_rect().center())),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    for _ in 0..3 {
+        image(Vec::new());
+    }
+    let formes = image(Vec::new());
+    let textes: Vec<&str> = formes.iter().map(|(t, _)| t.as_str()).collect();
+    let textes = textes.join("\n");
+    if let Some(libelle) = clic {
+        let centre = formes
+            .iter()
+            .find(|(t, _)| t == libelle)
+            .unwrap_or_else(|| panic!("pas de bouton « {libelle} » : {textes}"))
+            .1;
+        let appui = |pressed| egui::Event::PointerButton {
+            pos: centre,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        image(vec![egui::Event::PointerMoved(centre)]);
+        image(vec![appui(true)]);
+        image(vec![appui(false)]);
+    }
+    (textes, demandes)
+}
+
+/// Notes et copie de secours illisibles : 36Note s'ouvrait sans vos notes et sans un mot, avec
+/// une zone de texte reliée à rien.
+#[test]
+fn notes_illisibles_expliquees_au_lancement() {
+    let banc = Banc::nouveau("illisibles");
+    fs::create_dir_all(banc.defaut()).unwrap();
+    for nom in ["36note.json", "36note.json.bak"] {
+        fs::write(banc.defaut().join(nom), "{").unwrap();
+    }
+    let suite = Suite::default();
+    let mut dossier = DossierNotes::new(banc.demarrage(Origine::ParDefaut), suite.clone());
+    assert!(
+        dossier
+            .ouvrir_magasin(Some(Emplacement::dans(banc.defaut())))
+            .is_none()
+    );
+    let (textes, _) = montrer(&mut dossier, None, None);
+    assert!(
+        textes.contains("Vos notes n’ont pas pu être ouvertes"),
+        "aucune explication : « {textes} »"
+    );
+    assert!(
+        textes.contains("Quitter") && !textes.contains("Continuer"),
+        "{textes}"
+    );
+    let (_, demandes) = montrer(&mut dossier, None, Some("Réessayer"));
+    assert!(demandes.fermer && suite.fin().relancer);
+}
+
+/// Notes reprises de la copie de secours : dit, avec l'endroit où le fichier abîmé est gardé.
+#[test]
+fn copie_de_secours_annoncee() {
+    let banc = Banc::nouveau("secours");
+    fs::create_dir_all(banc.defaut()).unwrap();
+    fs::write(banc.defaut().join("36note.json"), "{").unwrap();
+    fs::write(banc.defaut().join("36note.json.bak"), r#"{"items":[]}"#).unwrap();
+    let mut dossier = DossierNotes::new(banc.demarrage(Origine::ParDefaut), Suite::default());
+    let magasin = Arc::new(
+        dossier
+            .ouvrir_magasin(Some(Emplacement::dans(banc.defaut())))
+            .expect("la copie de secours est lisible"),
+    );
+    let (textes, _) = montrer(&mut dossier, Some(&magasin), None);
+    assert!(
+        textes.contains("copie de secours"),
+        "aucune annonce : « {textes} »"
+    );
+    assert!(textes.contains("36note.json.illisible-"), "{textes}");
+    let (_, demandes) = montrer(&mut dossier, Some(&magasin), Some("Continuer"));
+    assert!(!demandes.fermer);
+    let (textes, _) = montrer(&mut dossier, Some(&magasin), None);
+    assert_eq!(textes, "", "une seule fois");
+}
+
+/// L'Explorateur est lancé par son chemin complet, comme `reg.exe` : jamais un programme du même
+/// nom posé à côté de 36Note.
+#[test]
+fn explorateur_par_son_chemin_complet() {
+    let source = include_str!("../dossier_notes.rs");
+    assert!(!source.contains("Command::new(\"explorer"));
+}

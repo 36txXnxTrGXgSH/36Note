@@ -143,7 +143,12 @@ fn fichier_illisible_valeurs_par_defaut_et_copie() {
     fs::write(e.config(), b"{\"version\":1,\"ongletsOuverts\":[\"n1\"").unwrap();
 
     let lu = magasin.lire_fichier::<Config>().unwrap();
-    assert_eq!(lu.valeur, Config::default());
+    // Sauf la durée de la corbeille : la plus longue, faute de connaître celle choisie.
+    let attendue = Config {
+        corbeille_jours: CORBEILLE_JOURS_MAX,
+        ..Config::default()
+    };
+    assert_eq!(lu.valeur, attendue);
     let avertissement = lu.avertissement.expect("avertissement attendu");
     assert_eq!(avertissement.fichier, e.config());
     assert_eq!(

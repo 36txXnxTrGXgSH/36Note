@@ -17,9 +17,11 @@ use std::time::{Duration, SystemTime};
 use sha2::{Digest, Sha256};
 
 use super::ErreurMagasin;
-use super::donnees::{Chargement, charger_brut, decoder, encoder};
+use super::donnees::{Chargement, Enveloppe, charger_brut, decoder, decoder_document, encoder};
 use super::emplacement::Emplacement;
-use super::fichiers::{Secours, ecrire_atomique_avec_secours, lire_avec_reprises};
+use super::fichiers::{
+    Secours, date_fiable, ecrire_atomique, ecrire_atomique_avec_secours, lire_avec_reprises,
+};
 use super::surveillance::{Changement, EcrituresConnues};
 use super::verrou::{Garde, Verrou};
 use crate::modele::Item;
@@ -135,6 +137,7 @@ fn remettre(magasin: &Magasin, suite: Option<Box<dyn SuiteTransaction>>) {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Empreinte {
     taille: u64,
+    /// `None` : inconnue, ou trop fraîche pour s'y fier ([`date_fiable`]).
     date: Option<SystemTime>,
     sha256: [u8; 32],
 }
@@ -148,18 +151,27 @@ impl Empreinte {
                 .is_ok_and(|m| m.len() == self.taille && m.modified().ok() == self.date)
     }
 
-    fn de(octets: &[u8], chemin: &Path) -> Self {
+    /// `date` : relevée **avant** la lecture ([`date_de`]). Prise après, ce pourrait être celle
+    /// d'une écriture arrivée entre-temps, dont le contenu ne serait alors jamais lu.
+    fn de(octets: &[u8], date: Option<SystemTime>) -> Self {
         Self {
             taille: octets.len() as u64,
-            date: std::fs::metadata(chemin).and_then(|m| m.modified()).ok(),
+            date,
             sha256: Sha256::digest(octets).into(),
         }
     }
 }
 
+/// Date du fichier, si elle est fiable.
+fn date_de(chemin: &Path) -> Option<SystemTime> {
+    std::fs::metadata(chemin).ok().and_then(|m| date_fiable(&m))
+}
+
 /// Dernier état connu du fichier de données.
 #[derive(Debug, Clone)]
 struct Instantane {
+    /// Racine du fichier lu, hors notes : réécrite telle quelle.
+    enveloppe: Enveloppe,
     /// `None` : fichier absent.
     empreinte: Option<Empreinte>,
     items: Arc<Vec<Item>>,
@@ -179,6 +191,8 @@ pub struct Magasin {
     verrou: Verrou,
     /// Abonnés aux alertes du magasin (lecture depuis la copie de secours).
     abonnes: Mutex<Vec<Sender<Changement>>>,
+    /// Dernier chargement passé par la copie de secours, tant que l'utilisateur ne le sait pas.
+    reprise: Mutex<Option<Chargement>>,
     /// Lectures complètes du fichier de données par `lire` (tests).
     relectures: AtomicUsize,
 }
@@ -194,6 +208,7 @@ impl Magasin {
             ecritures: EcrituresConnues::default(),
             verrou: Verrou::default(),
             abonnes: Mutex::new(Vec::new()),
+            reprise: Mutex::new(None),
             relectures: AtomicUsize::new(0),
         };
         let chargement = {
@@ -240,22 +255,24 @@ impl Magasin {
             return Ok(instantane.items);
         }
         self.relectures.fetch_add(1, Ordering::Relaxed);
+        let date = date_de(&chemin);
         let octets = match lire_avec_reprises(&chemin) {
             Ok(octets) => Some(octets),
             Err(e) if e.kind() == io::ErrorKind::NotFound => None,
             Err(e) => return Err(ErreurMagasin::io("lire", &chemin, e)),
         };
-        let empreinte = octets.as_deref().map(|o| Empreinte::de(o, &chemin));
+        let empreinte = octets.as_deref().map(|o| Empreinte::de(o, date));
         if let Some(instantane) = self.instantane()
             && instantane.empreinte == empreinte
         {
             return Ok(instantane.items);
         }
         if let Some(octets) = &octets
-            && let Ok(items) = decoder(octets)
+            && let Ok((items, enveloppe)) = decoder_document(octets)
         {
             let items = Arc::new(items);
             self.memoriser(Instantane {
+                enveloppe,
                 empreinte,
                 items: Arc::clone(&items),
                 principal_sain: true,
@@ -290,7 +307,7 @@ impl Magasin {
         let avant = self.relire_sous_verrou()?;
         let mut base = (*avant.items).clone();
         let resultat = modification(&mut base)?;
-        let octets = encoder(&base)?;
+        let octets = encoder(&base, &avant.enveloppe)?;
         // D-041 : l'écriture qui doit accompagner celle-ci (journal de l'IA), sous le même
         // verrou et avant elle ; si elle échoue, rien n'est écrit.
         self.suite_en_avance(&avant.items, &base, None)?;
@@ -309,13 +326,39 @@ impl Magasin {
         );
         fin.conclure(ecrit.is_ok());
         ecrit?;
-        let empreinte = Empreinte::de(&octets, &self.emplacement.donnees());
+        let empreinte = Empreinte::de(&octets, date_de(&self.emplacement.donnees()));
         self.memoriser(Instantane {
+            enveloppe: avant.enveloppe,
             empreinte: Some(empreinte),
             items: Arc::new(base),
             principal_sain: true,
         });
         Ok(resultat)
+    }
+
+    /// Remplace la copie de secours par le fichier actuel (s'il se décode) quand l'un de ses
+    /// éléments répond à `condition` : elle garderait sinon jusqu'à l'écriture suivante le texte
+    /// en clair d'une note qui vient d'être protégée.
+    pub(crate) fn rafraichir_secours_si(
+        &self,
+        condition: &dyn Fn(&Item) -> bool,
+    ) -> Result<(), ErreurMagasin> {
+        let _garde = self.verrouiller()?;
+        let secours = self.emplacement.secours();
+        let ancien = match lire_avec_reprises(&secours) {
+            Ok(octets) => octets,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(ErreurMagasin::io("lire", &secours, e)),
+        };
+        if !decoder(&ancien).is_ok_and(|items| items.iter().any(condition)) {
+            return Ok(());
+        }
+        let donnees = self.emplacement.donnees();
+        let actuel = lire_avec_reprises(&donnees).map_err(|e| ErreurMagasin::io("lire", &donnees, e))?;
+        if decoder(&actuel).is_ok() {
+            ecrire_atomique(&secours, &actuel)?;
+        }
+        Ok(())
     }
 
     /// Une suite de transaction ([`avec_suite`]) est-elle installée pour ce magasin sur ce fil ?
@@ -362,12 +405,13 @@ impl Magasin {
     /// Sous verrou : l'instantané à jour du fichier.
     fn relire_sous_verrou(&self) -> Result<Instantane, ErreurMagasin> {
         let chemin = self.emplacement.donnees();
+        let date = date_de(&chemin);
         let octets = match lire_avec_reprises(&chemin) {
             Ok(octets) => Some(octets),
             Err(e) if e.kind() == io::ErrorKind::NotFound => None,
             Err(e) => return Err(ErreurMagasin::io("lire", &chemin, e)),
         };
-        let empreinte = octets.as_deref().map(|o| Empreinte::de(o, &chemin));
+        let empreinte = octets.as_deref().map(|o| Empreinte::de(o, date));
         if let Some(instantane) = self.instantane()
             && instantane.empreinte == empreinte
         {
@@ -380,19 +424,36 @@ impl Magasin {
 
     /// Chargement complet (avec secours), mémorisé. À appeler sous verrou.
     fn charger_et_memoriser(&self) -> Result<Chargement, ErreurMagasin> {
+        let date = date_de(&self.emplacement.donnees());
         let brute = charger_brut(&self.emplacement)?;
-        let chemin = self.emplacement.donnees();
-        let empreinte = brute
-            .octets_principal
-            .as_deref()
-            .map(|o| Empreinte::de(o, &chemin));
+        let empreinte = brute.octets_principal.as_deref().map(|o| Empreinte::de(o, date));
         let principal_sain = brute.lecture.chargement == Chargement::Principal;
         self.memoriser(Instantane {
+            enveloppe: brute.enveloppe,
             empreinte,
             items: Arc::new(brute.lecture.items),
             principal_sain,
         });
+        if matches!(brute.lecture.chargement, Chargement::DepuisSecours { .. }) {
+            *self.reprise.lock().unwrap_or_else(PoisonError::into_inner) =
+                Some(brute.lecture.chargement.clone());
+        }
         Ok(brute.lecture.chargement)
+    }
+
+    /// Les données viennent de la copie de secours (à l'ouverture ou lors d'une relecture) et
+    /// [`Self::noter_reprise_signalee`] n'a pas été appelée depuis : l'utilisateur ne sait pas
+    /// encore que ses dernières modifications peuvent manquer.
+    pub fn reprise_du_secours(&self) -> Option<Chargement> {
+        self.reprise
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// L'utilisateur a été prévenu de la reprise depuis la copie de secours.
+    pub fn noter_reprise_signalee(&self) {
+        *self.reprise.lock().unwrap_or_else(PoisonError::into_inner) = None;
     }
 
     /// Rechargement en cours d'usage (`lire`, `modifier`) : un passage par la copie de secours

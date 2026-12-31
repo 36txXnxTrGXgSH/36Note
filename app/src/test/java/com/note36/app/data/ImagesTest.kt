@@ -3,6 +3,7 @@ package com.note36.app.data
 import androidx.test.core.app.ApplicationProvider
 import com.note36.app.Note36App
 import com.note36.app.data.exchange.Exporter
+import com.note36.app.data.exchange.ImagesRecues
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -97,14 +98,17 @@ class ImagesTest {
             imageIds = listOf(reference.id)
         )
 
-        val fichier = Exporter.toNote36(listOf(note), Exporter.imagesPour(app, listOf(note)))
+        val fichier = Exporter.toNote36(listOf(note), Exporter.imagesPour(app, listOf(note)).toMap())
         assertTrue("La sauvegarde doit contenir le fichier de l'image", fichier.contains(reference.id))
 
         // Le téléphone est « réinitialisé » : plus aucune image sur le disque.
         ImageStore.toutEffacer(app)
         assertNull(ImageStore.lireChiffre(app, reference.id))
 
-        assertEquals(1, Exporter.installerImages(app, fichier))
+        assertEquals(
+            ImagesRecues.Posees(nouvelles = listOf(reference.id), toutes = true),
+            ImagesRecues { fichier.reader() }.poser(app, setOf(reference.id))
+        )
         assertEquals(
             "contenu-de-la-photo",
             ImageStore.lire(app, reference)?.toString(Charsets.UTF_8)
@@ -142,7 +146,7 @@ class ImagesTest {
         assertNull(app.access.blocksOf(app.repository.find(note.id)!!))
 
         val tout = app.repository.items.value
-        val fichier = Exporter.toNote36(tout, Exporter.imagesPour(app, tout))
+        val fichier = Exporter.toNote36(tout, Exporter.imagesPour(app, tout).toMap())
 
         assertTrue("L'image du coffre doit être dans la sauvegarde", fichier.contains(reference.id))
         assertFalse(
@@ -172,7 +176,7 @@ class ImagesTest {
             blocks = listOf(Block(id = "b", type = BlockType.IMAGE, image = reference)),
             imageIds = listOf(reference.id)
         )
-        val fichier = Exporter.toNote36(listOf(note), Exporter.imagesPour(app, listOf(note)))
+        val fichier = Exporter.toNote36(listOf(note), Exporter.imagesPour(app, listOf(note)).toMap())
         val relus = Exporter.parseNote36(fichier, targetParentId = null)
 
         assertEquals(

@@ -70,7 +70,9 @@ note36-installeur (binaire 36note-installeur, publié 36Note-Setup-<version>.exe
   (UTC, jamais deux copies identiques) puis lecture de `36note.json.bak`
   (`Chargement::DepuisSecours`) ; les deux illisibles → `DonneesIllisibles`. Supprime les
   temporaires `<nom>-<uuid>.tmp` de plus d'une heure.
-- `enregistrer` : JSON compact sans BOM, `exportedAt` = maintenant, `images` = {} ; copie de
+- `enregistrer` : JSON compact sans BOM, `exportedAt` = maintenant, `images` = {}. `modifier`
+  réécrit `version` et les champs inconnus de la racine tels que lus (`donnees::Enveloppe`) : une
+  copie plus ancienne n'efface pas ce qu'une version plus récente y a mis. Copie de
   l'actuel vers `.bak` **seulement s'il se décode** en `Note36Document` — pas seulement du JSON
   bien formé, `{"items":5}` ne passe pas (FR-096) ; sinon il est gardé à part et la bonne copie
   de secours n'est pas écrasée.
@@ -97,9 +99,13 @@ note36-installeur (binaire 36note-installeur, publié 36Note-Setup-<version>.exe
   depuis le fil qui tient déjà le verrou du même magasin échoue **aussitôt** en `Occupe`.
 - `lire() -> Result<Arc<Vec<Item>>>` : instantané sans verrou ; si taille et date du fichier
   sont celles de l'instantané, rien n'est relu ni haché (chaque écriture renomme le fichier, ce
-  qui change sa date). `modifier`, lui, relit et hache toujours sous verrou.
+  qui change sa date). Date ronde de moins de 3 s (clé USB : FAT va de 2 s en 2 s) : relu, deux
+  écritures pourraient porter la même (`fichiers::date_fiable`, aussi pour la surveillance).
+  `modifier`, lui, relit et hache toujours sous verrou.
 - Passage par la copie de secours pendant `lire` ou `modifier` : alerte
-  `Changement::DonneesDepuisSecours` envoyée aux surveillances du magasin (jamais silencieux).
+  `Changement::DonneesDepuisSecours` envoyée aux surveillances du magasin (jamais silencieux), et
+  retenue par `Magasin::reprise_du_secours` (l'ouverture comprise) jusqu'à
+  `noter_reprise_signalee` : l'application l'annonce, la synchronisation de fond attend.
 - **Un seul verrou pour tout le dossier** : `meta-pc.json`, `config.json`, `corbeille.json`,
   `ia-journal.jsonl` s'écrivent sous `Magasin::verrouiller()` (garde relâchée à sa
   destruction), avec `ecrire_atomique`. Un verrou commun évite tout interblocage entre fichiers.
@@ -109,7 +115,9 @@ note36-installeur (binaire 36note-installeur, publié 36Note-Setup-<version>.exe
   `Lu { valeur, avertissement }` et `Magasin::modifier_fichier(|t: &mut T| …)` → `(R,
   Option<Avertissement>)`, sous le verrou commun ; écrits en JSON indenté, atomiquement. Absent →
   valeurs par défaut ; illisible → valeurs par défaut, copie `<nom>.illisible-<horodatage>`,
-  `Avertissement` rendu à l'appelant (à afficher).
+  `Avertissement` rendu à l'appelant (à afficher). `Magasin::lire_fichier_sans_attendre::<T>()` :
+  lecture pour l'écran, sans le verrou (il peut être tenu plusieurs secondes) ni réparation ;
+  `None` si le fichier ne se lit pas, l'écran garde ce qu'il montre.
 - `MetaPc` (`meta-pc.json`) : `version` (1), `pagesMeres` (id page → id page mère),
   `ordreSections` (id portefeuille → ids), `ordrePages` (id section → ids) ; `nettoyer(&items)`
   retire ce qui cite un élément disparu (une liste vidée disparaît) ; une base **vide** est
@@ -134,7 +142,9 @@ note36-installeur (binaire 36note-installeur, publié 36Note-Setup-<version>.exe
 - Nos écritures : le magasin note le SHA-256 du contenu **avant** d'écrire
   (`Magasin::noter_ecriture`, appelé par `modifier` et `modifier_fichier`) ; un fichier dont le
   contenu est l'une des **16 dernières** empreintes notées n'est pas signalé (pendant l'écriture
-  B, le fichier contient encore A, qui doit rester reconnu). **Les futurs modules qui écrivent sous
+  B, le fichier contient encore A, qui doit rester reconnu). Une fois B vu sur le disque, A est
+  oublié : s'il revient, c'est un autre programme qui a défait notre changement, à signaler.
+  **Les futurs modules qui écrivent sous
   `verrouiller()` (corbeille, journal de l'IA) doivent appeler `noter_ecriture`**, ou passer
   par `FichierJson` (`const CHANGEMENT`).
 - Repli : notification impossible ou en panne → scrutation toutes les secondes
@@ -256,6 +266,11 @@ note36-installeur (binaire 36note-installeur, publié 36Note-Setup-<version>.exe
 - Lancement avec une `Alerte` : fenêtre « Dossier des notes introuvable » (Réessayer =
   redémarrage, Choisir le dossier…, Continuer avec le dossier par défaut, Quitter) ; un autre
   36Note en plein changement (exclusivité tenue) : rien n'est ouvert, fenêtre qui le dit.
+- Notes impossibles à ouvrir : fenêtre `Avis::Illisible` (raison, Réessayer = redémarrage, Quitter),
+  sans « Continuer » : rien de ce qui serait tapé ne serait gardé. Notes reprises de la copie de
+  secours, au lancement ou lors d'une relecture : `Avis::Secours` (fichier abîmé gardé, dernières
+  modifications peut-être perdues). Dès l'annonce, `synchro::fond::oublier_les_accords` ; à
+  « Continuer », `noter_reprise_signalee`.
 
 ### `note36-app::portable` — version portable en un seul `.exe` (FR-131, D-056)
 - Fonction de compilation `portable` de `note36-app` (`portable::ACTIF`), jamais déduite du nom
@@ -366,7 +381,7 @@ note36-installeur (binaire 36note-installeur, publié 36Note-Setup-<version>.exe
   réveille l'interface ; un thème changé par l'autre fenêtre s'applique en moins d'une
   seconde (indépendant de la surveillance générale FR-009).
 - L'application ouvre le `Magasin` au lancement (thèmes, puis le reste des données) ; sans
-  magasin (dossier introuvable ou données illisibles), thème Sombre.
+  magasin (dossier introuvable ou données illisibles, dites par une fenêtre), thème Sombre.
 
 ### `note36-app::nouveautes` — Nouveautés de la version (FR-023) — référence Android : `data/Changelog.kt`, `ui/common/NouveautesDialog.kt`
 - `NOUVEAUTES` : entrées `{version, date, lignes: [{genre, texte}]}`, la plus récente en tête ;
@@ -518,7 +533,8 @@ note36-installeur (binaire 36note-installeur, publié 36Note-Setup-<version>.exe
   le garde pour la vue complète de M3) + croix peinte (masqué pour cette note jusqu'à la fermeture de
   l'application).
 - Lignes atomiques : le curseur les **saute** (`Edition::aller` / `hors_atomique`, dans le sens
-  du déplacement), une suppression de plage les garde (`Document::supprimer`). Bloc inconnu :
+  du déplacement), une suppression de plage les garde (`Document::supprimer`) ; effacer une
+  sélection qui les prend les retire (FR-147, voir plus bas). Bloc inconnu :
   « [Contenu d'une version plus récente de 36Note] ». Image : `Redaction::afficher_note(ui,
   theme, Some(Note { id, images, proprietaire, dossier }))` (appelé par `onglets::session`) la
   peint par `Images::afficher` (FR-037) sur un nombre entier de rangées de 22 px (taille de
@@ -526,8 +542,10 @@ note36-installeur (binaire 36note-installeur, publié 36Note-Setup-<version>.exe
 - Copier / couper (FR-038, défaut de FR-032) : `Edition::copie` rend le texte, un tableau
   entièrement sélectionné en **TSV** (rangées par `\n`, cellules par tabulation), les images ;
   une image sélectionnée seule est copiée **comme image** (`lire_et_decoder` puis
-  `Context::copy_image`). **Couper est refusé** dès que la sélection traverse une ligne atomique
-  (elle ne se supprime pas ici : la couper la dupliquerait au collage).
+  `Context::copy_image`). **Couper** ne retire une ligne atomique que si elle se recolle telle
+  quelle (`selection_recollable`) : une image seule et, en vue complète, un tableau seul sans image
+  dans ses cellules. Sinon rien n'est retiré et un avis le dit quelques secondes ; en vue complète
+  la sélection est quand même copiée.
 
 - **Barre de mise en forme (FR-034)** — `barre.rs`, appelé par `barre_outils_rapide` dans le
   panneau de 28 px : menus Fichier / Modifier / Affichage grisés (« Bientôt disponible »,
@@ -576,7 +594,8 @@ note36-installeur (binaire 36note-installeur, publié 36Note-Setup-<version>.exe
   la barre d'état FR-040). Ctrl+Z, Ctrl+Y, Ctrl+Maj+Z ; `barre::Action::Annuler / Retablir` et
   `EtatBarre::annuler / retablir` pour le menu Modifier (FR-035). Onglet fermé : `Drop` de
   `Redaction` range l'historique dans le contexte egui sous l'id de la note ; rouverte pendant
-  la session avec le même texte, la note le reprend. Mémoire : un instantané = copie des blocs
+  la session avec le même texte, la note le reprend. Note protégée : rien n'est rangé, son texte
+  ne survit pas à l'onglet. Mémoire : un instantané = copie des blocs
   (~0,2 Mo pour 5 000 lignes, 120 au plus).
 
 - **Édition et zoom (FR-035, partie D-030)** — titre (ligne 0, `Item.title`) en gras à l'écran
@@ -609,8 +628,10 @@ note36-installeur (binaire 36note-installeur, publié 36Note-Setup-<version>.exe
   bord, et l'accent de « É » était rogné en Consolas). Saisie : clic → `TextEdit` multiligne
   sans touche de saut de ligne (`return_key(None)`, le texte s'y replie comme dans la cellule ;
   les sauts de ligne d'un texte collé y deviennent des espaces, comme dans l'ancien champ d'une
-  ligne) posé sur la cellule (`CelluleEnCours`), recopié par `definir_cellule` (portions recalées,
-  aussi à l'affichage) ; Tab / Maj+Tab / Entrée / ↑ / ↓ / Échap selon `tableau::suivante` (Tab sur la
+  ligne ; ceux que la cellule portait déjà restent) posé sur la cellule (`CelluleEnCours`), recopié
+  par `definir_cellule` (portions recalées, aussi à l'affichage) ; son identifiant egui est propre à
+  la zone et au tableau (`id_cellule`), et egui oublie son état dès que la saisie change de
+  cellule : ni curseur ni annulation ne passent d'une note à l'autre ; Tab / Maj+Tab / Entrée / ↑ / ↓ / Échap selon `tableau::suivante` (Tab sur la
   dernière : nouvelle ligne ; Échap ou ↓ en bas : sortie sous le tableau). Menu contextuel :
   lignes, colonnes, tri (`TableData`), chacune une étape d'annulation ; bornes 5 000 × 100
   (entrées grisées, message 4 s). Mises en forme des cellules venues d'ailleurs affichées,
@@ -674,12 +695,10 @@ note36-installeur (binaire 36note-installeur, publié 36Note-Setup-<version>.exe
   `lignes::Document` (Entrée : nouvel élément de liste ou nouvelle ligne du paragraphe ; Entrée
   sur un élément vide termine la liste ; Retour arrière en début de bloc : fusion avec le
   précédent ; flèches et sélection à travers les blocs ; suppression entre blocs qui rejoint le
-  reste au premier). En page seulement, un geste qui effacerait une sélection prenant des
-  tableaux ou des images (frappe, collage, Couper, Entrée, Tab, Retour arrière, Suppr) ouvre la
-  fenêtre « La sélection contient 1 tableau et 1 image : les supprimer aussi ? » ; « Supprimer »
-  (Entrée) retire les lignes (`Edition::retirer_atomiques_de_selection`,
-  `Document::retirer_atomique`) puis fait le geste, en une étape d'annulation ; « Annuler »
-  (Échap) ne change rien. En mode rapide, elles ne s'effacent toujours pas (FR-038).
+  reste au premier). Dans les deux modes, un geste qui efface une sélection prenant des tableaux
+  ou des images (frappe, collage, Entrée, Tab, Retour arrière, Suppr) retire ces lignes sans
+  confirmation (FR-147 : `Edition::retirer_atomiques_de_selection`,
+  `Document::retirer_atomique`) puis fait le geste, en une étape d'annulation.
   Enregistrement, mêmes règles que FR-039 : `Operations::enregistrer_page(id, blocs, origine,
   forcer)` (cœur, `rapide.rs`, même transaction que `enregistrer_note_rapide` mais le titre
   est celui de l'origine : un renommage d'ailleurs entre dans la fusion). L'éditeur rend une
@@ -689,7 +708,9 @@ note36-installeur (binaire 36note-installeur, publié 36Note-Setup-<version>.exe
   affiché, ou, si l'on a tapé pendant l'écriture, nouvelle fusion à la prochaine) ; conflit
   (bandeau « Cette page a été modifiée ailleurs » : Recharger après confirmation / Garder la
   mienne) ; échec (bandeau rouge, nouvel essai à 5 s). `changement_externe(item, trousseau)`
-  recharge la page sans rien en attente (curseur borné), sinon laisse la prochaine écriture
+  recharge la page sans rien en attente (curseur, cellule en saisie et gestes suivent leur texte,
+  la sélection n'est gardée que si son contenu est le même : `rechargement.rs`, commun aux notes
+  rapides), sinon laisse la prochaine écriture
   fusionner. `etat()` / `non_ecrite()` pour le point et la fermeture de la fenêtre.
 - **Ruban de la vue complète (FR-059, FR-060)** — `ruban.rs` : dessiné par
   `EditeurPage::afficher` au-dessus de la page, sur `fondRuban`, en une rangée qui se replie
@@ -755,7 +776,9 @@ note36-installeur (binaire 36note-installeur, publié 36Note-Setup-<version>.exe
   contenu → `teinte_proche`), sinon du texte tabulé (`depuis_texte`) ; `copie_tableau::coller`
   agrandit le tableau, une cellule sans couleur efface la couleur, bornes refusées sans rien
   changer (message des bornes). Hors d'un tableau, en page, un texte à tabulations devient un
-  tableau sans en-tête à la ligne du curseur (règle de `VueWord`).
+  tableau sans en-tête à la ligne du curseur (règle de `VueWord`) ; un tableau entier copié ou coupé
+  dans 36Note revient tel quel (`DERNIER_TABLEAU`, en mémoire), tant que le texte et le HTML du
+  presse-papiers sont encore ceux de cette copie.
 - **Images de la vue complète (FR-063, FR-064)** — `image_page.rs` (règles de
   `ImageStore.kt`) : signature vérifiée avant tout décodeur, seul le décodeur du format reconnu
   (JPEG, PNG, GIF, WEBP, BMP ; HEIC / AVIF refusés avec un message) ; JPEG, PNG, GIF, WEBP de
@@ -765,7 +788,8 @@ note36-installeur (binaire 36note-installeur, publié 36Note-Setup-<version>.exe
   le reste JPEG 92 ; `reecrire_pivotee` réécrit le fichier sous le même id et la même clé
   (`remplacer_chiffre`), dimensions échangées, `version` + 1. `page/insertion.rs`
   (`InsertionImages`, la même pour les notes rapides depuis FR-136) : sources
-  (bouton Image → `rfd` multi-sélection ; Ctrl+V relâché ou « Coller » quand le presse-papiers
+  (bouton Image → `rfd` multi-sélection ; Ctrl+V relâché (`CtrlV`, même si Ctrl est levé avant V)
+  ou « Coller » quand le presse-papiers
   porte une image — PNG — ou des fichiers de l'Explorateur et pas de texte, egui n'émettant
   rien dans ce cas ; fichiers déposés sur la page, cadre d'accent au survol) préparées sur un
   fil à part ; écriture par le propriétaire comme le texte : `a_poser_image` →
@@ -850,9 +874,11 @@ note36-installeur (binaire 36note-installeur, publié 36Note-Setup-<version>.exe
   cadratins « — » (le filet « ─ » manque à la police des pages, D-052) ; Markdown enrichi de la
   plage visée. Note protégée : « Enregistrer l'image sous… » prévient que le fichier sera en
   clair (infobulle et titre de la boîte, `Redaction::signaler_note_protegee`, posé par l'onglet
-  ou la page). Cœur : `Document::morceau` / `remplacer_morceaux`
-  (`lignes/contenus.rs`), qui réécrivent des lignes sans changer leur nombre. Chaque choix = une
-  étape d'annulation. « Rechercher dans toutes les notes » dépose sa requête dans le contexte
+  ou la page). Cœur : `Document::morceaux_des_lignes` / `remplacer_morceaux`
+  (`lignes/contenus.rs`), qui réécrivent des lignes sans changer leur nombre, et
+  `supprimer_lignes`. Une note est souvent un seul bloc : ces opérations, le collage
+  (`Edition::inserer_lignes`) et « Tout remplacer » lisent un bloc une fois, jamais une fois par
+  ligne (`edition/tests_grandes_notes.rs`, 10 000 lignes). Chaque choix = une étape d'annulation. « Rechercher dans toutes les notes » dépose sa requête dans le contexte
   egui (`menu_contextuel::prendre_recherche_partout`), prise par la liste ▾ (`onglets::session`)
   ou la recherche globale (`vue_complete::organisation`).
 
@@ -997,7 +1023,10 @@ note36-installeur (binaire 36note-installeur, publié 36Note-Setup-<version>.exe
   (Recharger avec confirmation / Garder la mienne = `forcer`). `Fusionnee` ou note relue sans
   texte en attente → `Contenu::recharger` (document remplacé, curseur et ancre bornés). Note
   supprimée ailleurs avec texte en attente → `recreer_note_rapide` (par le fil d'écriture),
-  l'onglet suit le nouvel id. « Garder la mienne » n'écrase que la version montrée : une version
+  l'onglet suit le nouvel id ; note protégée alors que le dossier rapide n'est dans aucun coffre →
+  `IssueNote::ProtectionPerdue`, rien d'écrit (elle le serait en clair), texte gardé et bandeau.
+  « Supprimer la note » écrit d'abord le texte en attente, puis supprime à la réponse ; conflit ou
+  échec : la note reste. « Garder la mienne » n'écrase que la version montrée : une version
   encore plus récente revient en `Conflit` (`note36-core::rapide`).
   `tout_enregistrer` (Ctrl+S, bascule de mode, fermeture, `App::save`) **envoie** sans
   attendre ; `en_attente`, `bloquee`, `non_ecrites`, `montrer_non_ecrite` servent la fermeture.
@@ -1079,7 +1108,7 @@ note36-installeur (binaire 36note-installeur, publié 36Note-Setup-<version>.exe
   `redaction::barre::demander_action`.
 - `app.rs` : `executer` (Ctrl+N, Ctrl+W → `SessionRapide::fermer`, Ctrl+Maj+T →
   `rouvrir_ferme`, Ctrl+S → `tout_enregistrer`, Supprimer la note… → confirmation puis
-  `supprimer_note` : écriture en attente puis `Demande::Supprimer` dans la même file, Ouvrir dans
+  `supprimer_note` : écriture en attente, puis `Demande::Supprimer` à sa réponse, Ouvrir dans
   la vue complète / Vue complète → bascule, Ctrl+Q → `ViewportCommand::Close` donc la
   fermeture sans perte, Ctrl+Maj+K → Couleurs, Nouveautés, Ctrl+Tab / Ctrl+Maj+Tab).
 - Zoom du texte : `config.zoomRapide` (absent = 100 %), relu à l'ouverture de la session
@@ -1200,8 +1229,8 @@ note36-installeur (binaire 36note-installeur, publié 36Note-Setup-<version>.exe
   « Annuler la sélection », de la plus récente à la plus ancienne).
 - Le journal est lu **hors du fil d'interface et hors du fil d'écriture** (fil
   `36note-lecture-journal`, `lire_journal` : `JournalIa::lister(500)` sans verrou), puis résumé
-  (`resumer` → `ResumeLigne`) : un élément protégé (avant ou après) n'a que son titre, aucun
-  extrait ; l'interface ne reçoit jamais d'`Item`. Veille de `ia-journal.jsonl` pendant toute
+  (`resumer` → `ResumeLigne`) : un élément protégé (avant, après ou aujourd'hui) n'a que son
+  titre, aucun extrait ; l'interface ne reçoit jamais d'`Item`. Veille de `ia-journal.jsonl` pendant toute
   la session : relu à chaque écriture de l'IA.
 - Annulation : `Demande::AnnulerIa { ids }` sur le fil d'écriture (`Operations::annuler`, arrêt
   à la première impossible) ; refus en clair (`raison_annulation` : « Cette note a été modifiée
@@ -1224,7 +1253,8 @@ note36-installeur (binaire 36note-installeur, publié 36Note-Setup-<version>.exe
   (`tout_enregistrer` d'abord) ; à la réponse, les onglets protégés sans texte en attente
   redeviennent verrouillés. Déclencheurs : Fichier > Verrouiller tout (sans raccourci, D-030),
   inactivité `config.reverrouillageMinutes` (0 = jamais ; activité = tout événement d'entrée,
-  `noter_activite`), quitter l'onglet d'un coffre `autoRelock`, fermeture de l'application.
+  `noter_activite`, sauf si le délai est déjà dépassé : le geste qui réveille le PC ne le relance
+  pas), quitter l'onglet d'un coffre `autoRelock`, fermeture de l'application.
 
 ### `note36-app::onglets::parametres` — fenêtre « Paramètres » (FR-045)
 - Bouton ⚙ de la barre d'outils → `EcranParametres` (sans session : écran Couleurs). Nom du
@@ -1265,7 +1295,7 @@ note36-installeur (binaire 36note-installeur, publié 36Note-Setup-<version>.exe
   `sous_arbre` (contenu protégé chiffré), `magasin::ecrire_atomique`. Bandeau « Exporté : … » /
   « Exportation impossible : … ».
 - Fichier > Importer… : boîte de dialogue, puis `Demande::Importer` → `importer_depuis` :
-  `echange::lire_fichier` (vide, binaire, > 16 Mio refusés) ; `.36note` →
+  `echange::lire_fichier` (vide, binaire, > 16 Mio refusés ; 128 Mio pour un `.36note`) ; `.36note` →
   `fusion::importer_sauvegarde` vers le dossier rapide (`IssueImport::ChoixRequis` → fenêtre des
   trois stratégies avec la destination, relance avec la stratégie ; `Sauvegarde` → résumé) ;
   autre extension → `markdown::note_depuis_texte` + `creer_note` dans le dossier rapide, ouverte
@@ -1362,7 +1392,8 @@ note36-installeur (binaire 36note-installeur, publié 36Note-Setup-<version>.exe
 
 - `note36-core::copie_tableau` (FR-061, FR-062 ; `data/CopieTableau.kt`, `WebApi.coller` /
   `styleCellules`) : `Rectangle`, `extraire`, `vers_texte`, `vers_html`, `depuis_texte`,
-  `coller` (`RefusCollage` : 5 000 lignes, 100 colonnes, 10 000 caractères par cellule,
+  `completer` (lignes de même largeur, sauf hors des bornes : quelques Ko de presse-papiers
+  peuvent décrire des millions de cases), `coller` (`RefusCollage` : 5 000 lignes, 100 colonnes, 10 000 caractères par cellule,
   2 000 000 en tout ; couleur posée sur toute la cellule, absence de couleur = couleur retirée),
   `styler_cellules` (une seule décision pour toutes, 20 000 cellules au plus), `cellules_en`.
 
@@ -1410,7 +1441,8 @@ note36-installeur (binaire 36note-installeur, publié 36Note-Setup-<version>.exe
 - `outils.rs` : trait `Outil` (nom, titre, description en français, schéma, `appeler`),
   `ResultatOutil` (texte + structure), `ErreurOutil::Refus` (→ `isError`) / `Interne`
   (→ -32603) ; `Registre::standard()` (vide en FR-020, rempli par FR-021 et suivantes) refuse
-  les noms en double et les schémas lâches.
+  les noms en double et les schémas lâches. `tools/list` porte les `annotations`
+  `readOnlyHint` (`LECTURE_SEULE`) et `destructiveHint` (`DESTRUCTEURS`).
 - `contexte.rs` : `Contexte` = emplacement + `Magasin` ouvert **à la demande** (une session
   sans appel d'outil ne touche pas au disque).
 - `journal.rs` : `journal!` → stderr uniquement.
@@ -1442,6 +1474,10 @@ note36-installeur (binaire 36note-installeur, publié 36Note-Setup-<version>.exe
   passe en `Zeroizing<String>`, dérivation hors du verrou), `fermer` (retire la clé et le contenu
   de toutes les notes du porteur), `tout_fermer`, `oublier`, `oublier_contenu`,
   `est_verrouille`, `cle_pour`, `cle_de`, `ids_ouverts`.
+- `fermer_perimes(items)` : referme les coffres dont la clé ouverte n'ouvre plus le verrou de
+  `items` (mot de passe changé ailleurs). Appelé dans la transaction de toute création ou
+  réécriture (`Operations`) et par le connecteur à chaque appel d'outil : une clé périmée ne lit
+  ni n'écrit plus rien, sinon la note serait illisible avec tous les mots de passe.
 - `blocs_de` : en clair → `blocks` ; chiffrée et ouverte → blocs déchiffrés, gardés en cache
   **avec la charge dont ils viennent** (une charge changée par la synchro ou un import est
   redéchiffrée, sans `oublier_contenu` obligatoire) ; fermée ou illisible → `None`.
@@ -1595,7 +1631,8 @@ Protection par mot de passe : `setLock`, `removeLock`, `moveItem`, `unlock`, `re
   `SourceVerrouillee` (y compris un porteur rangé dans un coffre fermé), `CibleVerrouillee`.
   Même porteur des deux côtés, ou élément porteur de son propre verrou : seul `parentId` change.
   Sinon l'élément et ses descendants du même porteur sont déchiffrés (clé d'origine) puis
-  chiffrés pour l'arrivée, ou laissés en clair hors coffre. Les clés ouvertes sont vérifiées
+  chiffrés pour l'arrivée, ou laissés en clair hors coffre (la vue complète le fait confirmer
+  d'abord : `Dialogue::SortirDuCoffre`). Les clés ouvertes sont vérifiées
   contre le verrou en place : une clé périmée compte comme un coffre fermé.
 - `LockInfo.biometric` recopié tel quel partout (sauf changement de mot de passe) ; comme
   Android, `updatedAt` n'avance pas (sauf pour l'élément déplacé) : la synchronisation décide
@@ -1681,6 +1718,8 @@ Protection par mot de passe : `setLock`, `removeLock`, `moveItem`, `unlock`, `re
   `include_bytes!`. Sans elle (développement, `cargo test`), l'installeur compile et refuse
   d'installer en le disant. Ressources : l'icône carnet (`note36-app/ressources/dessin_icones.rs`,
   inclus par `#[path]`, comme l'application), version en français, manifeste `asInvoker`.
+  Comme celui de l'application, il fait chercher les bibliothèques liées au programme dans le seul
+  dossier système (`/DEPENDENTLOADFLAG:0x800`), jamais à côté de l'exécutable.
 - `cibles.rs` : **seul point** qui sait où écrire — `Cibles { programmes, menu_demarrer,
   bureau, temporaire, cle_registre, notes, essai }`. Réel : `%LOCALAPPDATA%\Programs\36Note`,
   menu et bureau lus dans `User Shell Folders` (développés), clé
@@ -1693,11 +1732,14 @@ Protection par mot de passe : `setLock`, `removeLock`, `moveItem`, `unlock`, `re
   `Emplacement::resoudre`, qui peut renommer).
 - `installation.rs` : `installer` (refus si un dossier touche aux notes, `.nouveau`/`.ancien`
   compris ; refus si un programme du dossier tourne ; `36Note.nouveau` préparé en entier puis
-  échange par deux renommages, retour arrière, réparation d'une coupure ; raccourcis ; entrée) ;
+  échange par deux renommages, retour arrière, réparation d'une coupure ; entrée ; raccourcis, dont
+  un refus n'arrête rien : `BilanInstallation::manque`) ; chaque fichier posé est poussé sur le
+  disque (`sync_all`) avant l'échange ;
   `desinstaller` (témoin exigé, raccourcis qui visent le dossier seulement, entrée si elle
   désigne ce dossier, fichiers de la liste, dossier s'il est vide ; le désinstalleur qui tourne
-  ne peut pas s'effacer : il est déplacé dans le dossier temporaire et `purger_temporaires`
-  l'efface au lancement suivant). Bilans en phrases françaises (fenêtre et mode silencieux).
+  ne peut pas s'effacer : il est déplacé dans le dossier temporaire, ou à côté du dossier installé
+  si celui-là est sur un autre disque, et `purger_temporaires` l'efface au lancement suivant).
+  Bilans en phrases françaises (fenêtre et mode silencieux).
 - `verrous.rs` : un programme tourne si son exe refuse l'ouverture en écriture (violation de
   partage 32/33) ; rien n'est écrit. `36note.presence` (D-053) n'est pas employé : il vit dans
   le dossier des notes.
@@ -1710,7 +1752,8 @@ Protection par mot de passe : `setLock`, `removeLock`, `moveItem`, `unlock`, `re
   icône, `UninstallString`/`QuietUninstallString` vers `desinstaller.exe`, `NoModify`,
   `NoRepair`, `EstimatedSize`).
 - `fenetre.rs` (eframe, thème Sombre de `theme.rs`, rien de mémorisé : `persist_window`
-  faux, mémoire d'egui non gardée, `persistence_path` jamais écrit) ; `arguments.rs`
+  faux, mémoire d'egui non gardée, `persistence_path` jamais écrit ; fermeture refusée pendant le
+  travail) ; `arguments.rs`
   (`--silencieux`, `--sans-bureau`, `--desinstaller`, `--version`, `--aide` ; inconnu → code 2).
 - Essais : unitaires (profil factice, registre en mémoire, copies de `PING.EXE` pour « 36Note
   ouvert ») ; `tests/profil_factice.rs` lance l'exe de développement dans un profil factice
@@ -1730,7 +1773,7 @@ Protection par mot de passe : `setLock`, `removeLock`, `moveItem`, `unlock`, `re
   pas répétée dans `blocks`. `blocs_affiches(titre, corps)` compose le texte affiché (ligne de
   titre sans mise en forme, puis le corps inchangé) ; `separer_titre` le redécoupe : première
   ligne du premier bloc texte/puce/numéro → titre (`nettoyer_titre`), reste de ce bloc (même
-  id, type, alignement, portions recalées par `lignes::morceaux`/`assembler`) → début du corps ;
+  id, type, alignement, style, portions recalées par `lignes::morceaux`/`assembler`) → début du corps ;
   débordement au-delà de 200 unités UTF-16 → première ligne du corps (rien n'est perdu) ;
   tableau ou image en tête → titre vide. `creer_note_rapide("")` : ni titre ni bloc.
   `titre_depuis_blocs` ne sert qu'au libellé de repli d'une note au titre vide.
@@ -1788,14 +1831,18 @@ Protection par mot de passe : `setLock`, `removeLock`, `moveItem`, `unlock`, `re
   `coffres::faire_respecter` sur l'état final avant toute écriture (refus
   `ErreurCorbeille::Coffre`). Un id repris entre-temps → nouveaux ids pour toute la copie,
   `parentId` et `lockOwnerId` internes remappés), `vider`, `vider_tout`, `purger_corbeille(maintenant, jours)`,
-  `purger_corbeille_selon_config` (`corbeilleJours`), `lister_corbeille` (récentes d'abord).
+  `purger_corbeille_selon_config` (`corbeilleJours` ; `config.json` illisible : aucune purge, le
+  délai choisi est inconnu ; réécrit ensuite, il prend le plus long, `CORBEILLE_JOURS_MAX` = 90,
+  par `FichierJson::si_illisible`), `lister_corbeille` (récentes d'abord). Une note temporaire déjà échue
+  revient sans échéance : la purge des notes échues l'effacerait aussitôt.
 - Ordre des écritures, pour ne jamais rien perdre (au pire un doublon) : `supprimer` écrit la
   corbeille puis `36note.json` dans la **même** transaction `Magasin::modifier` (corbeille lue
   strictement et écrite par `ecrire_atomique` + `noter_ecriture`, le verrou commun étant déjà
   tenu). `restaurer` (FR-099) lit l'entrée **sous** le verrou des notes, y note la marque
   `restauration` (ids écrits) dans `corbeille.json`, écrit `36note.json`, puis retire l'entrée ;
-  une restauration qui trouve l'un des ids marqués dans les notes rend ces ids sans rien
-  dupliquer (deux processus, ou panne avant le retrait). Corbeille illisible au moment de
+  une restauration qui trouve **tous** les ids marqués dans les notes rend ces ids sans rien
+  dupliquer (deux processus, ou panne avant le retrait) ; une partie seulement : tout est
+  restauré avec de nouveaux ids. Corbeille illisible au moment de
   supprimer : mise de côté (`.illisible-…`), recommencée vide, une fois, et **signalée**
   (`Suppression::avertissement`, à afficher) ; `restaurer` rend alors `CorbeilleIllisible`.
 - Images : gardées tant qu'une entrée ou un élément vivant les cite (`imageIds`) ; `vider*`,
@@ -1811,10 +1858,13 @@ Protection par mot de passe : `setLock`, `removeLock`, `moveItem`, `unlock`, `re
 - `exporter(dossier_donnees, items)` : `Note36Document` mis en page (4 espaces, sans fin de
   ligne, comme `prettyPrint`), `exportedAt` = maintenant, `images` = fichiers `.img` **chiffrés**
   des `imageIds` (`images_pour` : absente ou illisible → omise). `document_36note(items, images,
-  date)` pour une date donnée. Rien n'est jamais déchiffré.
+  date)` pour une date donnée. Rien n'est jamais déchiffré. Plus de 128 Mio
+  (`OCTETS_MAX_SAUVEGARDE`, même plafond sur Android) : `ExportTropGros`, rien n'est écrit, car
+  le fichier ne pourrait pas être relu.
 - Lecture d'un fichier reçu : `lire_fichier` / `texte_importe` refusent vide (`Vide`), > 16 Mio
-  (`TropGros`, jamais plus de 16 Mio + 1 lus) et octet nul dans les 4 premiers Kio
-  (`PasUneNote`) ; BOM retiré, UTF-8 invalide remplacé.
+  (`TropGros`) ou > 128 Mio pour un `.36note` (`SauvegardeTropGrosse`), sans jamais lire plus que
+  le plafond + 1 octet, et octet nul dans les 4 premiers Kio (`PasUneNote`) ; BOM retiré, UTF-8
+  invalide remplacé.
 - Import : `lire_document`, `renumeroter(items, parent_cible)` / `analyser_36note` (`parseNote36` :
   UUID neufs, `parentId` remappé sinon cible, `lockOwnerId` remappé sinon l'élément lui-même,
   dates et champs inconnus gardés) ; `installer_images` repose les images sans écraser
@@ -1846,7 +1896,7 @@ Protection par mot de passe : `setLock`, `removeLock`, `moveItem`, `unlock`, `re
 ### `note36-core::journal_ia` (FR-014) — pas d'équivalent Android
 - `ia-journal.jsonl` : une ligne JSON par écriture de l'IA, `Ligne { id, horodatage, client,
   outil, cible, resume, avant, apres, idEntreeCorbeille?, annule? }`. `avant`/`apres` = l'`Item`
-  **tel que stocké** (chiffré pour une note protégée : jamais de clair) ; `null` pour une
+  **tel que stocké** (chiffré pour une note protégée) ; `null` pour une
   création (`avant`) ou une suppression (`apres`, avec `idEntreeCorbeille`). `client` nettoyé,
   40 caractères au plus (`inconnu` si vide) ; `resume` sur une ligne, 200 au plus, rédigé par
   l'appelant **sans le contenu** (titre et nature de l'écriture). Local : ni synchronisé, ni
@@ -1854,6 +1904,8 @@ Protection par mot de passe : `setLock`, `removeLock`, `moveItem`, `unlock`, `re
 - `JournalIa::new(&Magasin)` : `noter(Ecriture)` (ajout d'une ligne complète sous le verrou
   commun, `noter_ecriture` avec le contenu complet, `flush` + `sync_data` ; une dernière ligne
   tronquée est ignorée à la lecture et l'ajout suivant repart sur une ligne neuve),
+  `oublier_contenus(ids)` (retire le texte en clair de ces éléments, archives comprises, et marque
+  la ligne `contenuEfface` : elle reste lisible mais ne s'annule plus),
   `lister(limite, avant)` (antéchronologique, archives comprises ; `avant` = horodatage strict
   pour la page suivante ; 0 = sans limite), `trouver(id)`.
 - D-041 / FR-113 — `noter_pendant(decrire, operation)` : la ligne s'écrit **dans la
@@ -1881,16 +1933,36 @@ Protection par mot de passe : `setLock`, `removeLock`, `moveItem`, `unlock`, `re
   `noter_pendant_avec`) : ligne impossible → rien remis ; elle s'annule de même ; `DejaAnnulee`
   pour une seconde annulation.
 
+### `note36-core::traces` — ancien texte d'une note protégée après coup
+- `effacer(&Magasin)`, après la transaction qui protège : pour toutes les notes aujourd'hui
+  protégées, retire leur texte en clair du journal de l'IA (`oublier_proteges` : une archive déjà
+  nettoyée pour ces mêmes notes n'est pas relue, `ia-journal-nettoye.json` en garde la taille et
+  une empreinte des identifiants), de la copie de
+  secours (remplacée par l'état protégé seulement si elle en contient) et des bases de
+  synchronisation (`sync/<source>/base/<id>.json`, effacées : pas d'ancêtre commun à la prochaine
+  fusion). Appelée par `proteger`, `deplacer` / `deplacer_ensemble` (entrée dans un coffre),
+  `restaurer`, l'import et la synchronisation quand du contenu vient d'être chiffré. Un échec est
+  signalé sur la sortie d'erreur sans remettre la protection en cause ; repris à l'appel suivant.
+- Suppression définitive (`vider`, `vider_tout`, purges) : `oublier_contenus` des éléments
+  disparus.
+
 ### `note36-core::echange::fusion` — fusion d'une sauvegarde importée (FR-017) — référence Android : `data/exchange/DocumentMerge.kt`
 - `Strategie` (`PlusRecente`, `Remplacer`, `GarderLesMiennes`, libellés et détails de
   `MergeStrategy`). `fusionner(importes, existants, destination, porteur_destination,
-  strategie) -> Resultat { inseres, remplaces, ignores, rejoints, conflits }` ; portage exact :
-  clé = (parent final, nature, nom sans bords ni suffixes « (importé) », en minuscules), parents
-  avant enfants, interchangeabilité des protégés (sel + jeton, ou même porteur compatible), copie
-  « (importé) » sinon, échéance reprise seulement si future, verrou de l'appareil gardé, renvois
-  `lockOwnerId` remappés. `fusionner_avec` : heure et identifiants donnés (tests).
+  strategie) -> Resultat { inseres, remplaces, ignores, rejoints, conflits }` ; clé de chemin =
+  (parent final, nature, nom sans bords ni suffixes « (importé) », en minuscules), dossiers
+  d'abord : un dossier est reconnu par son identifiant (il garde alors le nom et la place qu'il a
+  ici), sinon par son chemin complet ; une note est reconnue à la première de ces marques, parmi celles
+  en place que rien n'a prises : même identifiant (elle garde sa place), sinon même clé et contenu
+  identique, sinon même clé et même date de création (connue, sans ambiguïté), sinon même clé si
+  elle n'y désigne qu'une note de chaque côté ; sinon **ajoutée**. Interchangeabilité des protégés
+  (sel + jeton, ou même porteur compatible), copie « (importé) » sinon, échéance reprise seulement
+  si future (ajout compris), verrou de l'appareil gardé, renvois `lockOwnerId` remappés.
+  `PlusRecente` compare `updatedAt`. Un élément ajouté garde l'identifiant du fichier s'il est
+  libre et a la forme d'un UUID. `fusionner_avec` : heure et identifiants donnés (tests).
 - `importer_sauvegarde(magasin, trousseau, contenu, dossier_ouvert, strategie)` :
-  éléments renumérotés, destination par `destination_d_import` (note seule → dossier ouvert ;
+  identifiants du fichier gardés jusqu'à la fusion, avis de suppression des éléments ajoutés
+  retirés, destination par `destination_d_import` (note seule → dossier ouvert ;
   sauvegarde → accueil, refusée depuis un dossier protégé), fusion **et** application dans une
   seule transaction `Magasin::modifier`, où `coffres::faire_respecter` vérifie l'état final
   (D-028) : ce qui entre dans un coffre ouvert y est chiffré, ce qui entrerait en clair dans un
@@ -1915,7 +1987,8 @@ Protection par mot de passe : `setLock`, `removeLock`, `moveItem`, `unlock`, `re
   règle 4, `PorteurInconnu`, `Indechiffrable`). `Bilan { chiffres, rattaches, verrous_changes }`.
 - Contenu chiffré entrant vérifié (D-032, point 4) : un élément écrit par l'opération et déjà
   chiffré pour son porteur (ou rattaché à lui) doit se déchiffrer avec sa clé quand le coffre est
-  ouvert, sinon `CoffreIncoherent { raison: Indechiffrable }` ; coffre fermé : admis tel quel.
+  ouvert, sinon `CoffreIncoherent { raison: Indechiffrable }` ; coffre fermé : admis tel quel ;
+  chiffré avec une clé ouverte que le verrou n'accepte plus : `CoffreFerme`.
 - Appelée par `echange::fusion` ; à appeler par la synchronisation (FR-077/080/083) et les
   outils d'écriture de `note36-ia`. Une incohérence ancienne hors des éléments touchés n'est pas
   examinée.
@@ -2017,27 +2090,52 @@ Protection par mot de passe : `setLock`, `removeLock`, `moveItem`, `unlock`, `re
   sont jamais synchronisés (test : un élément mis à la corbeille donne `SupprimerDistant`).
 
 ### `note36-sync::synchro` — moteur commun de synchronisation (FR-080, FR-083)
-- L'autre côté est un `trait Distant { etat, lire(ids), lire_image(id), appliquer(&Envoi) -> Retour, conclure(&Conclusion) }`.
+- L'autre côté est un `trait Distant { etat, lire(ids), lire_image(id), appliquer(&Envoi) -> Retour, conclure(&Conclusion), concurrente_tranchee(empreinte) -> bool, sous_dossiers_exiges() }`.
   `EtatDistant{empreintes, avis, concurrentes}` ne porte que des empreintes (FR-072) et des
   identifiants. `Envoi{ecrire: [(Item, empreinte attendue | None)], supprimer: [(id, attendue)],
   images: {id: contenu .img chiffré}}`. `Retour{refuses}` correspond aux 409 élément par élément.
-- `analyser(magasin, source, distant) -> Analyse{plan, etat_distant, distants, concurrentes}` :
+- `analyser(magasin, source, distant) -> Analyse{plan, etat_distant, distants, anciens, retenus, concurrentes}` :
   un premier `decision::decider_sur_manifeste` sur les seules empreintes donne la liste à lire
-  (`Plan::a_lire_distant`). Seuls ces éléments sont lus, puis le plan est recalculé. Une version
-  concurrente qui diffère des deux côtés force `Conflit(ModifieDesDeuxCotes)`.
+  (`Plan::a_lire_distant`). Seuls ces éléments sont lus, puis le plan est recalculé. `anciens` :
+  version de l'autre côté de ce qui n'a changé qu'ici, prise dans la base du dernier accord.
+- Versions concurrentes (copies d'un service cloud) différentes de celle de l'autre côté :
+  - égale à la version du PC (le service a renommé la nôtre) : `Conflit(ModifieDesDeuxCotes)`,
+    même si l'accord dit que seul l'autre côté a changé ;
+  - troisième version d'une note : nouvelle note « … (copie) », prévue dans le plan comme une
+    copie vers le PC (`Analyse::concurrentes`), puis envoyée de l'autre côté. Identifiant tiré de
+    l'identifiant et de l'empreinte d'origine : jamais deux fois la même, sur aucun PC. Chacune
+    dans sa transaction : un coffre fermé n'en retient qu'elle. Une version chiffrée n'est ajoutée
+    que si la clé ouverte de son dossier la déchiffre (un autre PC a pu la chiffrer avec l'ancien
+    mot de passe) et si ce dossier a le même verrou des deux côtés ; sinon elle attend, son fichier
+    en place ;
+  - `Conclusion::concurrentes_reprises` et `concurrente_tranchee` disent lesquelles peuvent être
+    mises de côté : jamais avant que leur contenu soit dans les notes ou le conflit tranché. Un
+    fichier tenu par un autre programme est rangé à une synchro suivante ; pour un conflit tranché,
+    la version est notée dans les avis de suppression, pour ne pas revenir en « (copie) ».
 - `appliquer(magasin, trousseau, &analyse, acceptes, distant, maintenant) -> Rapport`, dans cet ordre :
-  1. images vers le PC ;
-  2. **une** transaction `Magasin::modifier` (copies et rattachements à la racine), puis
-     `coffres::faire_respecter` sur l'état final (D-028) : un coffre fermé refuse tout avant que
-     l'autre côté soit touché ;
-  3. suppressions propagées via `Operations::supprimer(id, Origine::Synchro)` (corbeille), les
-     parents d'abord ; un dossier qui garderait un descendant non supprimé reste en attente ;
-  4. envoi ;
-  5. `conclure` ;
-  6. `registre::enregistrer_accord_partiel` **en dernier** et **seulement sans refus**.
+  1. `groupes::tenir` met de côté ce qui laisserait une note protégée illisible, ou ferait refuser
+     toute la demande ; images vers le PC pour le reste ;
+  2. notes supprimées de l'autre côté : à la corbeille (avec le verrou qui les ouvre) avant qu'un
+     nouveau verrou arrive sur leur dossier ;
+  3. **une** transaction `Magasin::modifier` (copies et rattachements à la racine), puis
+     `coffres::faire_respecter` sur l'état final (D-028) ;
+  4. dossiers supprimés de l'autre côté, les parents d'abord ; un dossier qui garderait un
+     descendant non supprimé reste en attente. Pour toute suppression
+     (`Operations::supprimer_si(id, Origine::Synchro, …)`), l'élément et tout ce qu'il emporterait
+     sont comparés à l'analyse sous le verrou : changé entre-temps = gardé
+     (`modifies_depuis_analyse`) ;
+  5. envoi ;
+  6. `conclure` ;
+  7. `registre::enregistrer_accord_partiel` **en dernier** et **seulement sans refus**.
 
   L'accord porte sur la version désormais présente de l'autre côté. Les conflits, les changements
-  non acceptés, les refus et les éléments en attente gardent leur ancien accord.
+  non acceptés, les refus et les éléments en attente gardent leur ancien accord. Un élément qui
+  n'est pas parti, ou que l'autre côté n'accepte pas pour lui-même (400 : titre trop long…), va
+  dans `Retour::non_envoyes` et n'empêche pas d'enregistrer l'accord des autres.
+- Titres « … (copie) » et « … (PC) » (`en_copie`) : le titre d'origine est raccourci pour que
+  l'ensemble tienne dans `TITRE_MAX`, la limite du téléphone.
+- Une note en clair arrivée protégée (ou chiffrée en entrant dans un coffre) : `traces::effacer`
+  aussitôt après la transaction.
 - `synchroniser(…, copier_sans_demander, maintenant)` = `analyser` + `appliquer(plan.automatiques(…))`.
 - **D-032** :
   - `EtatDistant::liste` (`ListeDeclaree{nombre, empreinte}`, `empreinte_liste` = SHA-256 de
@@ -2048,7 +2146,31 @@ Protection par mot de passe : `setLock`, `removeLock`, `moveItem`, `unlock`, `re
     et dans `registre::enregistrer_accord`.
   Le dossier partagé tient `manifeste.36e` (`ManifesteDossier{nombre, empreinteListe, elements,
   precedent?}`), écrit « en cours » avant les écritures puis final. Une liste lue doit être
-  celle du manifeste ou un état intermédiaire cohérent.
+  celle du manifeste ou un état intermédiaire cohérent. `EtatDistant::hors_liste` : éléments qui
+  s'en écartent parce qu'un autre appareil écrit en même temps ; `analyser` les admet s'ils sont
+  nouveaux pour ce PC, et attend (`ListeIncomplete`) s'ils sont tels que son dernier accord les
+  connaît : c'est peut-être la suite (retrait, version neuve) qui n'est pas encore livrée.
+  `EtatDistant::faits_ici` : ceux que ce PC a changés lui-même (son propre manifeste, renommé par le
+  service cloud, le dit). Pas d'attente si la liste en donne un état qu'il a connu avant
+  (`Accord::avant`), ou une version déjà livrée sous un autre nom.
+- Dossiers protégés (`groupes`) : le contenu d'une note protégée est chiffré avec le verrou de son
+  dossier, l'un sans l'autre rend la note illisible. `groupes::tenir` calcule l'état qu'auraient les
+  deux côtés et met de côté, jusqu'à ce que le reste soit cohérent, ce qui y laisserait un contenu
+  chiffré avec un autre verrou que celui de son dossier, un contenu en clair dans un dossier protégé
+  fermé (l'autre côté est toujours pris pour fermé), ou un élément sans son dossier parent.
+  - Deux passages : à l'analyse, tout étant accepté et ouvert (`Analyse::retenus`, plus aucune action
+    dans le plan, ancien accord gardé), puis dans `appliquer`, avec ce qui est accepté et ouvert.
+  - Chaque dossier retenu a sa raison dans `Rapport::refuses` (`Retenu::message`) : mot de passe
+    changé d'un côté et contenu de l'autre (le retirer des deux côtés, synchroniser, le remettre),
+    dossier fermé où une note entre, ou dont elle sort (l'ouvrir), dossier supprimé d'un côté (le supprimer
+    aussi, ou retirer son mot de passe). Le reste se synchronise.
+  - Un conflit sur une note qu'un côté n'a plus reste au choix de l'utilisateur : elle n'y laisse
+    rien à l'ancien mot de passe. `resoudre_conflit` ramène avec elle ses dossiers disparus, et
+    refuse une version chiffrée si le verrou de son dossier diffère des deux côtés.
+  - Un dossier dont le verrou change de l'autre côté part avec tout ce qui en dépend et tout ce qui y
+    est rangé (`Envoi::groupes`), ou pas du tout. Le téléphone (`Distant::sous_dossiers_exiges`)
+    refuse un nouveau verrou sans les sous-dossiers qu'il protège : inchangés, leur date avance
+    d'une milliseconde et ils partent avec lui.
 - Reprise après interruption : ce qui a déjà été copié est identique des deux côtés et revient en
   `Rien` (accord sans réécriture) ; l'ancien registre est intact puisqu'il est écrit en dernier.
 - **D-037** :
@@ -2071,13 +2193,25 @@ Protection par mot de passe : `setLock`, `removeLock`, `moveItem`, `unlock`, `re
   change. Le compteur `dechiffres` sert au diagnostic.
 - Un fichier `elements/<nom>.36e` dont l'élément porte l'identifiant `nom` est la version
   principale. Si son identifiant commence le nom sans l'égaler (`<id> (1)`, `<id>-PC`…), c'est une
-  copie de conflit d'un service cloud. Elle est rangée dans `conflits/` à la conclusion
-  (`DossierSync::ranger_copie`), jamais détruite. Les autres noms sont ignorés.
+  copie de conflit d'un service cloud. Elle est rangée dans `conflits/`
+  (`DossierSync::ranger_copie`), jamais détruite, une fois son contenu identique à la version
+  principale, repris dans les notes ou tranché ; sinon elle reste où elle est (`conflits/` n'est
+  jamais relu). Les autres noms sont ignorés.
 - Les avis distants sont l'union des `suppressions/<appareil>.36e` des **autres** appareils.
   La conclusion publie les avis du PC (hors origine « synchro ») puis `appareils/<pc>.36e`.
-- `appliquer` vérifie l'empreinte actuelle du fichier contre celle attendue (sinon refus, comme le
-  409 du pont). Il refuse de supprimer un dossier encore désigné comme parent. Il écrit les images
-  si elles sont absentes ou différentes. Seuls les fichiers des éléments touchés sont réécrits.
+- `appliquer` **relit** chaque fichier et vérifie son empreinte contre celle attendue juste avant
+  d'écrire (sinon refus, comme le 409 du pont). Il refuse de supprimer un dossier encore désigné
+  comme parent, et tout un groupe `Envoi::groupes` dès qu'un de ses éléments est refusé. Il écrit
+  les images si elles sont absentes ou différentes. Seuls les fichiers des éléments touchés sont
+  réécrits.
+- Plusieurs PC en même temps : `ecrire_manifeste` relit le manifeste du dossier et reprend tel quel
+  ce qu'un autre y a changé depuis `etat`, sauf pour les éléments que cette synchro écrit ; rien
+  n'est réécrit si rien ne change. Un manifeste renommé par le service cloud
+  (`DossierSync::manifestes_renommes`) sert à reconnaître les changements de son auteur (l'autre
+  appareil, ou ce PC), puis va dans `conflits/`. Un élément manquant n'est une suppression que si un
+  manifeste renommé ne l'a plus **et** qu'un avis de suppression est publié ; sinon la synchro
+  s'arrête.
+- Un fichier d'avis illisible, ou recopié sous un autre nom, est ignoré.
 - `ouvrir_si_branche(racine, phrase) -> Option<DossierSync>` (`None` = « Non branchée ») ;
   `synchroniser_dossier(magasin, trousseau, source, Option<&DossierSync>, cache, copier, maintenant)
   -> EtatDossier::{NonBranche, Synchronise}`.
@@ -2099,7 +2233,8 @@ Protection par mot de passe : `setLock`, `removeLock`, `moveItem`, `unlock`, `re
   Les chemins avec espace ou caractère de contrôle sont refusés.
 - `ErreurPont::{AdresseInvalide, Injoignable, NonAppaire, JetonExpire (401), Refuse (403),
   Introuvable (404), Conflit (409), TropGros (413), TypeRefuse (415), Verrouille (423), Statut,
-  ReponseIllisible, ReponseTropGrande}`. Le message `{"erreur": …}` du pont est relayé tel quel.
+  ReponseIllisible, ReponseTropGrande, ReponsePerdue}` (`ReponsePerdue` : un `POST` parti en entier
+  dont la réponse manque ; il a pu être exécuté). Le message `{"erreur": …}` du pont est relayé tel quel.
   Le jeton est gardé dans un `Zeroizing` et absent du `Debug`.
 - `trouver_adb(chemin réglé)` cherche `adb.exe` dans le chemin réglé, sinon dans le `PATH`.
   `lancer_adb_forward(adb, port)` lance un `Command` sans interpréteur, **sur un clic seulement**
@@ -2124,7 +2259,10 @@ Protection par mot de passe : `setLock`, `removeLock`, `moveItem`, `unlock`, `re
     pont (D-037) : `PAQUET_MAX` = 500 entrées par liste (écritures, suppressions, images) et
     `CORPS_MAX` = 24 Mio de corps (marge sous les 32 Mio), images comprises. Une écriture et ses
     images sont indivisibles ; trop grosse seule, elle est refusée pour elle seule (raison
-    explicite). Les suppressions partent par sous-arbres, enfants avant le dossier.
+    explicite). Les suppressions partent par sous-arbres, enfants avant le dossier. Un dossier
+    dont le verrou change et ce qu'il protège tiennent dans une seule requête, sinon tout le
+    groupe est refusé et rien n'en part. De même si l'un d'eux a changé sur le téléphone depuis
+    l'analyse (relu juste avant l'envoi) : le téléphone ne refuserait que celui-là.
     `entrees_max` / `corps_max` sont réglables pour les tests. Un statut autre que 200 pour un
     élément (ou une image) est un refus : le registre n'est pas mis à jour et une nouvelle
     analyse est à proposer.
@@ -2144,6 +2282,8 @@ Protection par mot de passe : `setLock`, `removeLock`, `moveItem`, `unlock`, `re
     l'additionne (FR-128).
     Un 409 à l'étape 2 laisse la version tranchée sur le PC, registre inchangé : le conflit
     revient à l'analyse suivante, sans perte (test `conflit_refuse_409_apres_ecriture_du_pc…`).
+    Garder la suppression d'un dossier qui n'est pas vide ici : refusé, il n'emporte pas une note
+    gardée ou qui attend un choix.
 - Images reçues (FR-107) : `image_a_ecrire(dossier, id, reçu, clé)` décide pour chaque image, en
   rendant `None`, `Some(false)` (poser) ou `Some(true)` (remplacer).
   - Le remplacement n'a lieu que si le contenu **déchiffré** diffère. La clé est lue dans le bloc,
@@ -2165,7 +2305,9 @@ Protection par mot de passe : `setLock`, `removeLock`, `moveItem`, `unlock`, `re
 - `execution` : `Connexion::{Dossier, Telephone}` possède l'autre côté et voyage avec le travail
   (`Travail::ouvrir_puis`, un fil par analyse ou application). L'application relit
   `distant.etat()`, puis `synchro::appliquer` (changements d'un seul côté) et `resoudre_conflit`
-  par carte.
+  par carte : un dossier avant son contenu, sauf pour une suppression (`dans_l_ordre`).
+- La revue nomme par leur titre les suppressions à confirmer (`Modele::lignes_suppressions`) et
+  montre les dossiers protégés retenus. Le résumé dit la raison de chaque refus, regroupées.
 - `sources` : ajout (appairage du pont, dossier créé ou rejoint), vérification (pastille), retrait,
   `rediriger_port` (`adb forward`, au clic seulement).
 - `note36-sync::registre::ReglagesSynchro` (`sync/reglages.json`) : « Copier sans demander » et
@@ -2208,11 +2350,15 @@ Protection par mot de passe : `setLock`, `removeLock`, `moveItem`, `unlock`, `re
 - `Fond::suivre`, à chaque image : passage au lancement puis toutes les
   `ReglagesSynchro::intervalle_minutes` (5 par défaut, 0 = jamais), un seul à la fois, sur un fil,
   reporté tant qu'un écran de synchronisation est ouvert.
+- `BilanFond::en_attente` compte aussi les refus et les versions en double qui attendent un dossier
+  protégé fermé : « Synchronisé » veut dire que tout est passé.
 - `passer` n'écrit rien sans « Copier sans demander » ; avec, il n'applique que
   `Plan::automatiques(true)` avec `suppressions_confirmees = false` : jamais un conflit, jamais
   une suppression au-delà du seuil (D-032, D-035). Trousseau neuf : coffres fermés. Appareil
   changé (D-037) : rien d'appliqué, tout à revoir à l'écran ; les éléments changés sur le PC
-  depuis l'analyse comptent comme conflits.
+  depuis l'analyse comptent comme conflits. Notes reprises de la copie de secours : en pause jusqu'à
+  la réponse de l'utilisateur, et les accords sont vidés (`oublier_les_accords`, D-037) : ce qui
+  manque ici est repris de l'autre côté, jamais supprimé en face.
 - `synchro::indicateur` : état publié dans le contexte egui, lu par la barre d'outils du mode
   rapide (`redaction::barre`), qui y dépose le clic ; `Synchronisation::colonne` le montre dans
   la vue complète.
@@ -2286,7 +2432,8 @@ Protection par mot de passe : `setLock`, `removeLock`, `moveItem`, `unlock`, `re
   `Contexte::avec_mots_de_passe(emplacement, OUBLI_DES_CLES)` (15 min), écrit un avertissement
   sur stderr, et `initialize` rend `INSTRUCTIONS_MOTS_DE_PASSE`.
 - `Contexte` : un `Trousseau` de session et la date du dernier usage de chaque clé
-  (`Arc<Coffres>`). `trousseau()` purge d'abord les clés trop vieilles ; un fil de veille
+  (`Arc<Coffres>`). `trousseau()` purge d'abord les clés trop vieilles et celles dont le mot de
+  passe a changé depuis (`fermer_perimes`) ; un fil de veille
   (`Weak`, s'arrête avec le contexte) purge aussi sans requête. `ouvrir_coffre` (refusé sans
   l'option), `utiliser_coffre` (repousse l'oubli). Sans l'option, le trousseau reste vide :
   comportement de FR-021/022 inchangé.
@@ -2314,7 +2461,10 @@ Protection par mot de passe : `setLock`, `removeLock`, `moveItem`, `unlock`, `re
   d'appairage) sans requête. 401 → client et jeton gardé effacés, `REAPPAIRAGE_REQUIS`.
   Traduction : 403 « Refusé par le téléphone : … », 409 `REFUS_CONFLIT`, 423
   `REFUS_NOTE_PROTEGEE`, 404 (message du pont, ou « mettez à jour » pour une adresse inconnue),
-  413, injoignable.
+  413, injoignable. `ErreurPont::ReponsePerdue` (la demande est partie, pas de réponse) :
+  `REFUS_REPONSE_PERDUE` et une ligne « issue inconnue » au journal. 507 (téléphone plein,
+  l'écriture est dans sa mémoire et pas dans son fichier) : `REFUS_TELEPHONE_PLEIN`, qui dit de ne
+  pas recommencer, et une ligne au journal.
 - `items_depuis_arbre` : `/api/arbre` en `Item` sans contenu ; un élément `protege` dont le
   parent ne l'est pas porte un `LockInfo` factice et `lockOwnerId` = lui-même, ses descendants
   protégés renvoient à lui : `Vue::new` (aucune clé) applique telles quelles les règles de la

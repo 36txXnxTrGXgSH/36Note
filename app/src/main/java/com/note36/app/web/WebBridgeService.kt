@@ -32,9 +32,10 @@ import kotlinx.coroutines.launch
  * est ici une qualité plutôt qu'une contrainte : tant que le pont est ouvert, on le voit.
  *
  * ## Extinction automatique
- * Trente minutes sans la moindre requête et le service s'arrête. Le cas visé est banal : on
- * consulte ses notes depuis le PC, on ferme l'onglet, on passe à autre chose — et le serveur
- * resterait ouvert toute la nuit sur le Wi-Fi.
+ * Trente minutes sans usage et le service s'arrête. Le cas visé est banal : on consulte ses notes
+ * depuis le PC, on passe à autre chose — et le serveur resterait ouvert toute la nuit sur le
+ * Wi-Fi. Un onglet oublié ne compte pas : sa page continue de sonder (elle doit savoir si une note
+ * vient d'être reverrouillée), mais elle le dit, et le pont s'éteint quand même.
  *
  * ## Et les notes protégées se referment avec lui
  * Couper le pont reverrouille tout ce qui était ouvert. C'est le pendant de la règle inverse,
@@ -68,10 +69,16 @@ class WebBridgeService : Service() {
         // pas le faire ne se solde pas par un service inerte mais par la **mort du processus** —
         // c'est-à-dire l'application entière, avec le chiffrement en attente qu'elle portait. Le
         // cas se produisait quand le port était déjà occupé.
-        demarrerAuPremierPlan()
+        try {
+            demarrerAuPremierPlan()
+        } catch (e: IllegalStateException) {
+            // `ForegroundServiceStartNotAllowedException` : le temps accordé par Android est épuisé.
+            arreter("Android a refusé d'ouvrir le pont : réessayez plus tard")
+            return START_NOT_STICKY
+        }
 
         if (!WebBridge.demarrer(this)) {
-            arreter()
+            arreter(WebBridge.etat.value.erreur)
             return START_NOT_STICKY
         }
 
@@ -80,6 +87,13 @@ class WebBridgeService : Service() {
         // Pas de reprise automatique : voir la garde sur `intent` nul ci-dessus.
         return START_NOT_STICKY
     }
+
+    /**
+     * Android 15 accorde à ce type de service six heures par jour. Passé ce temps il prévient ici,
+     * et tue l'application entière si le service ne s'arrête pas dans les secondes qui suivent.
+     */
+    override fun onTimeout(startId: Int, fgsType: Int) =
+        arreter("Android limite le pont à six heures par jour : il vient de l'arrêter")
 
     private fun demarrerAuPremierPlan() {
         creerCanal(this)
@@ -179,8 +193,8 @@ class WebBridgeService : Service() {
         }
     }
 
-    private fun arreter() {
-        WebBridge.arreter(this)
+    private fun arreter(erreur: String? = null) {
+        WebBridge.arreter(this, erreur)
         refermerLesCoffres()
         scope?.cancel()
         scope = null
@@ -206,8 +220,8 @@ class WebBridgeService : Service() {
 
     override fun onDestroy() {
         // Le service peut être tué sans passer par `arreter` : le serveur doit fermer sa prise,
-        // sinon le port reste occupé jusqu'à la mort du processus.
-        WebBridge.arreter(this)
+        // sinon le port reste occupé jusqu'à la mort du processus. La raison d'un arrêt reste affichée.
+        WebBridge.arreter(this, WebBridge.etat.value.erreur)
         refermerLesCoffres()
         scope?.cancel()
         try {

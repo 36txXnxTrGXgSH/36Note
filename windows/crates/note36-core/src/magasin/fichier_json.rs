@@ -24,6 +24,12 @@ pub trait FichierJson: Serialize + DeserializeOwned + Default {
 
     /// Événement de surveillance correspondant à ce fichier.
     const CHANGEMENT: Changement;
+
+    /// Valeur prise quand le fichier existe mais ne se lit pas : la valeur par défaut, sauf pour ce
+    /// qu'elle ferait perdre. Elle est réécrite à la modification suivante.
+    fn si_illisible() -> Self {
+        Self::default()
+    }
 }
 
 /// Un fichier illisible a été remplacé par les valeurs par défaut.
@@ -63,6 +69,17 @@ impl Magasin {
     pub fn lire_fichier<T: FichierJson>(&self) -> Result<Lu<T>, ErreurMagasin> {
         let _garde = self.verrouiller()?;
         lire_json(&T::chemin(self.emplacement()))
+    }
+
+    /// Lit le fichier `T` **sans attendre le verrou**, pour l'écran : l'écriture atomique garantit
+    /// un fichier complet. Rien n'est réparé ni copié ; `None` s'il ne se lit pas pour l'instant
+    /// (l'écran garde ce qu'il montre), valeur par défaut s'il est absent.
+    pub fn lire_fichier_sans_attendre<T: FichierJson>(&self) -> Option<T> {
+        match lire_avec_reprises(&T::chemin(self.emplacement())) {
+            Ok(octets) => serde_json::from_slice(sans_bom(&octets)).ok(),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Some(T::default()),
+            Err(_) => None,
+        }
     }
 
     /// Transaction sur le fichier `T` : verrou, lecture, `modification`, écriture atomique. Si
@@ -105,7 +122,7 @@ impl Magasin {
 }
 
 /// Lecture sans verrou (à appeler sous verrou).
-fn lire_json<T: DeserializeOwned + Default>(chemin: &Path) -> Result<Lu<T>, ErreurMagasin> {
+fn lire_json<T: FichierJson>(chemin: &Path) -> Result<Lu<T>, ErreurMagasin> {
     let octets = match lire_avec_reprises(chemin) {
         Ok(octets) => octets,
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
@@ -124,7 +141,7 @@ fn lire_json<T: DeserializeOwned + Default>(chemin: &Path) -> Result<Lu<T>, Erre
         Err(erreur) => {
             let copie = copier_illisible(chemin, &octets)?;
             Ok(Lu {
-                valeur: T::default(),
+                valeur: T::si_illisible(),
                 avertissement: Some(Avertissement {
                     fichier: chemin.to_path_buf(),
                     copie,

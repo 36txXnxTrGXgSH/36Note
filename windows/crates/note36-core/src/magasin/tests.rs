@@ -799,6 +799,35 @@ fn surveillance_ignore_nos_ecritures() {
     );
 }
 
+/// Un autre programme remet exactement ce que nous avions écrit avant : c'est un changement,
+/// l'écran montre encore la suite.
+#[test]
+fn surveillance_retour_a_une_de_nos_ecritures() {
+    let dossier = DossierTemporaire::nouveau();
+    let nous = ouvrir(&dossier);
+    let surveillance = nous.surveiller().unwrap();
+    let chemin = nous.emplacement().meta_pc();
+    let ecrire = |mere: &str| {
+        nous.modifier_fichier(|m: &mut crate::donnees_pc::MetaPc| {
+            m.pages_meres.insert("page".into(), mere.into());
+            Ok::<_, ErreurMagasin>(())
+        })
+        .unwrap();
+        // Le temps que la surveillance voie cette écriture.
+        assert_eq!(recus(&surveillance, Duration::from_millis(800)), []);
+        fs::read(&chemin).unwrap()
+    };
+    let (a, b) = (ecrire("a"), ecrire("b"));
+    // L'autre programme défait notre changement, puis le refait.
+    for contenu in [&a, &b] {
+        ecrire_atomique(&chemin, contenu).unwrap();
+        assert_eq!(
+            surveillance.recv_timeout(Duration::from_secs(10)),
+            Ok(Changement::MetaPc)
+        );
+    }
+}
+
 #[test]
 fn surveillance_regroupe_les_rafales() {
     let dossier = DossierTemporaire::nouveau();
@@ -1052,6 +1081,71 @@ fn attente_en_suspens_reprise_par_la_demande_suivante() {
     }
 }
 
+/// Racine écrite par une version plus récente (numéro de format, champ que celle-ci ne connaît
+/// pas) : réécrite telle quelle, comme les champs inconnus des notes.
+#[test]
+fn racine_du_fichier_conservee() {
+    let dossier = DossierTemporaire::nouveau();
+    let e = emplacement(&dossier);
+    fs::create_dir_all(e.racine()).unwrap();
+    let futur = r#"{"app":"36Note","version":2,"exportedAt":1,"items":[],"images":{},"futur":{"a":1}}"#;
+    fs::write(e.donnees(), futur).unwrap();
+    let relu = || -> serde_json::Value { serde_json::from_slice(&fs::read(e.donnees()).unwrap()).unwrap() };
+    let nous = ouvrir(&dossier);
+    ajouter(&nous, "Une");
+    ajouter(&nous, "Deux");
+    assert_eq!(
+        (&relu()["version"], &relu()["futur"]["a"]),
+        (&2.into(), &1.into())
+    );
+    assert_eq!(relu()["items"].as_array().unwrap().len(), 2);
+    // Un autre programme change la racine : c'est la sienne qui est gardée.
+    fs::write(e.donnees(), futur.replace(r#""a":1"#, r#""a":7"#)).unwrap();
+    nous.lire().unwrap();
+    ajouter(&nous, "Trois");
+    assert_eq!(relu()["futur"]["a"], 7);
+}
+
+/// Sur une clé USB (FAT), les dates vont de 2 s en 2 s : deux écritures de même taille peuvent
+/// porter la même. Le contenu fait foi tant que la date est toute fraîche.
+#[test]
+fn meme_taille_et_meme_date_arrondie() {
+    let dossier = DossierTemporaire::nouveau();
+    let nous = ouvrir(&dossier);
+    let autre = ouvrir(&dossier);
+    let chemin = nous.emplacement().donnees();
+    let secondes = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let arrondie = SystemTime::UNIX_EPOCH + Duration::from_secs(secondes / 2 * 2);
+    let dater = || {
+        let fichier = fs::OpenOptions::new().write(true).open(&chemin).unwrap();
+        fichier.set_modified(arrondie).unwrap();
+    };
+    ajouter(&autre, "Lundi");
+    dater();
+    assert_eq!(nous.lire().unwrap()[0].title, "Lundi");
+    autre
+        .modifier(|base| {
+            base[0].title = "Mardi".into();
+            Ok::<_, ErreurMagasin>(())
+        })
+        .unwrap();
+    dater();
+    assert_eq!(nous.lire().unwrap()[0].title, "Mardi");
+
+    // Date assez ancienne au moment de la lecture : elle suffit, le fichier n'est plus relu.
+    let ancienne = arrondie - Duration::from_secs(60);
+    let fichier = fs::OpenOptions::new().write(true).open(&chemin).unwrap();
+    fichier.set_modified(ancienne).unwrap();
+    drop(fichier);
+    nous.lire().unwrap();
+    let depart = nous.relectures();
+    nous.lire().unwrap();
+    assert_eq!(nous.relectures(), depart);
+}
+
 #[test]
 fn lire_ne_relit_pas_un_fichier_inchange() {
     let dossier = DossierTemporaire::nouveau();
@@ -1082,8 +1176,18 @@ fn passage_par_le_secours_signale() {
     ajouter(&nous, "Perdue");
     let surveillance = nous.surveiller().unwrap();
 
+    assert_eq!(nous.reprise_du_secours(), None);
     fs::write(nous.emplacement().donnees(), b"{abime").unwrap();
     assert_eq!(nous.lire().unwrap()[0].title, "Sauvée");
+    // Retenu jusqu'à ce que l'utilisateur le sache, pour qui n'est pas abonné.
+    assert!(matches!(
+        nous.reprise_du_secours(),
+        Some(Chargement::DepuisSecours {
+            copie_illisible: Some(_)
+        })
+    ));
+    nous.noter_reprise_signalee();
+    assert_eq!(nous.reprise_du_secours(), None);
     let fin = Instant::now() + ATTENTE_EVENEMENT;
     let mut vu = false;
     while let Some(reste) = fin.checked_duration_since(Instant::now()) {

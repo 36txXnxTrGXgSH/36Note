@@ -3,6 +3,7 @@ package com.note36.app
 import android.app.Application
 import com.note36.app.data.NoteAccess
 import com.note36.app.data.NotesRepository
+import com.note36.app.data.ReperesDuCache
 import com.note36.app.data.Settings
 import com.note36.app.partage.RaccourcisPartage
 import com.note36.app.widget.WidgetUpdater
@@ -55,8 +56,11 @@ class Note36App : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        ReperesDuCache.oublierLesPerimes(dataDir)
         repository = NotesRepository(this)
         settings = Settings(this)
+        // Notes reprises de la copie de secours, ou perdues : ce qui manque n'a pas été supprimé.
+        if (repository.fichierIllisible) settings.oublierIdentifiantAppareil()
         access = NoteAccess(repository)
         suivreLesWidgets()
         suivreLesCiblesDePartage()
@@ -97,13 +101,14 @@ class Note36App : Application() {
      * Le second flux compte autant que le premier : reverrouiller un coffre doit **retirer** son
      * contenu du bureau à l'instant, pas au prochain changement de texte.
      *
-     * `drop(1)` écarte la valeur initiale que tout `StateFlow` émet à l'abonnement : sans lui,
-     * chaque démarrage du processus redessinerait les widgets pour rien. Le regroupement de
+     * La valeur initiale que tout `StateFlow` émet à l'abonnement est écartée pour les notes, mais
+     * pas pour les verrous : si Android a tué 36Note coffre ouvert, le bureau garde le texte déjà
+     * dessiné, et seul ce premier passage, tous coffres fermés, l'en retire. Le regroupement de
      * 150 ms évite de redessiner à chaque frappe pendant une saisie.
      */
     private fun suivreLesWidgets() {
         portee.launch {
-            merge(repository.items.drop(1), access.unlockedIdsFlow.drop(1))
+            merge(repository.items.drop(1), access.unlockedIdsFlow)
                 .debounce(150)
                 .collect { WidgetUpdater.rafraichir(this@Note36App) }
         }

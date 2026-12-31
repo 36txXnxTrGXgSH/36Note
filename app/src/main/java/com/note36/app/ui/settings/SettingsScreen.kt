@@ -1,10 +1,15 @@
 package com.note36.app.ui.settings
 
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.ui.semantics.Role
+import java.util.Locale
+import com.note36.app.data.Crypto
 import android.Manifest
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -47,6 +52,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -58,9 +64,8 @@ import com.note36.app.data.Item
 import com.note36.app.data.SortMode
 import com.note36.app.data.ThemeMode
 import com.note36.app.data.exchange.Exporter
+import com.note36.app.data.exchange.ImportRouter
 import com.note36.app.ui.NotesViewModel
-import com.note36.app.ui.IMPORT_REFUSE
-import com.note36.app.ui.PENDING_IMPORT
 import com.note36.app.ui.common.ConfirmDialog
 import com.note36.app.ui.common.NouveautesDialog
 import com.note36.app.ui.common.SelectionDialog
@@ -71,7 +76,11 @@ import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(viewModel: NotesViewModel) {
+fun SettingsScreen(
+    viewModel: NotesViewModel,
+    /** Demande où enregistrer une sauvegarde de ce nom ; `null` : toute la base. */
+    enregistrer: (nom: String, choisis: Set<String>?) -> Unit
+) {
     val themeMode by viewModel.themeMode.collectAsState()
     val dynamicColor by viewModel.dynamicColor.collectAsState()
     val gridView by viewModel.gridView.collectAsState()
@@ -88,7 +97,7 @@ fun SettingsScreen(viewModel: NotesViewModel) {
     var enregistrerSelection by remember { mutableStateOf(false) }
     /* 0 = fermé ; sinon le nombre de versions à dérouler. Voir le bouton « Nouveautés ». */
     var nouveautesOuvertes by remember { mutableStateOf(false) }
-    var importCandidates by remember { mutableStateOf<List<Item>>(emptyList()) }
+    var importCandidates by remember { mutableStateOf<ImportRouter.Outcome.Document?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
 
     val notificationPermission = rememberLauncherForActivityResult(
@@ -98,40 +107,24 @@ fun SettingsScreen(viewModel: NotesViewModel) {
         if (!granted) message = "Notifications refusées : l'alerte ne pourra pas s'afficher."
     }
 
-    /*
-     * Enregistrement dans un dossier choisi.
-     *
-     * `CreateDocument` ouvre le sélecteur du système : l'utilisateur désigne l'emplacement et le
-     * nom, et l'application reçoit une URI valable pour cette écriture-là. Aucune permission de
-     * stockage n'est demandée, et 36Note n'obtient aucun droit permanent sur le disque.
-     *
-     * Le contenu à écrire est préparé **avant** d'ouvrir le sélecteur et retenu ici : le
-     * rappel arrive après un aller-retour par une autre application, et l'état de l'écran a pu
-     * être recomposé entre-temps.
-     */
-    var contenuAEnregistrer by remember { mutableStateOf<String?>(null) }
-    val enregistreur = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("application/json")
-    ) { uri ->
-        val contenu = contenuAEnregistrer
-        contenuAEnregistrer = null
-        message = when {
-            uri == null -> null  // L'utilisateur a renoncé : rien à annoncer.
-            contenu == null -> "Rien à enregistrer."
-            Exporter.writeToUri(context, uri, contenu) -> "Sauvegarde enregistrée."
-            // Un échec doit se dire : une sauvegarde qu'on croit faite est pire qu'une
-            // sauvegarde ratée.
-            else -> "Enregistrement impossible à cet emplacement."
+    // Une base avec ses photos prend quelques secondes : on n'en lance pas deux.
+    val libre = viewModel.travailEnCours == null
+    fun partager(nom: String, choisis: Set<String>?) {
+        scope.launch {
+            message = viewModel.occupe("Préparation de la sauvegarde…") {
+                Exporter.partagerSauvegarde(context, nom) { viewModel.ecrireSauvegarde(it, choisis) }
+            }
         }
     }
 
     val backupPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             scope.launch {
-                val content = withContext(Dispatchers.IO) { Exporter.readText(context, uri) }
-                val parsed = if (content != null) viewModel.previewBackup(content) else emptyList()
-                if (parsed.isEmpty()) message = "Fichier de sauvegarde illisible."
-                else importCandidates = parsed
+                when (val lu = viewModel.occupe("Lecture du fichier…") { viewModel.lireFichier(uri) }) {
+                    is ImportRouter.Outcome.Document -> importCandidates = lu
+                    ImportRouter.Outcome.TropGros -> Unit // Déjà dit par le ViewModel.
+                    else -> message = "Fichier de sauvegarde illisible."
+                }
             }
         }
     }
@@ -141,6 +134,7 @@ fun SettingsScreen(viewModel: NotesViewModel) {
             title = "Sauvegarde",
             message = message.orEmpty(),
             confirmLabel = "D'accord",
+            seulBouton = true,
             onDismiss = { message = null },
             onConfirm = { message = null }
         )
@@ -168,9 +162,7 @@ fun SettingsScreen(viewModel: NotesViewModel) {
             onDismiss = { enregistrerSelection = false },
             onConfirm = { chosen ->
                 enregistrerSelection = false
-                contenuAEnregistrer = viewModel.exportedSelection(chosen)
-                enregistreur.launch(Exporter.safeFileName("36Note-selection", "36note"))
-                AppForeground.expectExternalActivity()
+                enregistrer(Exporter.safeFileName("36Note-selection", "36note"), chosen.takeIf { it.size != items.size })
             }
         )
     }
@@ -183,34 +175,23 @@ fun SettingsScreen(viewModel: NotesViewModel) {
             onDismiss = { exportSelection = false },
             onConfirm = { chosen ->
                 exportSelection = false
-                Exporter.shareAsFile(
-                    context,
-                    "36Note-selection.36note",
-                    viewModel.exportedSelection(chosen),
-                    "application/json"
-                )
+                partager("36Note-selection.36note", chosen)
             }
         )
     }
 
-    if (importCandidates.isNotEmpty()) {
+    importCandidates?.let { candidates ->
         SelectionDialog(
             title = "Que faut-il ajouter à vos notes ?",
-            items = importCandidates,
+            items = candidates.items,
             confirmLabel = "Importer",
-            onDismiss = { importCandidates = emptyList() },
+            onDismiss = {
+                candidates.images?.oublier()
+                importCandidates = null
+            },
             onConfirm = { chosen ->
-                val candidates = importCandidates
-                importCandidates = emptyList()
-                scope.launch {
-                    val count = viewModel.importParsed(candidates, chosen)
-                    // PENDING_IMPORT : la question du choix de version est posée par-dessus
-                    message = when {
-                        count == PENDING_IMPORT || count == IMPORT_REFUSE -> null
-                        count > 0 -> "$count élément(s) ajouté(s) ou mis à jour."
-                        else -> "Rien de nouveau à importer."
-                    }
-                }
+                importCandidates = null
+                viewModel.lancerImport(candidates, chosen)
             }
         )
     }
@@ -282,9 +263,13 @@ fun SettingsScreen(viewModel: NotesViewModel) {
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { viewModel.setSortMode(mode) }
+                            .selectable(selected = sortMode == mode, role = Role.RadioButton) { viewModel.setSortMode(mode) }
                     ) {
-                        RadioButton(selected = sortMode == mode, onClick = { viewModel.setSortMode(mode) })
+                        RadioButton(
+                            selected = sortMode == mode,
+                            onClick = null,
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        )
                         Text(mode.label, style = MaterialTheme.typography.bodyMedium)
                     }
                 }
@@ -335,7 +320,7 @@ fun SettingsScreen(viewModel: NotesViewModel) {
             SectionTitle("Sécurité", Icons.Default.Lock)
             Text(
                 "Les notes protégées sont chiffrées en AES-256 avec une clé dérivée de votre mot de passe " +
-                    "(PBKDF2, 120 000 itérations). Le mot de passe n'est jamais enregistré. " +
+                    "(PBKDF2, ${"%,d".format(Locale.FRENCH, Crypto.PBKDF2_ITERATIONS)} itérations). Le mot de passe n'est jamais enregistré. " +
                     "Le déverrouillage biométrique s'appuie sur le Keystore matériel de l'appareil.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -426,14 +411,8 @@ fun SettingsScreen(viewModel: NotesViewModel) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Button(
-                onClick = {
-                    Exporter.shareAsFile(
-                        context,
-                        "36Note-sauvegarde.36note",
-                        viewModel.exportedBackup(),
-                        "application/json"
-                    )
-                },
+                onClick = { partager("36Note-sauvegarde.36note", null) },
+                enabled = libre,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Icon(Icons.Default.Upload, contentDescription = null)
@@ -441,7 +420,7 @@ fun SettingsScreen(viewModel: NotesViewModel) {
             }
             OutlinedButton(
                 onClick = { exportSelection = true },
-                enabled = items.isNotEmpty(),
+                enabled = libre && items.isNotEmpty(),
                 modifier = Modifier.fillMaxWidth()
             ) { Text("Partager une sélection…") }
 
@@ -451,11 +430,8 @@ fun SettingsScreen(viewModel: NotesViewModel) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             OutlinedButton(
-                onClick = {
-                    contenuAEnregistrer = viewModel.exportedBackup()
-                    enregistreur.launch(Exporter.safeFileName("36Note-sauvegarde", "36note"))
-                    AppForeground.expectExternalActivity()
-                },
+                onClick = { enregistrer(Exporter.safeFileName("36Note-sauvegarde", "36note"), null) },
+                enabled = libre,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Icon(Icons.Default.Save, contentDescription = null)
@@ -463,7 +439,7 @@ fun SettingsScreen(viewModel: NotesViewModel) {
             }
             OutlinedButton(
                 onClick = { enregistrerSelection = true },
-                enabled = items.isNotEmpty(),
+                enabled = libre && items.isNotEmpty(),
                 modifier = Modifier.fillMaxWidth()
             ) { Text("Enregistrer une sélection dans un dossier…") }
             OutlinedButton(
@@ -473,6 +449,7 @@ fun SettingsScreen(viewModel: NotesViewModel) {
                     // armé et ferait sauter le reverrouillage automatique suivant.
                     AppForeground.expectExternalActivity()
                 },
+                enabled = libre,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Icon(Icons.Default.Download, contentDescription = null)
@@ -537,9 +514,11 @@ private fun ThemeChip(label: String, selected: Boolean, onClick: () -> Unit) {
 private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
+            .toggleable(value = checked, role = Role.Switch, onValueChange = onChange)
     ) {
         Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = onChange)
+        Switch(checked = checked, onCheckedChange = null, modifier = Modifier.minimumInteractiveComponentSize())
     }
 }

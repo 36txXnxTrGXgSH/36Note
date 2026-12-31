@@ -5,6 +5,7 @@ import com.note36.app.Note36App
 import com.note36.app.data.exchange.Exporter
 import com.note36.app.data.exchange.HtmlSupport
 import com.note36.app.ui.NotesViewModel
+import com.note36.app.ui.poserMotDePasse
 import com.note36.app.widget.WidgetContent
 import java.security.SecureRandom
 import kotlinx.serialization.json.Json
@@ -170,7 +171,7 @@ class ImagesCellulesTest {
 
         // L'export .36note emporte donc aussi l'image de la cellule, chiffrée.
         val tout = app.repository.items.value
-        val fichier = Exporter.toNote36(tout, Exporter.imagesPour(app, tout))
+        val fichier = Exporter.toNote36(tout, Exporter.imagesPour(app, tout).toMap())
         assertTrue(fichier.contains(cellule.id))
         assertFalse(fichier.contains("cellule\""))
         val relus = Exporter.parseNote36(fichier, targetParentId = null)
@@ -182,7 +183,7 @@ class ImagesCellulesTest {
         val reference = poserImage("photo-du-coffre")
         val vm = NotesViewModel(app)
         val coffre = vm.createFolder(null, "Coffre")!!
-        assertTrue(vm.setLock(coffre, "motdepasse36"))
+        assertTrue(vm.poserMotDePasse(coffre, "motdepasse36"))
         val noteId = vm.createNote(coffre, "Secret")!!
         val blocs = listOf(Block(id = "tab", type = BlockType.TABLE, table = TableData().ajouterImage(1, 0, reference)))
         vm.updateBlocks(noteId, blocs)
@@ -263,7 +264,7 @@ class ImagesCellulesTest {
             .ajouterImage(0, 1, original).ajouterImage(1, 1, ImageRef(id = "cible", key = "k"))
         val sous = CopieTableau.extraire(table, CopieTableau.Rectangle(0, 1, 0, 1))
         assertEquals(listOf(original), sous.imagesAt(0, 0))
-        CopieTableau.derniereCopie = sous
+        CopieTableau.retenir(sous, protegee = false)
         assertEquals(sous, CopieTableau.copieCorrespondant("b\n"))
         assertNull(CopieTableau.copieCorrespondant("autre chose"))
 

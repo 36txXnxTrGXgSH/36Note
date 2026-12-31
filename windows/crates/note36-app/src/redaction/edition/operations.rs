@@ -101,10 +101,7 @@ impl Edition {
     pub fn changer_casse(&mut self, casse: Casse) -> bool {
         let (a, b) = self.plage_visee();
         let mut nouveaux = Vec::new();
-        for n in a.ligne..=b.ligne {
-            let Some(m) = self.doc.morceau(n) else {
-                continue;
-            };
+        for (n, m) in self.doc.morceaux_des_lignes(a.ligne..=b.ligne) {
             let car: Vec<char> = m.texte.chars().collect();
             let debut = if n == a.ligne { a.colonne.min(car.len()) } else { 0 };
             let fin = if n == b.ligne {
@@ -157,22 +154,19 @@ impl Edition {
         let Some(lignes) = self.lignes_operables() else {
             return false;
         };
-        let contenus: Vec<Morceau> = lignes.iter().filter_map(|&n| self.doc.morceau(n)).collect();
+        let contenus = self.doc.morceaux_des_lignes(lignes.iter().copied());
         if contenus.len() != lignes.len() {
             return false;
         }
-        let textes: Vec<&str> = contenus.iter().map(|m| m.texte.as_str()).collect();
+        let textes: Vec<&str> = contenus.iter().map(|(_, m)| m.texte.as_str()).collect();
         let ordre = textes::ordre_des_lignes(&textes, operation);
         let nouveaux = lignes
             .iter()
             .zip(&ordre)
-            .map(|(&n, &i)| (n, contenus[i].clone()))
+            .map(|(&n, &i)| (n, contenus[i].1.clone()))
             .collect();
         let mut change = self.doc.remplacer_morceaux(nouveaux);
-        // De la fin vers le début : les numéros des lignes d'avant restent justes.
-        for &n in lignes[ordre.len()..].iter().rev() {
-            change |= self.doc.supprimer_ligne(n);
-        }
+        change |= self.doc.supprimer_lignes(&lignes[ordre.len()..]);
         if !change {
             return false;
         }
@@ -215,10 +209,7 @@ impl Edition {
         let decalage = i32::try_from(prefixe.encode_utf16().count()).unwrap_or(0);
         let mut ajoutees = Vec::new();
         let mut nouveaux = Vec::new();
-        for n in lignes {
-            let Some(m) = self.doc.morceau(n) else {
-                continue;
-            };
+        for (n, m) in self.doc.morceaux_des_lignes(lignes) {
             let premier = m.texte.chars().next();
             let texte = match (etat, premier) {
                 (EtatCase::Vide, Some(CASE)) => m.texte.replacen(CASE, &CASE_COCHEE.to_string(), 1),

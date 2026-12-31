@@ -311,3 +311,18 @@ fn cellule_reecrite_a_l_identique_rien_d_ecrit() {
     assert_eq!(banc.fichier(), fichier);
     assert_eq!(banc.journal(), journal);
 }
+
+/// Tableau aux lignes inégales (autre version, fichier retouché) : la cellule manquante est
+/// ajoutée, le connecteur ne s'arrête pas.
+#[test]
+fn modifier_une_cellule_absente_d_une_ligne_plus_courte() {
+    let mut bloc = bloc_tableau(&lignes(&[&["a", "b", "c"], &["d", "e", "f"]]), false);
+    let id = bloc.id.clone();
+    bloc.table.as_mut().unwrap().rows[1].truncate(1);
+    let mut blocs = vec![bloc];
+    modifier_cellule(&mut blocs, &id, 1, 2, "neuf", false).unwrap();
+    assert_eq!(
+        blocs[0].table.as_ref().unwrap().rows,
+        lignes(&[&["a", "b", "c"], &["d", "", "neuf"]])
+    );
+}

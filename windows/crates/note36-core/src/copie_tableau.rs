@@ -193,7 +193,7 @@ pub fn vers_html(table: &TableData, couleur: impl Fn(i32) -> String) -> String {
 }
 
 /// Relit un texte tabulé (`depuisTexte`) ; `None` si ce n'est pas un tableau (pas de
-/// tabulation, ou une seule cellule). Lignes complétées à la même largeur.
+/// tabulation, ou une seule cellule). Lignes complétées à la même largeur (voir [`completer`]).
 pub fn depuis_texte(brut: &str) -> Option<Vec<Vec<String>>> {
     let texte = brut.replace("\r\n", "\n").replace('\r', "\n");
     let texte = texte.trim_end_matches('\n');
@@ -228,15 +228,23 @@ pub fn depuis_texte(brut: &str) -> Option<Vec<Vec<String>>> {
     if lignes.len() * largeur < 2 {
         return None;
     }
-    Some(
-        lignes
-            .into_iter()
-            .map(|mut l| {
-                l.resize(largeur, String::new());
-                l
-            })
-            .collect(),
-    )
+    completer(&mut lignes);
+    Some(lignes)
+}
+
+/// Complète les lignes d'une grille lue dans le presse-papiers à la largeur de la plus longue.
+///
+/// Une grille hors des bornes d'un tableau reste telle quelle : [`coller`] la refuse de toute
+/// façon, et une seule ligne très large parmi des milliers ferait réserver des millions de
+/// cases, jusqu'à épuiser la mémoire.
+pub fn completer<T: Clone + Default>(grille: &mut [Vec<T>]) {
+    let largeur = grille.iter().map(Vec::len).max().unwrap_or(0);
+    if grille.len() > LIGNES_MAX || largeur > COLONNES_MAX {
+        return;
+    }
+    for ligne in grille {
+        ligne.resize(largeur, T::default());
+    }
 }
 
 /// Une cellule collée : son texte et sa teinte de la palette (déjà ramenée à la plus proche).

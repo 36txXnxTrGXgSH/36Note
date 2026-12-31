@@ -11,6 +11,7 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.note36.app.MainActivity
+import com.note36.app.Note36App
 import com.note36.app.R
 import com.note36.app.data.Item
 import com.note36.app.data.NotesRepository
@@ -31,6 +32,9 @@ object ExpiryNotifier {
     private const val EXTRA_ID = "note_id"
     private val LEAD_TIME = TimeUnit.HOURS.toMillis(1)
 
+    /** Un rappel peut sonner en avance de quelques minutes : Android regroupe les réveils. */
+    private const val TOLERANCE = 15 * 60_000L
+
     fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val channel = NotificationChannel(
@@ -46,9 +50,12 @@ object ExpiryNotifier {
     private fun alarmManager(context: Context): AlarmManager? =
         context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
 
+    /** Une notification se lit écran verrouillé : le titre d'une note protégée n'y va pas. */
+    private fun titreAnnonce(item: Item) = if (item.isProtected) "Note protégée" else item.title
+
     private fun pendingIntent(context: Context, item: Item): PendingIntent {
         val intent = Intent(context, ExpiryReceiver::class.java).apply {
-            putExtra(EXTRA_TITLE, item.title)
+            putExtra(EXTRA_TITLE, titreAnnonce(item))
             putExtra(EXTRA_ID, item.id)
         }
         return PendingIntent.getBroadcast(
@@ -127,8 +134,16 @@ object ExpiryNotifier {
     /** Reçoit le rappel programmé et affiche la notification. */
     class ExpiryReceiver : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            val title = intent.getStringExtra(EXTRA_TITLE).orEmpty().ifBlank { "Note temporaire" }
             val id = intent.getStringExtra(EXTRA_ID).orEmpty()
+            // La note a pu changer après la pose du rappel : supprimée ou prolongée depuis le PC,
+            // protégée depuis.
+            val note = (context.applicationContext as? Note36App)?.repository?.find(id)
+            val expiry = note?.expiresAt ?: return
+            if (expiry - System.currentTimeMillis() > LEAD_TIME + TOLERANCE) {
+                reschedule(context, listOf(note), enabled = true)
+                return
+            }
+            val title = titreAnnonce(note).ifBlank { "Note temporaire" }
 
             ensureChannel(context)
 
@@ -148,8 +163,10 @@ object ExpiryNotifier {
                 .setPriority(NotificationCompat.PRIORITY_DEFAULT)
                 .build()
 
-            runCatching {
+            try {
                 NotificationManagerCompat.from(context).notify(id.hashCode(), notification)
+            } catch (e: SecurityException) {
+                // Notifications refusées dans les réglages d'Android : rien à annoncer.
             }
         }
     }

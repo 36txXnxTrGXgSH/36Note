@@ -620,22 +620,19 @@ const Word = (() => {
     } else {
       avantCommande();
     }
-    const bloc = note.blocs.find((b) => b.id === ici.id);
-    if (!bloc || bloc.type === 'TABLE' || bloc.type === 'IMAGE') return;
-    const bornes = bornesDesLignes(bloc, ici, replie);
-    try {
-      // Ce qui vient d'être tapé part d'abord : le téléphone doit voir le même texte.
-      toucher();
-      await enregistrerSiBesoin();
+    // Ce qui vient d'être tapé part d'abord : le téléphone doit voir le même texte.
+    toucher();
+    await confier('', async (cible) => {
+      const bloc = cible.blocs.find((b) => b.id === ici.id);
+      if (!bloc || bloc.type === 'TABLE' || bloc.type === 'IMAGE') return;
+      const bornes = bornesDesLignes(bloc, ici, replie);
       await api('/api/style', {
-        corps: { id: note.id, bloc: bloc.id, debut: bornes.debut, fin: bornes.fin, paragraphe: valeur }
+        corps: { id: cible.id, bloc: bloc.id, debut: bornes.debut, fin: bornes.fin, paragraphe: valeur }
       });
-      await rechargerNote();
+      if (!(await rechargerNote(cible))) return;
       placerCurseur(curseur);
       stable = instantane();
-    } catch (e) {
-      signaler(e.message);
-    }
+    });
   }
 
   /** Les lignes du bloc de code du curseur, si le curseur y est. */
@@ -949,6 +946,7 @@ const Word = (() => {
     construire();
     const nouvelleNote = noteAffichee !== note.id;
     const curseur = nouvelleNote ? null : positionCurseur();
+    libererImages();
     page.textContent = '';
     page.contentEditable = note.modifiable ? 'true' : 'false';
 
@@ -1008,6 +1006,27 @@ const Word = (() => {
     majEtat();
   }
 
+  /** Plus rien de la note dans la page, ni dans l'historique d'annulation. */
+  function vider() {
+    if (minuterieSaisie) clearTimeout(minuterieSaisie);
+    minuterieSaisie = null;
+    saisieEnCours = false;
+    noteAffichee = null;
+    historique = [];
+    refaire = [];
+    stable = null;
+    ligneCourante = null;
+    if (!page) return;
+    page.textContent = '';
+    gouttiere.textContent = '';
+    etat.textContent = '';
+    // Ctrl+F y a recopié le texte sélectionné.
+    champRecherche.value = '';
+    champRemplacement.value = '';
+    compteur.textContent = '';
+    panneauRecherche.hidden = true;
+  }
+
   // ---------------------------------------------------------------- relecture
 
   function styleVide(s) {
@@ -1034,7 +1053,7 @@ const Word = (() => {
         }
         continue;
       }
-      const t = n.nodeValue.replace(/ /g, ' ').replace(/[​﻿]/g, '');
+      const t = n.nodeValue.replace(/[\u200b\ufeff]/g, '');
       if (!t) continue;
       brFinal = false;
       const span = n.parentElement && n.parentElement.closest('span.f');
@@ -1046,6 +1065,11 @@ const Word = (() => {
     }
     // Le `<br>` qui termine une ligne n'est là que pour lui donner une hauteur.
     if (brFinal && texte.endsWith('\n')) texte = texte.slice(0, -1);
+    // Une espace insécable entre deux caractères (« 12 000 € ») appartient à la note, même au bord
+    // d'un lien ou d'un mot en gras. En bout de ligne ou collée à une autre espace, c'est le
+    // navigateur qui l'a mise pour l'afficher.
+    texte = texte.replace(/\u00a0/g, (c, i, s) =>
+      (/\S/.test(s[i - 1] || '') && /\S/.test(s[i + 1] || '') ? c : ' '));
     return { texte: texte, portions: portions };
   }
 
@@ -1754,28 +1778,36 @@ const Word = (() => {
 
   async function insererImage(fichier) {
     if (!note || !note.modifiable) return;
+    const cible = note;
     avantCommande();
     const index = emplacementApresCurseur();
+    const precedent = index > 0 ? note.blocs[index - 1].id : null;
     // La découpe du paragraphe doit être visible dans la page AVANT l'enregistrement : celui-ci
     // relit la page, et une page restée d'un seul tenant annulerait la découpe.
     dessiner();
     toucher();
+    signaler('Préparation de l’image…');
     try {
-      await enregistrer();
-      signaler('Préparation de l’image…');
       const donnees = await reduireImage(fichier);
-      const reponse = await api('/api/image', { corps: { id: note.id, donnees: donnees } });
-      await rechargerNote();
-      // Le téléphone a posé l'image en fin de note : on la ramène sous la ligne du curseur.
-      const i = note.blocs.findIndex((b) => b.id === reponse.bloc);
-      if (i >= 0 && i !== index) {
-        const [image] = note.blocs.splice(i, 1);
-        note.blocs.splice(Math.min(index, note.blocs.length), 0, image);
-        dessiner();
-        toucher();
-      }
-      stable = instantane();
-      signaler('Image ajoutée.');
+      if (note !== cible) return;
+      await confier('Envoi de l’image…', async () => {
+        const reponse = await api('/api/image', { corps: { id: cible.id, donnees: donnees }, delai: 60000 });
+        if (!(await rechargerNote(cible))) return;
+        // Le téléphone a posé l'image en fin de note : on la ramène sous la ligne du curseur.
+        const i = cible.blocs.findIndex((b) => b.id === reponse.bloc);
+        if (i >= 0) {
+          const [image] = cible.blocs.splice(i, 1);
+          const p = cible.blocs.findIndex((b) => b.id === precedent);
+          const place = precedent === null ? 0 : (p < 0 ? i : p + 1);
+          cible.blocs.splice(place, 0, image);
+          if (place !== i) {
+            dessiner();
+            toucher();
+          }
+        }
+        stable = instantane();
+        signaler('Image ajoutée.');
+      });
     } catch (e) {
       signaler(e.message);
     }
@@ -1810,16 +1842,11 @@ const Word = (() => {
   }
 
   /** Rotation d'un quart de tour : le fichier est réécrit sur le téléphone, puis la note relue. */
-  async function pivoterImage(id, sens) {
-    if (!note || !note.modifiable) return;
-    try {
-      await enregistrerSiBesoin();
-      const reponse = await api('/api/image-pivoter', { corps: { id: note.id, bloc: id, sens: sens } });
-      if (reponse && reponse.modifie) note.base = reponse.modifie;
-      await rechargerNote();
-    } catch (e) {
-      signaler(e.message);
-    }
+  function pivoterImage(id, sens) {
+    return confier('Rotation de l’image…', async (cible) => {
+      await api('/api/image-pivoter', { corps: { id: cible.id, bloc: id, sens: sens }, delai: 60000 });
+      await rechargerNote(cible);
+    });
   }
 
   /*
@@ -2158,6 +2185,9 @@ const Word = (() => {
   return {
     mode: mode,
     dessiner: dessiner,
+    vider: vider,
+    position: positionCurseur,
+    placer: placerCurseur,
     synchroniser: synchroniser,
     commande: commande,
     // Avant une modification faite par le téléphone (image envoyée dans une cellule) : la note

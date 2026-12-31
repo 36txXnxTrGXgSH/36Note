@@ -273,3 +273,27 @@ fn export_markdown_d_une_note_protegee_averti() {
         "avertissement affiché"
     );
 }
+
+/// Android nomme « .36note.json » une sauvegarde enregistrée dans un dossier : c'en est une quand
+/// même, pas un texte à mettre dans une note.
+#[test]
+fn sauvegarde_reconnue_a_son_contenu() {
+    let (d, m) = magasin("json");
+    let t = Trousseau::nouveau();
+    rapide(&m, &t, "Courses\nPain");
+    let sortie = d.0.join("36Note-sauvegarde.36note.json");
+    exporter_vers(&m, &t, &CibleExport::DossierRapide, &sortie).unwrap();
+
+    let (_d2, m2) = magasin("json-relue");
+    let t2 = Trousseau::nouveau();
+    let issue = importer_depuis(&m2, &t2, &sortie, None).unwrap();
+    assert!(matches!(issue, IssueImport::Sauvegarde { .. }), "{issue:?}");
+    assert!(titres(&m2).contains(&"Courses".to_owned()));
+
+    // Un JSON ordinaire reste un texte.
+    let autre = fichier(&d, "reglages.json", b"{\"app\": \"Autre\"}");
+    assert!(matches!(
+        importer_depuis(&m2, &t2, &autre, None).unwrap(),
+        IssueImport::Note { .. }
+    ));
+}

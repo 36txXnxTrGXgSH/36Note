@@ -83,7 +83,11 @@ atomique, et depuis que deux fils écrivent, deux mutations simultanées partira
   plus que l'application.
 - Un dossier **en clair** qui abrite un coffre fermé ne peut pas non plus être supprimé depuis le
   PC : il emporterait le coffre avec lui.
-- Reverrouiller sur le téléphone la retire du navigateur **à l'instant** : même magasin de clés.
+- Reverrouiller sur le téléphone la retire du navigateur au sondage suivant (cinq secondes ; jusqu'à
+  une minute dans un onglet caché, où le navigateur espace les minuteries) : l'éditeur, le titre,
+  l'historique d'annulation et les images sont vidés, pas seulement masqués. Une saisie pas encore
+  enregistrée reste en mémoire dans l'onglet, sans être affichée, et part quand la note est rouverte
+  sur le téléphone. Pont injoignable pendant trois sondages : même traitement pour ce qui est protégé.
 - Supprimer ou déplacer un élément protégé depuis le PC est refusé. Le déplacement, en
   particulier, exige de re-chiffrer tout un sous-arbre avec une autre clé
   (`NotesViewModel.moveItem`) : refaire ce parcours en double serait la meilleure façon de le
@@ -101,8 +105,17 @@ pont, pas celui de l'écran. Le prix est payé de trois façons :
 
 1. une notification permanente affiche le pont tant qu'il tourne ;
 2. le couper (à la main, par la notification, ou par l'extinction automatique au bout de trente
-   minutes sans requête) reverrouille tout — `WebBridgeService.refermerLesCoffres` ;
+   minutes sans usage) reverrouille tout — `WebBridgeService.refermerLesCoffres` ;
 3. l'écran des réglages le dit en toutes lettres.
+
+**« Sans usage »** : la page sonde toutes les cinq secondes, même oubliée dans un onglet. Cachée, ou
+sans un geste depuis une minute, elle l'annonce (`X-36-Veille`) et sa requête ne repousse pas
+l'extinction. L'instant du dernier usage est gardé hors de la liste des navigateurs : la vider
+(« Déconnecter tous les navigateurs ») ne doit pas couper le pont.
+
+⚠️ Android 15 n'accorde que six heures par jour à un service `dataSync`, puis appelle `onTimeout` et
+tue l'application s'il ne s'arrête pas dans les secondes qui suivent. Le service s'arrête donc, et la
+raison reste affichée dans les réglages ; même chose si Android refuse de le démarrer.
 
 Le réglage « Reverrouiller dès que je quitte la note ou le dossier » continue, lui, de
 s'appliquer normalement à la navigation dans l'application.
@@ -123,10 +136,13 @@ s'appliquer normalement à la navigation dans l'application.
 | **`application/json` exigé** sur tout POST | Un formulaire hébergé ailleurs — il ne sait poser que trois types, jamais celui-là |
 | CSP `default-src 'none'; connect-src 'self'`, `no-store`, `nosniff` | L'exfiltration en cas d'injection, et les notes laissées dans le cache du PC |
 | Bornes de requête (100 lignes d'en-tête, budget 20 s, corps 4 Mo, file de 16) | Le déni de service avant authentification |
+| Gros corps (image 24 Mo, synchronisation 32 Mo) **avec un jeton seulement**, et le temps de passer à 50 Ko/s | La mémoire du téléphone remplie par une machine sans code |
+| `catch (Throwable)` autour de chaque requête | Un JSON imbriqué cent mille fois, dont le débordement de pile fermerait 36Note |
 | Bornes de contenu (2 000 blocs, 2 Mo de texte, 5 000 lignes de tableau) | Une requête bricolée qui remplirait le téléphone |
 | Filtrage de `\r\n` dans les en-têtes écrits | L'injection d'en-tête via un titre de note |
 | Réglage « lecture seule » | Un code deviné qui pourrait tout effacer |
-| Conflit **409** sur `updatedAt` | Écraser en silence une modification faite sur le téléphone |
+| Conflit **409** si `updatedAt` n'est plus celui de l'ouverture (plus récent **ou** plus ancien) | Écraser en silence une modification faite ailleurs |
+| **507** tant que le fichier de notes n'est pas écrit | « Enregistré » affiché pour une note que seul la mémoire du téléphone connaît |
 
 ### Ce qui n'est **pas** protégé, et qu'il faut dire
 
@@ -212,6 +228,10 @@ référence. Sans cela, le contrôle de concurrence de `/api/note` refuse l'enre
 en **409** — « cette note a été modifiée sur le téléphone » — alors que c'est la page elle-même
 qui venait de la modifier. Le test navigateur a attrapé exactement cela.
 
+⚠️ La réponse porte aussi `avant`, la version que l'opération a trouvée. La page n'adopte la nouvelle
+date que si elle connaissait celle-là : sinon elle croirait avoir vu ce qui a été écrit sur le
+téléphone entre-temps, et l'effacerait à l'enregistrement suivant.
+
 ### ⚠️ Le suivi d'un glissement se fait sur `window`, pas sur la poignée
 `setPointerCapture` promet de continuer à livrer les mouvements une fois le doigt sorti de
 l'élément. Elle échoue silencieusement dans plusieurs situations, et le geste s'arrête alors au
@@ -236,6 +256,34 @@ par défaut, et bascule en champ de saisie au clic. Trois pièges déjà rencont
 - le retour en lecture arrive **après** une promesse d'enregistrement : la note a pu être
   refermée entre-temps (on quitte un champ en cliquant sur un dossier), d'où une garde sur
   `note` nul. Le test navigateur a attrapé exactement cela, en console.
+
+### ⚠️ Rien de ce qui est tapé ne se perd sans un choix
+Règles de `app.js`, éprouvées une à une par `SaisieNavigateurTest` :
+
+- Une seule écriture à la fois (`seul`). Des lettres tapées pendant l'envoi restent « Modifié… » et
+  partent ensuite (`revision`).
+- « Non enregistré » reste affiché, en rouge, tant que le téléphone n'a pas la saisie. Sans réponse,
+  ou téléphone plein (507), la page réessaie toutes les cinq secondes.
+- Quitter la note (autre note, dossier, déconnexion) attend l'enregistrement. S'il est refusé, la
+  page demande : garder la saisie dans une copie « … (copie du PC) » (note modifiée des deux côtés,
+  ou supprimée), l'abandonner, ou rester.
+- Une opération faite par le téléphone (style, tableau, image) n'a lieu que si l'enregistrement
+  d'avant a réussi (`confier`) ; sinon le bandeau redit pourquoi. Pendant qu'elle dure, la page ne se
+  modifie pas : la frappe va dans un champ hors de vue (`tampon`), lettres composées et collage
+  compris, puis elle est rendue là où l'on tapait, cellule de tableau comprise. ⚠️ Annuler les
+  `beforeinput` ne suffit pas : ceux d'une composition ne s'annulent pas.
+- Session expirée ou note reverrouillée : la saisie attend en mémoire (`rangerNote`), rien n'est
+  affiché, et elle revient avec la note (`suivreLaNote`). Fermer l'onglet la perd : le navigateur
+  prévient d'abord.
+- Une réponse perdue en route n'est pas un conflit : chaque page envoie son identifiant (`page`), et
+  le téléphone reconnaît sa dernière écriture. Il refuse une requête plus ancienne (`revision`)
+  arrivée après elle.
+- Téléphone plein, une création, une copie ou une suppression est faite dans sa mémoire : la page
+  continue comme si c'était écrit, et le dit (`faitMemePlein`). La refaire la ferait deux fois.
+
+Côté téléphone, `WebApi` ne traite qu'une écriture à la fois et relit la note juste avant d'écrire.
+Préparer une photo est long et se fait hors de ce verrou. Un coffre refermé en cours de route donne
+423, jamais « ok ».
 
 ## Tableaux : la structure passe par le téléphone (1.7)
 
@@ -563,8 +611,10 @@ corps ; 4 Mo sinon) et rend `{ecrits, supprimes, images}`, chacun
     unique `data/Coffres.verifier` — la même que l'import d'une sauvegarde : le porteur d'un
     élément est le plus proche ancêtre (ou lui-même) qui a un `lock` ; s'il y en a un,
     `lockOwnerId` = ce porteur et le contenu d'une note est chiffré ; sinon ni `lockOwnerId` ni
-    contenu chiffré ; un `lock` retiré ou changé n'est admis que si tous les éléments qui le
-    désignaient sont réécrits dans la même requête. Une note (ou un dossier) **en clair** entrée
+    contenu chiffré ; un `lock` retiré ou changé (autre mot de passe : `Coffres.memeCle`, un simple
+    réglage du verrou n'en est pas un) n'est admis que si tous les éléments qui le
+    désignaient sont réécrits dans la même requête. Un coffre ouvert dont la requête change le mot de
+    passe compte comme **fermé** : sa clé est l'ancienne. Une note (ou un dossier) **en clair** entrée
     dans un coffre **ouvert** sur le téléphone y est **chiffrée** avec sa clé (la réponse porte
     l'empreinte de la forme chiffrée) ; coffre **fermé**, ou écart que le chiffrement ne répare
     pas (verrou retiré avec des notes qui le désignent encore, note protégée sortie de son coffre,
@@ -575,8 +625,12 @@ corps ; 4 Mo sinon) et rend `{ecrits, supprimes, images}`, chacun
     éléments que la requête touche sont examinés : un défaut ancien que rien ne touche ne bloque
     pas la synchronisation.
 - Après : `forgetContent` des éléments écrits ou chiffrés au passage (le cache déchiffré servirait l'ancien contenu),
-  `forget` d'un élément dont le `lock` a changé et des supprimés ; fichiers d'images que plus rien
-  ne cite effacés.
+  `forget` d'un élément dont le mot de passe a changé et des supprimés ; fichiers d'images que plus
+  rien ne cite effacés.
+- **507** si le téléphone n'a pas pu écrire son fichier de notes (`NotesRepository.ecrireMaintenant`),
+  ici comme pour `etat` : le PC n'enregistre alors aucun accord et recommencera. Les anciennes images
+  restent, l'ancien fichier les cite encore ; elles partent à la prochaine requête dont l'écriture
+  réussit. Rien n'est réécrit quand le fichier contient déjà cet état.
 - Images : acceptées seulement si un élément écrit (ou déjà à jour) de la même requête les cite
   (`imageIds` ou blocs), sinon 409 ; base64 d'au moins 28 octets (IV + étiquette), sinon 400 ;
   posées seulement **après** la mutation admise ; posées si absentes (`reposerChiffre`),
@@ -590,14 +644,14 @@ par le pont, rien ne se règle depuis le PC.
 
 ## Tests
 
-`app/src/test/java/com/note36/app/web/` — 65 tests.
+`app/src/test/java/com/note36/app/web/`.
 
-- **`PontWebTest`** (42) : serveur réellement démarré sur une prise, requêtes HTTP réelles.
+- **`PontWebTest`** (83) : serveur réellement démarré sur une prise, requêtes HTTP réelles.
   Autorisation, DNS rebinding, type de contenu, notes protégées dans les deux sens (y compris le
   fait qu'un coffre fermé ne laisse **pas** lister ce qu'il contient), conflit 409, lecture seule,
   bornes, injection d'en-tête, report de la mise en forme, connexions muettes, en-têtes de
   sécurité, étiquetage des interfaces.
-- **`SyncPontTest`** (22) : `/api/sync/…` — refus hors `127.0.0.1` sans le réglage (avant le
+- **`SyncPontTest`** (32) : `/api/sync/…` — refus hors `127.0.0.1` sans le réglage (avant le
   jeton), jeton exigé, lecture et écriture refusées sans JSON ou sans le réglage de modification,
   manifeste sans titre, note protégée jamais déchiffrée, 409 par empreinte, suppressions
   (avis `synchro`, dossier non vidé, parent absent), élément protégé en clair refusé, images
@@ -616,6 +670,11 @@ par le pont, rien ne se règle depuis le PC.
   (`setInputFiles`) et **fait glisser** la poignée de redimensionnement avec la souris, qui
   produit de vrais événements de pointeur : c'est le geste qui est éprouvé, pas seulement la
   fonction derrière.
+
+- **`SaisieNavigateurTest`** (33) : la perte de frappe, dans un vrai Chromium piloté par CDP
+  (`pilote-saisie-cdp.js`, sans Playwright). Le pilote agit sur la page ; le test joue le téléphone
+  (note modifiée ou supprimée, coffre refermé, pont coupé, téléphone plein) à sa demande.
+- **`WebBridgeServiceTest`** (2) : ce qu'Android peut refuser ou reprendre au service.
 
 ### Les deux leçons de méthode que ces tests appliquent
 
@@ -638,8 +697,12 @@ PONTWEB_MODULES="/chemin/vers/node_modules" \
 ./gradlew testDebugUnitTest
 ```
 
-Node et Playwright ne font pas partie du projet : chacun les installe où il veut et indique
-leurs chemins. S'ils manquent, `PontWebNavigateurTest` s'abstient **en le disant**.
+Les tests pilotés par CDP (`SaisieNavigateurTest`, `StylesNavigateurTest`,
+`ImagesCellulesNavigateurTest`) n'ont besoin que de `NODE_BIN` et de `CHROMIUM` (l'exécutable d'un
+Chromium).
+
+Node, Chromium et Playwright ne font pas partie du projet : chacun les installe où il veut et
+indique leurs chemins. S'ils manquent, ces tests s'abstiennent **en le disant**.
 
 ---
 

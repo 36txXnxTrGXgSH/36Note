@@ -102,6 +102,15 @@ object Palette {
         Color(0xFFFFFFFF)  // blanc
     )
 
+    /** Nom de chaque teinte, le même que dans 36Note pour Windows : ce que lit TalkBack. */
+    val noms: List<String> = listOf(
+        "Gris", "Rouge", "Rose", "Violet", "Indigo", "Bleu", "Cyan", "Turquoise", "Vert", "Citron",
+        "Jaune", "Orange", "Brun", "Ardoise", "Rouge néon", "Magenta électrique", "Violet néon",
+        "Indigo électrique", "Bleu électrique", "Cyan néon", "Turquoise néon", "Vert acidulé",
+        "Vert lime", "Citron électrique", "Jaune néon", "Orange vif", "Orange incandescent",
+        "Rose flashy", "Blanc"
+    )
+
     fun accent(index: Int): Color = accents.getOrElse(index) { accents[0] }
 
     /** Fond de carte lisible en clair comme en sombre. */

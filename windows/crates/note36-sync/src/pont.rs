@@ -57,6 +57,10 @@ pub enum ErreurPont {
     /// Connexion impossible, délai dépassé, liaison coupée.
     #[error("téléphone injoignable : {0}")]
     Injoignable(String),
+    /// La demande (`POST`) est partie en entier et sa réponse n'est pas arrivée, ou est illisible :
+    /// le téléphone l'a peut-être exécutée.
+    #[error("le téléphone n'a pas répondu ({0}) : la demande a peut-être été exécutée")]
+    ReponsePerdue(String),
     /// Pas encore appairé.
     #[error("téléphone non appairé : saisissez le code affiché sur le téléphone")]
     NonAppaire,
@@ -383,7 +387,10 @@ impl ClientPont {
 
     /// `POST` JSON vers une adresse du pont (`/api/creer`, `/api/renommer`…).
     pub fn envoyer_json(&self, chemin: &str, corps: &Value) -> Result<Value, ErreurPont> {
-        self.json("POST", chemin, Some(corps), true)
+        self.json("POST", chemin, Some(corps), true).map_err(|e| match e {
+            ErreurPont::ReponseIllisible => ErreurPont::ReponsePerdue(e.to_string()),
+            autre => autre,
+        })
     }
 
     fn json<T: DeserializeOwned, C: Serialize + ?Sized>(
@@ -443,7 +450,10 @@ impl ClientPont {
         }
         flux.flush().map_err(injoignable)?;
 
-        let (statut, corps) = lire_reponse(&mut flux)?;
+        let (statut, corps) = lire_reponse(&mut flux).map_err(|e| match methode {
+            "POST" => ErreurPont::ReponsePerdue(e.to_string()),
+            _ => e,
+        })?;
         if (200..300).contains(&statut) {
             Ok(corps)
         } else {

@@ -62,6 +62,20 @@ object CopieTableau {
      * mises en forme et images ([collerTableau]). Sinon, c'est un collage de texte ordinaire.
      */
     @Volatile var derniereCopie: TableData? = null
+        private set
+
+    @Volatile private var protegee = false
+
+    /** Retient des cellules copiées ; [protegee] si elles viennent d'une note protégée. */
+    fun retenir(copie: TableData, protegee: Boolean) {
+        this.protegee = protegee
+        derniereCopie = copie
+    }
+
+    /** Un coffre se ferme : ce qui en vient, avec la clé de ses images, ne doit pas lui survivre. */
+    fun oublierLesProtegees() {
+        if (protegee) derniereCopie = null
+    }
 
     /** Les cellules gardées par [derniereCopie], si [texte] est bien ce qui avait été copié. */
     fun copieCorrespondant(texte: String?): TableData? {

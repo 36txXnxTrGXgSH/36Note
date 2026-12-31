@@ -34,7 +34,8 @@ pub const LISEZ_MOI: &str = "LISEZ-MOI.txt";
 pub const TEMOIN: &str = ".36note-installation";
 /// Scripts d'une installation faite par `installer.ps1`, retirés à la mise à jour.
 pub const ANCIENS_OUTILS: [&str; 2] = ["desinstaller.ps1", "commun.ps1"];
-/// Nom du désinstalleur déplacé dans le dossier temporaire quand il ne peut pas s'effacer.
+/// Nom du désinstalleur déplacé dans le dossier temporaire (ou à côté du dossier installé) quand il
+/// ne peut pas s'effacer.
 pub const PREFIXE_DESINSTALLEUR_TEMPORAIRE: &str = "36Note-desinstalleur-";
 
 /// Les deux raccourcis : nom, arguments, index de l'icône dans `36note.exe`, description.
@@ -99,6 +100,8 @@ pub struct BilanInstallation {
     /// Une mise à jour interrompue a été annulée au début.
     pub reparee: bool,
     pub bureau: bool,
+    /// Raccourcis non créés : la raison. 36Note est installé quand même.
+    pub raccourcis_refuses: Option<String>,
     pub notes: PathBuf,
 }
 
@@ -117,17 +120,28 @@ impl BilanInstallation {
         } else {
             format!("36Note installé dans « {} ».", self.dossier.display())
         });
-        lignes.push(if self.bureau {
-            "Raccourcis « 36Note » et « 36Note Rapide » créés dans le menu Démarrer et sur le bureau."
-                .to_owned()
-        } else {
-            "Raccourcis « 36Note » et « 36Note Rapide » créés dans le menu Démarrer.".to_owned()
-        });
+        if self.raccourcis_refuses.is_none() {
+            lignes.push(if self.bureau {
+                "Raccourcis « 36Note » et « 36Note Rapide » créés dans le menu Démarrer et sur le bureau."
+                    .to_owned()
+            } else {
+                "Raccourcis « 36Note » et « 36Note Rapide » créés dans le menu Démarrer.".to_owned()
+            });
+        }
         lignes.push(format!(
             "Vos notes n'ont pas été touchées ({}).",
             self.notes.display()
         ));
         lignes
+    }
+
+    /// Ce qui n'a pas pu être fait, et comment s'en passer.
+    pub fn manque(&self) -> Option<String> {
+        let raison = self.raccourcis_refuses.as_ref()?;
+        Some(format!(
+            "Raccourcis non créés ({raison}). Lancez 36Note depuis « {} », ou relancez l'installation.",
+            self.dossier.join(EXE_APPLICATION).display()
+        ))
     }
 }
 
@@ -188,6 +202,16 @@ fn verifier_ferme(dossier: &Path, sauf: Option<&Path>) -> Result<(), ErreurInsta
     }
 }
 
+/// Attend que `chemin`, qui vient d'être copié, soit vraiment sur le disque : l'ancienne version est
+/// effacée juste après l'échange, une coupure de courant ne doit pas laisser des fichiers vides à
+/// sa place. Fichier en lecture seule : il ne s'ouvre pas, la copie reste celle de Windows.
+fn pousser(chemin: &Path) -> io::Result<()> {
+    match fs::OpenOptions::new().write(true).open(chemin) {
+        Ok(fichier) => fichier.sync_all(),
+        Err(_) => Ok(()),
+    }
+}
+
 /// Copie récursive de `de` dans `vers` (créé).
 fn copier_dossier(de: &Path, vers: &Path) -> io::Result<()> {
     fs::create_dir_all(vers)?;
@@ -198,6 +222,7 @@ fn copier_dossier(de: &Path, vers: &Path) -> io::Result<()> {
             copier_dossier(&entree.path(), &cible)?;
         } else {
             fs::copy(entree.path(), &cible)?;
+            pousser(&cible)?;
         }
     }
     Ok(())
@@ -222,6 +247,7 @@ fn poser(charge: &Charge, dossier: &Path) -> Result<(), ErreurInstallation> {
                 fs::copy(source, &cible).map_err(io("copier", source))?;
             }
         }
+        pousser(&cible).map_err(io("écrire", &cible))?;
     }
     Ok(())
 }
@@ -311,7 +337,9 @@ pub fn installer(
         }
         poser(charge, &nouveau)?;
         let temoin = nouveau.join(TEMOIN);
-        fs::write(&temoin, TEXTE_TEMOIN).map_err(io("écrire", &temoin))
+        fs::write(&temoin, TEXTE_TEMOIN)
+            .and_then(|()| pousser(&temoin))
+            .map_err(io("écrire", &temoin))
     };
     if let Err(erreur) = preparer() {
         let _ = fs::remove_dir_all(&nouveau);
@@ -342,20 +370,29 @@ pub fn installer(
         let _ = fs::remove_dir_all(&ancien);
     }
 
+    // L'entrée d'abord : dès que les programmes sont en place, 36Note doit pouvoir se désinstaller.
+    let entree = Entree::pour(dest, note36_core::VERSION, taille_installee(dest));
+    registre.ecrire(&entree).map_err(ErreurInstallation::Registre)?;
+
+    // Un raccourci refusé (dossier redirigé, stratégie du poste) n'empêche pas 36Note de servir : le
+    // bilan le dit.
     let mut dossiers: Vec<&Path> = vec![&cibles.menu_demarrer];
     if options.bureau {
         dossiers.push(&cibles.bureau);
     }
-    creer_raccourcis(dest, &dossiers)?;
-
-    let entree = Entree::pour(dest, note36_core::VERSION, taille_installee(dest));
-    registre.ecrire(&entree).map_err(ErreurInstallation::Registre)?;
+    let mut raccourcis_refuses = None;
+    for dossier in dossiers {
+        if let Err(erreur) = creer_raccourcis(dest, &[dossier]) {
+            raccourcis_refuses = Some(erreur.to_string());
+        }
+    }
 
     Ok(BilanInstallation {
         dossier: dest.clone(),
         mise_a_jour,
         reparee,
         bureau: options.bureau,
+        raccourcis_refuses,
         notes: cibles.notes.actuel.clone(),
     })
 }
@@ -420,22 +457,30 @@ pub fn desinstaller(
 
 /// Efface le désinstalleur qui tourne ; Windows le refuse en général : il est alors déplacé
 /// dans le dossier temporaire (un exécutable en cours se renomme), d'où le prochain lancement
-/// de l'installeur l'efface ([`purger_temporaires`]).
+/// de l'installeur l'efface ([`purger_temporaires`]). Dossier temporaire sur un autre disque, où un
+/// programme en cours ne peut pas aller : à côté du dossier installé.
 fn retirer_soi_meme(chemin: &Path, temporaire: &Path) -> Result<Option<PathBuf>, ErreurInstallation> {
     if fs::remove_file(chemin).is_ok() {
         return Ok(None);
     }
-    fs::create_dir_all(temporaire).map_err(io("créer le dossier", temporaire))?;
     let horodatage = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or_default();
-    let cible = temporaire.join(format!(
+    let nom = format!(
         "{PREFIXE_DESINSTALLEUR_TEMPORAIRE}{}-{horodatage}.exe",
         std::process::id()
-    ));
-    fs::rename(chemin, &cible).map_err(io("déplacer le désinstalleur", chemin))?;
-    Ok(Some(cible))
+    );
+    let cible = temporaire.join(&nom);
+    let deplace = fs::create_dir_all(temporaire).and_then(|()| fs::rename(chemin, &cible));
+    let Err(erreur) = deplace else {
+        return Ok(Some(cible));
+    };
+    let voisinage = chemin.parent().and_then(Path::parent);
+    match voisinage.map(|v| v.join(&nom)) {
+        Some(cible) if fs::rename(chemin, &cible).is_ok() => Ok(Some(cible)),
+        _ => Err(io("déplacer le désinstalleur", chemin)(erreur)),
+    }
 }
 
 /// Efface les désinstalleurs laissés dans le dossier temporaire par une désinstallation

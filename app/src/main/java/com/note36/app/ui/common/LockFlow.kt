@@ -2,8 +2,14 @@ package com.note36.app.ui.common
 
 import androidx.fragment.app.FragmentActivity
 import com.note36.app.data.Crypto
+import com.note36.app.data.Item
 import com.note36.app.ui.NotesViewModel
 import com.note36.app.util.Biometrics
+
+/** Ce que devient le contenu, une fois le mot de passe retiré : [dessus] est le dossier protégé qui le couvre encore. */
+fun messageSansProtection(dessus: Item?): String =
+    if (dessus == null) "Le contenu sera de nouveau enregistré en clair sur l'appareil."
+    else "Le contenu restera protégé par le dossier « ${dessus.title.ifBlank { "Sans titre" }} » qui le contient."
 
 /** Enchaînements liés à la biométrie (activation puis déverrouillage). */
 object LockFlow {
@@ -75,9 +81,13 @@ object LockFlow {
             cipher = cipher,
             onSuccess = { authenticated ->
                 val bytes = runCatching { Crypto.unwrapWithBiometricCipher(authenticated, payload) }.getOrNull()
-                if (bytes == null) onResult(false, "Déchiffrement impossible")
-                else if (viewModel.unlockWithKeyBytes(itemId, bytes)) onResult(true, null)
-                else onResult(false, "Clé invalide")
+                if (bytes != null && viewModel.unlockWithKeyBytes(itemId, bytes)) onResult(true, null)
+                else {
+                    // Clé recréée depuis (empreinte ajoutée), ou mot de passe changé ailleurs : cette
+                    // enveloppe n'ouvrira plus jamais rien, et l'empreinte serait redemandée sans fin.
+                    viewModel.clearBiometricPayload(itemId)
+                    onResult(false, "L'empreinte n'ouvre plus cet élément : utilisez le mot de passe")
+                }
             },
             onError = { message -> onResult(false, message) }
         )

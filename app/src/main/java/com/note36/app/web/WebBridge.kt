@@ -58,7 +58,7 @@ private const val TRACES_MAX = 20
  * - **Il ne sort pas de la liaison locale.** Aucune redirection de port, aucun relais, aucun
  *   service distant : ce qui traverse le pont ne quitte pas le réseau où se trouvent les deux
  *   appareils.
- * - **Il ne survit pas à l'inactivité.** Trente minutes sans requête et il se coupe seul.
+ * - **Il ne survit pas à l'inactivité.** Trente minutes sans usage et il se coupe seul.
  * - **Il ne délivre jamais le contenu d'une note verrouillée**, et n'accepte aucun mot de passe :
  *   voir `WebApi`.
  */
@@ -99,9 +99,12 @@ object WebBridge {
         val routeur = WebRouter(app, appairage)
         return try {
             traces.clear()
-            val serveurLocal = HttpServer(PORT, journal = ::consigner, grosCorpsSync = routeur::grosCorpsSyncAdmis) {
-                routeur.traiter(it)
-            }
+            val serveurLocal = HttpServer(
+                PORT,
+                journal = ::consigner,
+                grosCorpsSync = routeur::grosCorpsSyncAdmis,
+                grosCorpsImage = routeur::grosCorpsImageAdmis
+            ) { routeur.traiter(it) }
             serveurLocal.start()
             serveur = serveurLocal
             demarreA = System.currentTimeMillis()
@@ -122,14 +125,15 @@ object WebBridge {
         }
     }
 
-    fun arreter(context: Context) {
+    /** [erreur] : pourquoi le pont s'est arrêté, si ce n'est pas l'utilisateur qui l'a coupé. */
+    fun arreter(context: Context, erreur: String? = null) {
         serveur?.stop()
         serveur = null
         demarreA = 0L
         appairage.surChangementDeCode = null
         // Les jetons meurent avec le pont : un PC ne garde aucun accès après la coupure.
         appairage.toutRevoquer()
-        publier(context.applicationContext, erreur = null)
+        publier(context.applicationContext, erreur)
     }
 
     /** Rafraîchit l'état publié (adresses, nombre de clients). */
@@ -147,7 +151,8 @@ object WebBridge {
     /**
      * Inactivité, en millisecondes.
      *
-     * Comptée depuis la dernière requête **ou** depuis l'allumage si aucun navigateur ne s'est
+     * Comptée depuis le dernier usage par un navigateur (une page qui sonde sans personne devant ne
+     * compte pas) **ou** depuis l'allumage si aucun navigateur ne s'est
      * jamais connecté : sans ce second cas, un pont ouvert par erreur et jamais utilisé serait
      * précisément celui qui resterait ouvert toute la nuit.
      */

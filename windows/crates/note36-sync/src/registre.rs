@@ -155,9 +155,16 @@ pub struct Accord {
     pub empreinte: String,
     /// Date (epoch ms) à laquelle les deux côtés sont tombés d'accord sur cette empreinte.
     pub accord_le: i64,
+    /// Empreintes des accords d'avant, du plus ancien au plus récent ([`ACCORDS_D_AVANT`] au plus) :
+    /// un manifeste du dossier partagé qui en cite une ne connaît pas encore le changement suivant.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub avant: Vec<String>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
+
+/// Nombre d'accords passés dont l'empreinte est gardée, par élément.
+const ACCORDS_D_AVANT: usize = 8;
 
 /// `sync/<source>/registre.json`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -423,6 +430,33 @@ pub fn lire_base(magasin: &Magasin, source: &str, id: &str) -> Resultat<Option<I
     Ok(base.filter(|item| item.id == id && empreinte(item) == accord.empreinte))
 }
 
+/// [`lire_base`] pour plusieurs éléments, en une seule lecture du registre ; ceux sans base
+/// utilisable sont omis.
+pub fn lire_bases(
+    magasin: &Magasin,
+    source: &str,
+    ids: &BTreeSet<String>,
+) -> Resultat<BTreeMap<String, Item>> {
+    let dossier = dossier_source(magasin, source)?;
+    let _garde = magasin.verrouiller()?;
+    let registre = lire_registre_sans_verrou(&dossier)?;
+    let mut bases = BTreeMap::new();
+    for id in ids {
+        let Some(accord) = registre.elements.get(id) else {
+            continue;
+        };
+        let base = match lire_json::<Item>(&chemin_base(&dossier, id)?) {
+            Ok(base) => base,
+            Err(ErreurRegistre::Illisible(_)) => None,
+            Err(e) => return Err(e),
+        };
+        if let Some(base) = base.filter(|item| &item.id == id && empreinte(item) == accord.empreinte) {
+            bases.insert(id.clone(), base);
+        }
+    }
+    Ok(bases)
+}
+
 /// Enregistre l'accord atteint avec la source, **après** une synchro entièrement réussie.
 ///
 /// `accordes` est l'état convenu complet : chaque élément tel qu'il est maintenant des deux
@@ -474,11 +508,19 @@ pub fn enregistrer_accord_partiel(
         let valeur = empreinte(item);
         let accord = match ancien.elements.get(*id) {
             Some(precedent) if precedent.empreinte == valeur => precedent.clone(),
-            _ => Accord {
-                empreinte: valeur.clone(),
-                accord_le: maintenant,
-                extra: Map::new(),
-            },
+            precedent => {
+                let mut avant = precedent.map_or_else(Vec::new, |p| {
+                    let passes = p.avant.iter().chain([&p.empreinte]);
+                    passes.filter(|e| **e != valeur).cloned().collect()
+                });
+                avant.drain(..avant.len().saturating_sub(ACCORDS_D_AVANT));
+                Accord {
+                    empreinte: valeur.clone(),
+                    accord_le: maintenant,
+                    avant,
+                    extra: Map::new(),
+                }
+            }
         };
         // Une base déjà juste n'est pas réécrite.
         let deja = matches!(lire_json::<Item>(chemin), Ok(Some(b)) if b.id == *id && empreinte(&b) == valeur);

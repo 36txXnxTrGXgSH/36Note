@@ -66,6 +66,18 @@ class EditorHistory(initial: EditorSnapshot) {
         refresh()
     }
 
+    /**
+     * La note vient de changer ailleurs (partage, page web, PC) : [snapshot] devient le point de
+     * départ. Annuler plus loin effacerait ce qui vient d'arriver.
+     */
+    fun repartir(snapshot: EditorSnapshot) {
+        states.clear()
+        states += snapshot
+        index = 0
+        lastTouchedBlock = null
+        refresh()
+    }
+
     fun undo(): EditorSnapshot? {
         if (index <= 0) return null
         index--

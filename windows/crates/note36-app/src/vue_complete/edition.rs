@@ -64,14 +64,17 @@ impl VueComplete {
         }
         let voulue = self.choix.page.clone().filter(|id| self.item(id).is_some());
         // Coffre refermé : l'éditeur sans texte en attente disparaît (le formulaire revient).
-        if let Some(ed) = &self.editeur
-            && self.verrouille(ed.id())
-            && !ed.non_ecrite()
-            && let Some(ed) = self.editeur.take()
+        if self
+            .editeur
+            .as_ref()
+            .is_some_and(|ed| self.verrouille(ed.id()) && !ed.non_ecrite())
         {
-            self.images.liberer(ed.proprietaire());
-            // Texte déchiffré mis à zéro, au mieux (D-048, comme le mode rapide).
-            ed.effacer();
+            self.valider_titre();
+            if let Some(ed) = self.editeur.take() {
+                self.images.liberer(ed.proprietaire());
+                // Texte déchiffré mis à zéro, au mieux (D-048, comme le mode rapide).
+                ed.effacer();
+            }
         }
         if self.editeur.as_ref().map(EditeurPage::id) == voulue.as_deref() {
             return;
@@ -93,6 +96,20 @@ impl VueComplete {
                 ed.autoriser_images(true);
                 ed
             });
+        }
+    }
+
+    /// Titre de la page en cours de saisie : validé et envoyé à l'écriture, comme en quittant la
+    /// page (fermeture de la fenêtre, coffre refermé). Pas dans [`Self::tout_enregistrer`], appelé
+    /// aussi pendant la frappe : la saisie s'y fermerait.
+    pub fn valider_titre(&mut self) {
+        let renommage = self
+            .editeur
+            .as_mut()
+            .filter(|ed| !ed.supprimee())
+            .and_then(|ed| Some((ed.id().to_owned(), ed.terminer_titre()?)));
+        if let Some((id, titre)) = renommage {
+            self.ecrire(OperationVue::Renommer { id, titre });
         }
     }
 
@@ -378,6 +395,16 @@ impl VueComplete {
             .lancer(&self.trousseau, porteur, mot_de_passe, move || reveil());
     }
 
+    /// Le délai d'inactivité est-il dépassé, avec un coffre encore ouvert ?
+    pub(super) fn reverrouillage_du(&self, maintenant: Instant) -> bool {
+        coffres_ui::reverrouillage_du(
+            self.reverrouillage_minutes,
+            self.derniere_activite,
+            maintenant,
+            &self.trousseau,
+        )
+    }
+
     /// Reverrouillage : page quittée dont le verrou a `autoRelock`, inactivité.
     pub(super) fn suivre_protection(&mut self, maintenant: Instant, ctx: &egui::Context) {
         if self.choix.page != self.page_precedente {
@@ -392,12 +419,7 @@ impl VueComplete {
             self.page_precedente = self.choix.page.clone();
             self.deverrouillage.changer_d_element();
         }
-        if coffres_ui::reverrouillage_du(
-            self.reverrouillage_minutes,
-            self.derniere_activite,
-            maintenant,
-            &self.trousseau,
-        ) {
+        if self.reverrouillage_du(maintenant) {
             self.derniere_activite = maintenant;
             self.verrouiller(None);
         }

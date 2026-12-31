@@ -2,6 +2,7 @@ package com.note36.app.data
 
 import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import java.security.KeyStore
@@ -152,7 +153,14 @@ object Crypto {
 
     /** Cipher à passer à BiometricPrompt pour envelopper la clé d'une note. */
     fun biometricEncryptCipher(): Cipher = Cipher.getInstance("AES/GCM/NoPadding").apply {
-        init(Cipher.ENCRYPT_MODE, biometricKey())
+        try {
+            init(Cipher.ENCRYPT_MODE, biometricKey())
+        } catch (e: KeyPermanentlyInvalidatedException) {
+            // Une empreinte ajoutée ou retirée annule la clé pour toujours. Elle n'ouvre plus rien :
+            // on en crée une autre, sinon la biométrie resterait « indisponible » à jamais.
+            deleteBiometricKey()
+            init(Cipher.ENCRYPT_MODE, biometricKey())
+        }
     }
 
     /** Cipher à passer à BiometricPrompt pour désenvelopper la clé d'une note. */

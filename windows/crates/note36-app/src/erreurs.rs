@@ -135,6 +135,12 @@ pub fn message_sans_contenu(message: &str) -> String {
         Some(i) => (&premiere[..i + "value:".len()], true),
         None => (premiere, false),
     };
+    // La bibliothèque standard cite en dernier la chaîne mal découpée, telle quelle : elle peut
+    // contenir elle-même un accent grave, tout ce qui suit est donc du contenu.
+    let (premiere, chaine_citee) = match premiere.find(" of `") {
+        Some(i) => (&premiere[..i], true),
+        None => (premiere, false),
+    };
     let mut sortie = String::new();
     let mut reste = premiere;
     while let Some(debut) = reste.find(['`', '\'', '"']) {
@@ -155,7 +161,9 @@ pub fn message_sans_contenu(message: &str) -> String {
         }
     }
     sortie.push_str(reste);
-    if coupe {
+    if chaine_citee {
+        sortie.push_str(" of `[masqué]`");
+    } else if coupe {
         sortie.push_str(" [masqué]");
     }
     if sortie.chars().count() > MESSAGE_MAX {
@@ -265,6 +273,14 @@ mod tests {
         assert_eq!(m, "byte index 20 is out of range of `[masqué]`");
         let m = message_sans_contenu("valeur inattendue \"MotDePasse_2026\"");
         assert!(!m.contains("MotDePasse"), "{m}");
+        // La note citée contient elle-même un accent grave ou une apostrophe.
+        for message in [
+            "byte index 40 is out of bounds of `Portail ` code 4521`",
+            "byte index 9 is not a char boundary; it is inside 'é' (bytes 8..10) of `Clé' ` code 4521`",
+        ] {
+            let m = message_sans_contenu(message);
+            assert!(!m.contains("4521") && m.starts_with("byte index"), "{m}");
+        }
     }
 
     #[test]

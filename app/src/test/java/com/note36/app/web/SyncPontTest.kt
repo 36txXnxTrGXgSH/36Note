@@ -339,6 +339,138 @@ class SyncPontTest {
         assertEquals("désormais en clair", app.repository.find(secrete.id)!!.blocks.single().text)
     }
 
+    /** Mot de passe changé sur le PC : dossier et contenu réécrits ensemble, coffre resté ouvert ici. */
+    @Test
+    fun `mot de passe change sur le PC, coffre reste ouvert sur le telephone, tout est admis`() {
+        val (ancienneCle, coffre, secrete) = coffre("secret")
+        app.access.open(coffre.id, ancienneCle)
+        val (verrou, cle) = Crypto.createLock("nouveau-mot-de-passe")
+        val dossier = coffre.copy(lock = verrou)
+        val note = secrete.copy(encrypted = app.access.encodeBlocks(cle, listOf(Block(id = "b1", text = "rechiffré"))))
+
+        val reponse = appliquer(deuxEcritures(dossier, Empreinte.de(coffre), note, Empreinte.de(secrete)))
+        assertEquals("$reponse", 200, statutDe(reponse, "ecrits", coffre.id))
+        assertEquals(200, statutDe(reponse, "ecrits", secrete.id))
+        assertTrue("L'ancienne clé ne vaut plus rien : le coffre est refermé", app.access.isLocked(app.repository.find(secrete.id)!!))
+        app.access.open(coffre.id, Crypto.verify(app.repository.find(coffre.id)!!.lock!!, "nouveau-mot-de-passe")!!)
+        assertEquals("rechiffré", app.access.blocksOf(app.repository.find(secrete.id)!!)!!.single().text)
+    }
+
+    /** Mot de passe changé sur le PC, dossier touché ici entre-temps : ses notes gardent la clé qu'il a ici. */
+    @Test
+    fun `dossier protege refuse, ses notes rechiffrees le sont aussi`() {
+        val (ancienneCle, coffre, secrete) = coffre("secret")
+        val (verrou, cle) = Crypto.createLock("nouveau-mot-de-passe")
+        val note = secrete.copy(encrypted = app.access.encodeBlocks(cle, listOf(Block(id = "b1", text = "rechiffré"))))
+        app.repository.updateItem(coffre.id) { it.copy(title = "Renommé ici") }
+
+        val reponse = appliquer(deuxEcritures(coffre.copy(lock = verrou), Empreinte.de(coffre), note, Empreinte.de(secrete)))
+        assertEquals("$reponse", 409, statutDe(reponse, "ecrits", coffre.id))
+        assertEquals("$reponse", 409, statutDe(reponse, "ecrits", secrete.id))
+        app.access.open(coffre.id, ancienneCle)
+        assertEquals("secret", app.access.blocksOf(app.repository.find(secrete.id)!!)?.single()?.text)
+    }
+
+    /** Un réglage du coffre changé sur le PC (se reverrouiller en quittant) : le mot de passe, donc la clé, reste. */
+    @Test
+    fun `un reglage du verrou change sans son mot de passe est admis et laisse le coffre ouvert`() {
+        val (cle, coffre, secrete) = coffre("secret")
+        app.access.open(coffre.id, cle)
+        val regle = coffre.copy(lock = coffre.lock!!.copy(autoRelock = true))
+        val reponse = appliquer(ecrire(regle, Empreinte.de(coffre)))
+        assertEquals("$reponse", 200, statutDe(reponse, "ecrits", coffre.id))
+        assertTrue(app.repository.find(coffre.id)!!.lock!!.autoRelock)
+        assertEquals("secret", app.access.blocksOf(app.repository.find(secrete.id)!!)?.single()?.text)
+    }
+
+    // ------------------------------------------------------------ téléphone plein
+
+    @Test
+    fun `telephone plein, la synchronisation n'annonce ni ecriture ni etat, et garde les images`() {
+        val photo = com.note36.app.data.ImageRef(id = "photo-essai", key = Crypto.b64(ByteArray(32)))
+        ImageStore.fichier(app, photo.id).writeText("chiffré")
+        val note = creerNote("Album", "")
+        app.repository.updateItem(note.id) { it.copy(blocks = listOf(Block(id = "i", type = BlockType.IMAGE, image = photo)), imageIds = listOf(photo.id)) }
+        assertTrue(app.repository.ecrireMaintenant())
+        val actuelle = app.repository.find(note.id)!!
+        val sansPhoto = actuelle.copy(blocks = listOf(Block(id = "b", text = "sans photo")), imageIds = emptyList(), updatedAt = actuelle.updatedAt + 1)
+
+        val fichier = java.io.File(app.filesDir, "36note.json")
+        fichier.delete()
+        fichier.mkdirs()
+        java.io.File(fichier, "occupe").writeText("x")
+        try {
+            val (statut, corps) = post("/api/sync/appliquer", ecrire(sansPhoto, Empreinte.de(actuelle)))
+            assertEquals(corps, 507, statut)
+            assertEquals("Un état qui n'est que dans la mémoire ne s'annonce pas", 507, get("/api/sync/etat").first)
+            assertTrue("Le fichier des notes cite encore cette image", ImageStore.fichier(app, photo.id).exists())
+        } finally {
+            fichier.deleteRecursively()
+        }
+        val (statut, corps) = get("/api/sync/etat")
+        assertEquals(200, statut)
+        assertTrue(corps.contains(Empreinte.de(app.repository.find(note.id)!!)))
+        assertTrue(fichier.readText().contains("sans photo"))
+    }
+
+    /** Refaite telle quelle, la requête ne porte plus la photo : le ménage oublié ne se rattrapait jamais. */
+    @Test
+    fun `telephone plein, les photos retirees partent quand l'ecriture passe`() {
+        fun album(): Pair<Item, java.io.File> {
+            val photo = com.note36.app.data.ImageRef(id = "photo-" + java.util.UUID.randomUUID(), key = Crypto.b64(ByteArray(32)))
+            val fichier = ImageStore.fichier(app, photo.id).apply { writeText("chiffré") }
+            val note = creerNote("Album", "")
+            app.repository.updateItem(note.id) { it.copy(blocks = listOf(Block(id = "i", type = BlockType.IMAGE, image = photo)), imageIds = listOf(photo.id)) }
+            return app.repository.find(note.id)!! to fichier
+        }
+        fun sansPhoto(item: Item) = item.copy(blocks = listOf(Block(id = "b", text = "sans photo")), imageIds = emptyList(), updatedAt = item.updatedAt + 1)
+        val (refaite, photoRefaite) = album()
+        val (vue, photoVue) = album()
+        assertTrue(app.repository.ecrireMaintenant())
+
+        val fichier = java.io.File(app.filesDir, "36note.json")
+        fun remplir() {
+            fichier.delete()
+            fichier.mkdirs()
+            java.io.File(fichier, "occupe").writeText("x")
+        }
+        try {
+            // Le PC refait la même requête : son élément est déjà là.
+            remplir()
+            val requete = ecrire(sansPhoto(refaite), Empreinte.de(refaite))
+            assertEquals(507, post("/api/sync/appliquer", requete).first)
+            fichier.deleteRecursively()
+            appliquer(requete)
+            assertFalse("Plus aucune note ne cite cette photo", photoRefaite.exists())
+
+            // Ou bien il relit d'abord l'état, et n'a plus rien à envoyer.
+            remplir()
+            assertEquals(507, post("/api/sync/appliquer", ecrire(sansPhoto(vue), Empreinte.de(vue))).first)
+            fichier.deleteRecursively()
+            assertEquals(200, get("/api/sync/etat").first)
+            assertFalse("Plus aucune note ne cite cette photo", photoVue.exists())
+        } finally {
+            fichier.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `telephone plein, un etat deja enregistre s'annonce quand meme`() {
+        creerNote("Journal", "texte")
+        assertTrue(app.repository.ecrireMaintenant())
+        // Le fichier des notes reste, mais une nouvelle écriture échouerait.
+        val fichier = java.io.File(app.filesDir, "36note.json")
+        val contenu = fichier.readText()
+        fichier.delete()
+        fichier.mkdirs()
+        java.io.File(fichier, "occupe").writeText(contenu)
+        try {
+            assertEquals("Rien n'a changé depuis la dernière écriture", 200, get("/api/sync/etat").first)
+        } finally {
+            fichier.deleteRecursively()
+        }
+    }
+
     @Test
     fun `une note chiffree creee dans le coffre est acceptee`() {
         val (cle, coffre, _) = coffre("secret")

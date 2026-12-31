@@ -115,7 +115,10 @@ data class Trace(
  *   navigateur ouvre des prises à l'avance sans rien y envoyer ; elles doivent libérer leur fil
  *   vite, alors qu'une requête déjà commencée mérite qu'on attende sa fin.
  * - **Budget global par requête** : vingt secondes, car un délai par lecture ne borne pas une
- *   connexion qui envoie un octet de temps en temps.
+ *   connexion qui envoie un octet de temps en temps. Un gros corps, admis avec un jeton, a en plus
+ *   le temps de passer à 50 Ko par seconde : en Bluetooth, une photo n'arrivait jamais.
+ * - **Rien ne remonte d'un fil** : une `Error` (mémoire, pile) non attrapée fermerait 36Note, et
+ *   une machine sans code peut en provoquer avec un simple JSON imbriqué cent mille fois.
  * - **Nombre de fils plafonné à huit**, file de seize, refus au-delà.
  */
 class HttpServer(
@@ -134,6 +137,13 @@ class HttpServer(
      * faire réserver 32 Mo par connexion. Refusé par défaut : le plafond ordinaire s'applique.
      */
     private val grosCorpsSync: (InetAddress?, Map<String, String>) -> Boolean = { _, _ -> false },
+    /**
+     * Même question pour une image (`/api/image`, [CORPS_MAX_IMAGE]), d'après les en-têtes. Décide
+     * aussi, pour tout corps, du temps accordé en plus sur une liaison lente.
+     */
+    private val grosCorpsImage: (Map<String, String>) -> Boolean = { false },
+    /** Temps accordé à une requête ordinaire. */
+    private val budgetMs: Long = REQUETE_MAX_MS,
     private val handler: (HttpRequest) -> HttpResponse
 ) {
 
@@ -181,7 +191,7 @@ class HttpServer(
                     client.soTimeout = PREMIER_OCTET_MS
                     try {
                         pool.execute { servir(client) }
-                    } catch (refus: Exception) {
+                    } catch (refus: Throwable) {
                         try { client.close() } catch (ignore: Exception) { }
                     }
                 } catch (e: Exception) {
@@ -224,8 +234,8 @@ class HttpServer(
                 chemin = requete.path
                 try {
                     handler(requete)
-                } catch (e: Exception) {
-                    Log.e(TAG, "traitement en échec", e)
+                } catch (t: Throwable) {
+                    Log.e(TAG, "traitement en échec", t)
                     HttpResponse.erreur(500, "Erreur interne")
                 }
             }
@@ -233,8 +243,8 @@ class HttpServer(
             ecrire(client, reponse)
         } catch (e: SocketTimeoutException) {
             // Connexion ouverte sans rien envoyer : on la referme sans bruit.
-        } catch (e: Exception) {
-            Log.w(TAG, "connexion interrompue : ${e.javaClass.simpleName}")
+        } catch (t: Throwable) {
+            Log.w(TAG, "connexion interrompue : ${t.javaClass.simpleName}")
         } finally {
             try {
                 client.close()
@@ -254,7 +264,7 @@ class HttpServer(
     private fun lire(entree: InputStream, client: Socket): HttpRequest? {
         // Budget global : `soTimeout` est un délai PAR lecture, donc un octet toutes les quatorze
         // secondes maintenait la connexion vivante pour toujours.
-        val echeance = System.currentTimeMillis() + REQUETE_MAX_MS
+        val echeance = System.currentTimeMillis() + budgetMs
         val ligneRequete = lireLigne(entree) ?: return null
         // La requête a commencé : on redevient patient pour le reste.
         try {
@@ -288,16 +298,21 @@ class HttpServer(
         // L'envoi d'une image garde sa résolution d'origine (1.24) : plafond relevé pour lui seul,
         // et pour l'application d'une synchronisation, qui transporte des images chiffrées.
         val plafond = when (cible.substringBefore('?')) {
-            "/api/image" -> CORPS_MAX_IMAGE
+            "/api/image" -> if (grosCorpsImage(headers)) CORPS_MAX_IMAGE else CORPS_MAX
             "/api/sync/appliquer" ->
                 if (grosCorpsSync(client.inetAddress, headers)) CORPS_MAX_SYNC else CORPS_MAX
             else -> CORPS_MAX
         }
         if (taille < 0 || taille > plafond) return null
+        // Vingt secondes ne suffisent pas à une photo de 2 Mo en Bluetooth. Sans jeton valide, le
+        // budget reste court : huit envois qui traînent figeraient le pont.
+        val limite = if (taille > CORPS_MAX || (taille > 0 && grosCorpsImage(headers))) {
+            echeance + taille / OCTETS_PAR_MS_MIN
+        } else echeance
         val corps = ByteArray(taille)
         var lus = 0
         while (lus < taille) {
-            if (System.currentTimeMillis() > echeance) return null
+            if (System.currentTimeMillis() > limite) return null
             val n = entree.read(corps, lus, taille - lus)
             if (n <= 0) return null
             lus += n
@@ -392,6 +407,7 @@ class HttpServer(
         423 -> "Locked"
         429 -> "Too Many Requests"
         500 -> "Internal Server Error"
+        507 -> "Insufficient Storage"
         else -> "OK"
     }
 
@@ -406,6 +422,9 @@ class HttpServer(
         private const val LECTURE_MAX_MS = 15_000
         private const val PREMIER_OCTET_MS = 4_000
         private const val REQUETE_MAX_MS = 20_000L
+
+        /** Débit en dessous duquel un gros corps est abandonné. */
+        private const val OCTETS_PAR_MS_MIN = 50L
         private const val LIGNE_MAX = 8 * 1024
         private const val LIGNES_MAX = 100
 

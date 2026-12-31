@@ -2,8 +2,10 @@ package com.note36.app.data.exchange
 
 import android.content.Context
 import android.content.Intent
+import android.provider.OpenableColumns
 import android.util.Log
 import android.net.Uri
+import android.provider.DocumentsContract
 import androidx.core.content.FileProvider
 import com.note36.app.data.Block
 import com.note36.app.data.BlockType
@@ -13,11 +15,17 @@ import com.note36.app.data.Note36Document
 import com.note36.app.data.StyleSpan
 import com.note36.app.data.lireAvecInconnus
 import com.note36.app.util.AppForeground
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FilterOutputStream
+import java.io.OutputStream
+import java.io.Reader
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 
 private const val TAG = "36NoteExport"
@@ -311,18 +319,18 @@ object Exporter {
 
     // ---------------------------------------------------------------- .36note
 
+    /** Écrit une sauvegarde complète dans [flux], photos comprises. */
+    fun ecrireNote36(context: Context, flux: OutputStream, items: List<Item>) =
+        Sauvegarde.ecrire(json, flux, items, imagesPour(context, items))
+
+    /** La même, en un texte : pour une petite sauvegarde dont les images sont déjà là. */
     fun toNote36(items: List<Item>, images: Map<String, String> = emptyMap()): String =
-        json.encodeToString(
-            Note36Document.serializer(),
-            Note36Document(
-                exportedAt = System.currentTimeMillis(),
-                items = items,
-                images = images
-            )
-        )
+        ByteArrayOutputStream()
+            .also { flux -> Sauvegarde.ecrire(json, flux, items, images.asSequence().map { it.key to it.value }) }
+            .toString("UTF-8")
 
     /**
-     * Rassemble les fichiers d'images de ces éléments, **tels qu'ils sont sur le disque** :
+     * Les fichiers d'images de ces éléments, un par un, **tels qu'ils sont sur le disque** :
      * chiffrés.
      *
      * On ne les déchiffre pas, et c'est le point important : la clé de chaque image vit dans son
@@ -333,27 +341,10 @@ object Exporter {
      * Une image dont le fichier a disparu est simplement absente de la carte : mieux vaut une
      * sauvegarde à laquelle il manque une image qu'un export qui échoue en entier.
      */
-    fun imagesPour(context: Context, items: List<Item>): Map<String, String> =
-        items.flatMap { it.imageIds }
+    fun imagesPour(context: Context, items: List<Item>): Sequence<Pair<String, String>> =
+        items.asSequence().flatMap { it.imageIds }
             .distinct()
             .mapNotNull { id -> ImageStore.lireChiffre(context, id)?.let { id to it } }
-            .toMap()
-
-    /**
-     * Réinstalle les images d'une sauvegarde. Retourne le nombre de fichiers posés.
-     *
-     * Les identifiants d'images ne sont **pas** renumérotés à l'import, contrairement à ceux des
-     * éléments : ce sont des UUID tirés au hasard, la collision est hors de portée, et les
-     * renuméroter obligerait à réécrire des blocs que l'on n'a pas le droit de lire quand la
-     * note est protégée.
-     */
-    fun installerImages(context: Context, content: String): Int = try {
-        val document = json.lireAvecInconnus(Note36Document.serializer(), content)
-        document.images.count { (id, contenu) -> ImageStore.reposerChiffre(context, id, contenu) }
-    } catch (t: Throwable) {
-        Log.e(TAG, "Images de la sauvegarde illisibles", t)
-        0
-    }
 
     /**
      * Prépare la liste d'éléments à exporter : l'élément et, si c'est un dossier, ses descendants.
@@ -387,69 +378,73 @@ object Exporter {
         return result
     }
 
-    /** Analyse un fichier .36note et renumérote les identifiants pour éviter les collisions. */
-    fun parseNote36(content: String, targetParentId: String?): List<Item> {
-        val document = json.lireAvecInconnus(Note36Document.serializer(), content)
-        val mapping = document.items.associate { it.id to UUID.randomUUID().toString() }
-        val known = document.items.map { it.id }.toSet()
-        return document.items.map { item ->
+    /**
+     * Les éléments d'un `.36note`, sans ses images. Les identifiants du fichier sont **gardés**
+     * (la synchronisation reconnaît ainsi les notes restaurées) ; seul un double, ou un identifiant
+     * qui n'en a pas la forme, en reçoit un neuf. C'est la fusion qui évite les collisions.
+     */
+    fun parseNote36(source: Reader, targetParentId: String?): List<Item> {
+        val document = json.lireAvecInconnus(Note36Document.serializer(), Sauvegarde.lire(source))
+        val known = HashMap<String, String>()
+        val ids = document.items.map { item ->
+            val garde = item.id !in known && DocumentMerge.isUuid(item.id)
+            (if (garde) item.id else UUID.randomUUID().toString()).also { known.putIfAbsent(item.id, it) }
+        }
+        return document.items.zip(ids) { item, id ->
             item.copy(
-                id = mapping.getValue(item.id),
-                parentId = item.parentId?.let { mapping[it] } ?: targetParentId,
-                lockOwnerId = item.lockOwnerId?.let { owner ->
-                    if (owner in known) mapping[owner] else mapping[item.id]
-                }
+                id = id,
+                parentId = item.parentId?.let { known[it] } ?: targetParentId,
+                lockOwnerId = item.lockOwnerId?.let { owner -> if (owner == item.id) id else known[owner] ?: id }
                 // La date de modification d'origine est conservée : c'est elle qui permet
                 // de savoir, à l'import, quelle version d'un même élément est la plus récente.
             )
         }
     }
 
-    /** Plafond absolu de lecture, quel que soit le plafond demandé par l'appelant. */
-    private const val HARD_LIMIT_BYTES = 16L * 1024 * 1024
-
-    const val DEFAULT_MAX_IMPORT_BYTES = 8L * 1024 * 1024
+    fun parseNote36(content: String, targetParentId: String?): List<Item> =
+        parseNote36(content.reader(), targetParentId)
 
     /**
-     * Lit un fichier reçu. Retourne null si le fichier est vide ou dépasse [maxBytes] :
-     * mieux vaut refuser franchement qu'importer une note tronquée.
+     * Copie un fichier reçu dans le cache, pour le relire autant de fois qu'il faut sans jamais le
+     * tenir en mémoire. `null` s'il est vide ou illisible.
      *
-     * La mémoire n'est réservée qu'au fur et à mesure : un plafond de 8 Mo ne doit pas
-     * coûter 8 Mo pour lire une note de trois lignes.
+     * @throws Sauvegarde.TropGros au-delà de [Sauvegarde.OCTETS_MAX] : mieux vaut refuser
+     * franchement qu'importer une sauvegarde tronquée.
      */
-    fun readBytes(
-        context: Context,
-        uri: Uri,
-        maxBytes: Long = DEFAULT_MAX_IMPORT_BYTES
-    ): ByteArray? = runCatching {
-        val limit = maxBytes.coerceIn(0L, HARD_LIMIT_BYTES)
-        context.contentResolver.openInputStream(uri)?.use { stream ->
-            val output = java.io.ByteArrayOutputStream(DEFAULT_BUFFER_SIZE)
-            val chunk = ByteArray(64 * 1024)
-            while (true) {
-                val read = stream.read(chunk)
-                if (read <= 0) break
-                output.write(chunk, 0, read)
-                if (output.size() > limit) return@use null
+    fun copierLeFichierRecu(context: Context, uri: Uri): File? {
+        val dossier = File(context.cacheDir, "import").apply { mkdirs() }
+        effacerLesAnciens(dossier)
+        val copie = File.createTempFile("recu-", ".tmp", dossier)
+        var garder = false
+        try {
+            val flux = context.contentResolver.openInputStream(uri) ?: return null
+            var total = 0L
+            flux.use { entree ->
+                copie.outputStream().use { sortie ->
+                    val morceau = ByteArray(64 * 1024)
+                    while (true) {
+                        val lus = entree.read(morceau)
+                        if (lus <= 0) break
+                        total += lus
+                        if (total > Sauvegarde.OCTETS_MAX) throw Sauvegarde.TropGros()
+                        sortie.write(morceau, 0, lus)
+                    }
+                }
             }
-            if (output.size() == 0) null else output.toByteArray()
+            garder = total > 0
+        } catch (e: Sauvegarde.TropGros) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Fichier reçu illisible", e)
+        } finally {
+            if (!garder) copie.delete()
         }
-    }.getOrNull()
+        return copie.takeIf { garder }
+    }
 
-    /**
-     * Lit un fichier reçu, en refusant ce qui n'est manifestement pas une note
-     * (fichier trop volumineux ou contenu binaire).
-     */
-    fun readText(
-        context: Context,
-        uri: Uri,
-        maxBytes: Long = DEFAULT_MAX_IMPORT_BYTES
-    ): String? {
-        val bytes = readBytes(context, uri, maxBytes) ?: return null
-        // Contenu binaire : présence d'octets nuls dans les premiers kilo-octets
-        val probe = minOf(bytes.size, 4096)
-        if ((0 until probe).any { bytes[it] == 0.toByte() }) return null
-        return String(bytes, Charsets.UTF_8)
+    /** Ce qui traîne d'un partage ou d'un import interrompu. */
+    private fun effacerLesAnciens(dossier: File) {
+        dossier.listFiles()?.forEach { if (System.currentTimeMillis() - it.lastModified() > 3_600_000) it.delete() }
     }
 
     // ---------------------------------------------------------------- partage
@@ -464,26 +459,49 @@ object Exporter {
         return "$base.$extension"
     }
 
-    private fun writeShareFile(context: Context, fileName: String, content: String): Uri {
+    /** Prépare un fichier à partager. Hors du fil d'affichage dès qu'il peut contenir des photos. */
+    fun preparerPartage(context: Context, fileName: String, ecrire: (OutputStream) -> Unit): File {
         val dir = File(context.cacheDir, "shared").apply { mkdirs() }
-        dir.listFiles()?.forEach { if (System.currentTimeMillis() - it.lastModified() > 3_600_000) it.delete() }
-        val file = File(dir, fileName)
-        file.writeText(content)
-        return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        effacerLesAnciens(dir)
+        return File(dir, fileName).also { fichier -> fichier.outputStream().use(ecrire) }
     }
 
-    /** Partage un contenu texte sous forme de fichier (Markdown ou .36note). */
-    fun shareAsFile(context: Context, fileName: String, content: String, mimeType: String) {
-        val uri = writeShareFile(context, fileName, content)
+    /** Ouvre le menu de partage sur un fichier préparé par [preparerPartage]. */
+    fun partager(context: Context, fichier: File, mimeType: String) {
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", fichier)
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = mimeType
             putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_SUBJECT, fileName)
+            putExtra(Intent.EXTRA_SUBJECT, fichier.name)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         context.startActivity(Intent.createChooser(intent, "Partager avec…"))
         AppForeground.expectExternalActivity()
     }
+
+    /** Partage un contenu texte sous forme de fichier (Markdown, HTML, CSV). */
+    fun shareAsFile(context: Context, fileName: String, content: String, mimeType: String) =
+        partager(context, preparerPartage(context, fileName) { it.write(content.toByteArray()) }, mimeType)
+
+    /**
+     * Prépare une sauvegarde `.36note` hors du fil d'affichage, puis ouvre le menu de partage.
+     * Rend ce qu'il faut dire à l'utilisateur, ou `null` si tout va bien.
+     */
+    suspend fun partagerSauvegarde(context: Context, fileName: String, ecrire: (OutputStream) -> Unit): String? {
+        val fichier = withContext(Dispatchers.IO) {
+            runCatching { preparerPartage(context, fileName, ecrire) }
+                .onFailure { Log.e(TAG, "Sauvegarde impossible à préparer", it) }
+                .getOrNull()
+        } ?: return "Sauvegarde impossible : la place manque peut-être sur le téléphone."
+        partager(context, fichier, "application/json")
+        return avisDeTaille(fichier.length())
+    }
+
+    /** Ce qu'il faut dire d'une sauvegarde de [octets] : elle doit pouvoir être relue. */
+    fun avisDeTaille(octets: Long): String? =
+        if (octets <= Sauvegarde.OCTETS_MAX) null
+        else "Cette sauvegarde dépasse ${Sauvegarde.OCTETS_MAX / (1024 * 1024)} Mo : 36Note ne saurait pas la relire. " +
+            "Faites-en plusieurs, avec « une sélection »."
 
     /**
      * Écrit un contenu dans un fichier choisi par l'utilisateur (Documents, Téléchargements,
@@ -496,18 +514,38 @@ object Exporter {
      * droit permanent sur le stockage — et cela évite de demander une permission de fichiers
      * que l'application n'a jamais eue.
      *
-     * Retourne `false` si l'écriture a échoué : appelé depuis l'interface, un échec doit être
-     * dit, pas avalé. Une sauvegarde qu'on croit faite est pire qu'une sauvegarde ratée.
+     * Retourne la taille écrite, ou `null` si l'écriture a échoué : un échec doit être dit, pas
+     * avalé. Une sauvegarde qu'on croit faite est pire qu'une sauvegarde ratée ; le fichier resté
+     * à moitié écrit est donc effacé.
      */
-    fun writeToUri(context: Context, uri: Uri, content: String): Boolean = try {
-        context.contentResolver.openOutputStream(uri, "wt")?.use { flux ->
-            flux.write(content.toByteArray(Charsets.UTF_8))
-            flux.flush()
-        } != null
-    } catch (t: Throwable) {
-        Log.e(TAG, "Écriture impossible vers $uri", t)
-        false
+    fun writeToUri(context: Context, uri: Uri, ecrire: (OutputStream) -> Unit): Long? {
+        var ouvert = false
+        return try {
+            val flux = context.contentResolver.openOutputStream(uri, "wt") ?: error("emplacement refusé")
+            ouvert = true
+            var octets = 0L
+            flux.use {
+                ecrire(object : FilterOutputStream(it) {
+                    override fun write(b: Int) { out.write(b); octets++ }
+                    override fun write(b: ByteArray, debut: Int, longueur: Int) { out.write(b, debut, longueur); octets += longueur }
+                })
+                it.flush()
+            }
+            octets
+        } catch (t: Throwable) {
+            Log.e(TAG, "Écriture impossible vers $uri", t)
+            // Emplacement refusé avant d'écrire : le fichier choisi est peut-être l'ancienne
+            // sauvegarde, intacte. Seul un fichier vide, créé pour rien, s'efface alors.
+            if (ouvert || estVide(context, uri)) runCatching { DocumentsContract.deleteDocument(context.contentResolver, uri) }
+            null
+        }
     }
+
+    private fun estVide(context: Context, uri: Uri): Boolean = runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use {
+            it.moveToFirst() && !it.isNull(0) && it.getLong(0) == 0L
+        }
+    }.getOrNull() == true
 
     /** Partage le texte brut (utile pour coller dans une messagerie). */
     fun shareAsText(context: Context, title: String, content: String) {

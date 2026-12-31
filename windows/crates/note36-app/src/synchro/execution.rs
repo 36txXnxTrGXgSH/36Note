@@ -86,6 +86,12 @@ pub fn analyser(
             }
         }
     }
+    // Supprimés du PC : leur titre n'est plus que là (liste à confirmer).
+    let supprimes = (analyse.plan.decisions.iter())
+        .filter(|(_, d)| d.action == Action::SupprimerDistant)
+        .map(|(id, _)| id.clone())
+        .collect();
+    bases.extend(registre::lire_bases(magasin, source, &supprimes)?);
     Ok(Analysee {
         local: magasin.lire()?.as_ref().clone(),
         analyse,
@@ -143,7 +149,7 @@ pub fn appliquer(
             _ => {}
         }
     }
-    for (id, choix) in choix {
+    for (id, choix) in dans_l_ordre(analyse, &magasin.lire()?, choix) {
         let rapport = synchro::resoudre_conflit(
             magasin,
             trousseau,
@@ -166,6 +172,37 @@ pub fn appliquer(
     }
     resume.modifies_depuis_analyse = modifies.len();
     Ok(resume)
+}
+
+/// Les choix dans l'ordre où ils peuvent aboutir : un dossier gardé avant ce qu'il contient, un
+/// dossier supprimé après.
+fn dans_l_ordre<'a>(
+    analyse: &Analyse,
+    local: &[Item],
+    choix: &'a [(String, Choix)],
+) -> Vec<&'a (String, Choix)> {
+    let ici: BTreeMap<&str, &Item> = local.iter().map(|i| (i.id.as_str(), i)).collect();
+    let profondeur = |id: &str| {
+        let parent = |id: &str| {
+            let item = ici.get(id).copied().or_else(|| analyse.distants.get(id));
+            item.and_then(|i| i.parent_id.as_deref())
+        };
+        // Borné : une arborescence en boucle ne bloque pas.
+        std::iter::successors(parent(id), |p| parent(p))
+            .take(1_000)
+            .count() as i64
+    };
+    let mut ordre: Vec<&(String, Choix)> = choix.iter().collect();
+    ordre.sort_by_key(|(id, choix)| {
+        let suppression = match choix {
+            Choix::GarderPc => !ici.contains_key(id.as_str()),
+            Choix::GarderDistant => !analyse.distants.contains_key(id),
+            _ => false,
+        };
+        let profondeur = profondeur(id);
+        (suppression, if suppression { -profondeur } else { profondeur })
+    });
+    ordre
 }
 
 /// Un travail en cours sur un fil.

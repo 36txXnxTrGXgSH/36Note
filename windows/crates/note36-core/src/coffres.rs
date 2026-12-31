@@ -297,7 +297,8 @@ impl Examen<'_> {
 
     /// D-032 : une charge arrivée de l'extérieur pour `porteur` doit se déchiffrer avec sa clé
     /// quand son coffre est ouvert (sinon elle deviendrait illisible) ; coffre fermé, elle est
-    /// admise telle quelle, faute de pouvoir la vérifier.
+    /// admise telle quelle, faute de pouvoir la vérifier. Coffre ouvert avec une clé que le
+    /// verrou n'accepte plus : la charge faite avec cette clé est refusée.
     fn verifier_charge(
         &self,
         item: &Item,
@@ -308,10 +309,17 @@ impl Examen<'_> {
         if !self.ecrit {
             return Ok(());
         }
+        let Some(en_memoire) = self.trousseau.cle_de(porteur) else {
+            return Ok(());
+        };
         match self.cle_ouverte(porteur, verrou) {
             Some(cle) if decoder_blocs(&cle, charge).is_none() => {
                 Err(Self::incoherent(item, Incoherence::Indechiffrable))
             }
+            None if decoder_blocs(&en_memoire, charge).is_some() => Err(ErreurCoffre::CoffreFerme {
+                porteur: porteur.to_owned(),
+                element: item.id.clone(),
+            }),
             _ => Ok(()),
         }
     }

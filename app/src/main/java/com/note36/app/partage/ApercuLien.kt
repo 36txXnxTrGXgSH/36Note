@@ -7,6 +7,7 @@ import java.net.HttpURLConnection
 import java.net.Inet4Address
 import java.net.Inet6Address
 import java.net.InetAddress
+import java.net.SocketTimeoutException
 import java.net.URI
 import java.net.URL
 import kotlinx.coroutines.Dispatchers
@@ -91,6 +92,9 @@ object ApercuLien {
     private const val DELAI_CONNEXION_MS = 6_000
     private const val DELAI_LECTURE_MS = 9_000
 
+    /** Temps accordé à tout un téléchargement : le délai de lecture ne vaut que d'un octet au suivant. */
+    private const val DELAI_TOTAL_MS = 20_000L
+
     /**
      * Identité annoncée aux sites.
      *
@@ -116,7 +120,12 @@ object ApercuLien {
         val page = runCatching { lire(url, Attendu.HTML, HTML_MAX) }
             .onFailure { Log.w(TAG, "Page illisible : ${it.javaClass.simpleName}") }
             .getOrNull()
-        var apercu = page?.let { analyser(String(it.octets, Charsets.UTF_8), it.urlFinale) }
+        // Une page mal faite donne un aperçu en moins, jamais un partage perdu.
+        var apercu = page?.let {
+            runCatching { analyser(String(it.octets, Charsets.UTF_8), it.urlFinale) }
+                .onFailure { e -> Log.w(TAG, "Aperçu illisible : ${e.javaClass.simpleName}") }
+                .getOrNull()
+        }
         journal( "Page ${hoteDe(url)} : ${if (page == null) "non lue" else if (apercu?.image != null) "image annoncée" else "aucune image retenue"}")
 
         // YouTube publie sa vignette à une adresse prévisible : elle sert de secours quand la page
@@ -165,6 +174,7 @@ object ApercuLien {
      */
     private fun lire(depart: String, attendu: Attendu, maximum: Int): Reponse? {
         val html = attendu == Attendu.HTML
+        val echeance = System.currentTimeMillis() + DELAI_TOTAL_MS
         var adresse = depart
         repeat(REDIRECTIONS_MAX + 1) {
             val url = URL(adresse)
@@ -213,7 +223,7 @@ object ApercuLien {
                 }
                 if (connexion.contentLengthLong > maximum) return null
 
-                val octets = connexion.inputStream.use { lireBorne(it, maximum, arreterApresHead = html) }
+                val octets = connexion.inputStream.use { lireBorne(it, maximum, arreterApresHead = html, echeance) }
                     ?: return null
                 return Reponse(octets, adresse)
             } finally {
@@ -229,13 +239,22 @@ object ApercuLien {
      * Pour une page HTML, on s'arrête après `</head>` : les balises d'aperçu sont toutes dans
      * l'en-tête, et télécharger le corps d'un long article pour rien gaspillerait les données
      * mobiles de l'utilisateur. Une image trop lourde, elle, est abandonnée plutôt que tronquée.
+     *
+     * Passé [echeance], la lecture est abandonnée : un serveur qui envoie un octet de temps en temps
+     * retiendrait l'ajout du lien sans fin.
      */
-    private fun lireBorne(flux: java.io.InputStream, maximum: Int, arreterApresHead: Boolean): ByteArray? {
+    internal fun lireBorne(
+        flux: java.io.InputStream,
+        maximum: Int,
+        arreterApresHead: Boolean,
+        echeance: Long
+    ): ByteArray? {
         val sortie = ByteArrayOutputStream()
         val tampon = ByteArray(16 * 1024)
         while (true) {
             val lus = flux.read(tampon)
             if (lus < 0) break
+            if (System.currentTimeMillis() > echeance) throw SocketTimeoutException("page trop lente")
             sortie.write(tampon, 0, lus)
             if (sortie.size() > maximum) {
                 return if (arreterApresHead) sortie.toByteArray().copyOf(maximum) else null
@@ -502,12 +521,16 @@ object ApercuLien {
         if (resolue.startsWith("https://") || resolue.startsWith("http://")) resolue else null
     }.getOrNull()
 
+    /** `null` pour un code qui n'est celui d'aucun caractère : `Character.toChars` lèverait. */
+    private fun caractere(code: Int?): String? =
+        code?.takeIf(Character::isValidCodePoint)?.let { String(Character.toChars(it)) }
+
     private fun entites(texte: String): String = texte
         .replace(Regex("&#x([0-9a-fA-F]+);")) { m ->
-            m.groupValues[1].toIntOrNull(16)?.let { String(Character.toChars(it)) } ?: m.value
+            caractere(m.groupValues[1].toIntOrNull(16)) ?: m.value
         }
         .replace(Regex("&#(\\d+);")) { m ->
-            m.groupValues[1].toIntOrNull()?.let { String(Character.toChars(it)) } ?: m.value
+            caractere(m.groupValues[1].toIntOrNull()) ?: m.value
         }
         .replace("&quot;", "\"")
         .replace("&#39;", "'")

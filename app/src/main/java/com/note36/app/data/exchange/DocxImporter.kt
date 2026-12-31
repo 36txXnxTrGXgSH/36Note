@@ -141,7 +141,7 @@ object DocxImporter {
             if (chunk.startsWith("<w:tbl")) {
                 flushList()
                 val rows = childElements(chunk, "tr").map { row ->
-                    childElements(row, "tc").map { cell -> extractText(cell) }
+                    childElements(row, "tc").map { cell -> texteDeCellule(cell) }
                 }.filter { it.isNotEmpty() }
                 if (rows.isNotEmpty()) {
                     val width = rows.maxOf { it.size }
@@ -266,6 +266,17 @@ object DocxImporter {
     }
 
     /** Les sauts de ligne Word (`<w:br/>`) séparent des séries de `<w:t>` : on découpe dessus. */
+    /** Texte d'une cellule, un paragraphe par ligne ; un tableau à l'intérieur, une ligne par rangée. */
+    private fun texteDeCellule(cellule: String, niveau: Int = 0): String =
+        topLevelElements(cellule).joinToString("\n") { morceau ->
+            if (!morceau.startsWith("<w:tbl") || niveau == IMBRICATION_MAX) extractText(morceau)
+            else childElements(morceau, "tr").joinToString("\n") { rangee ->
+                childElements(rangee, "tc").joinToString("\t") { texteDeCellule(it, niveau + 1) }
+            }
+        }.trim()
+
+    private const val IMBRICATION_MAX = 5
+
     private fun extractText(chunk: String): String =
         breakRegex.split(chunk)
             .joinToString("\n") { part ->

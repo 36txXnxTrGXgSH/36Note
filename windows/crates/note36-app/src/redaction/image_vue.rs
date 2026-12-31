@@ -335,6 +335,37 @@ impl Redaction {
         })
     }
 
+    /// Bloc de l'image choisie, si sa sélection n'a pas bougé depuis le clic.
+    pub(super) fn bloc_de_l_image_choisie(&self) -> Option<String> {
+        let c = self.gestes_image.choisie.as_ref()?;
+        (c.curseur == self.edition.curseur && c.ancre == self.edition.ancre).then(|| c.bloc.clone())
+    }
+
+    /// Le document vient d'être remplacé : l'image `choisie` et celle dont on tire une poignée
+    /// sont retrouvées par leur bloc ; disparues, elles ne sont plus visées.
+    pub(super) fn suivre_images_rechargees(&mut self, choisie: Option<String>) {
+        if let Some(bloc) = choisie {
+            self.gestes_image.choisie = None;
+            match self.ligne_du_bloc_image(&bloc) {
+                Some(n) => {
+                    self.edition.selectionner_ligne(n, false);
+                    self.gestes_image.choisie = Some(Choisie {
+                        bloc,
+                        curseur: self.edition.curseur,
+                        ancre: self.edition.ancre,
+                    });
+                }
+                None => self.edition.ancre = None,
+            }
+        }
+        if let Some(mut redim) = self.gestes_image.redim.take()
+            && let Some(n) = self.ligne_du_bloc_image(&redim.bloc)
+        {
+            redim.ligne = n;
+            self.gestes_image.redim = Some(redim);
+        }
+    }
+
     /// Choisit l'image de la ligne `n` : sa ligne est sélectionnée (Ctrl+C, Suppr…), le cadre et
     /// les poignées la montrent.
     pub(super) fn choisir_image(&mut self, n: usize) {

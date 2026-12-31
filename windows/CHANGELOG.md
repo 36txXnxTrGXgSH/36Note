@@ -5,6 +5,29 @@ Tenu par l'agent Package, version par version, en français et du point de vue d
 Chaque version reprend les lignes de son entrée dans `crates/note36-app/src/nouveautes.rs`
 (fenêtre « Nouveautés » de l'application) : les deux sont modifiés ensemble.
 
+## 0.1.8 — 31 décembre 2026
+
+- **Corrigé** : une note protégée n’est plus lisible ailleurs : ni dans la copie de secours, ni
+  dans le journal de l’IA, ni dans l’historique d’annulation.
+- **Corrigé** : mot de passe changé sur un autre appareil : le dossier se referme, puis s’ouvre
+  avec le nouveau mot de passe, sans rien rendre illisible.
+- **Corrigé** : notes impossibles à lire ou à enregistrer : 36Note vous prévient et garde le texte
+  tapé.
+- **Corrigé** : import d’une sauvegarde : les notes de même titre reviennent toutes, et la version
+  la plus récemment modifiée est gardée. Les grandes sauvegardes se relisent.
+- **Corrigé** : synchronisation par un dossier partagé : la version mise de côté par votre cloud
+  est reprise au lieu de disparaître, et deux PC ne se bloquent plus.
+- **Amélioré** : synchronisation avec le téléphone : ce qui n’a pas pu passer est montré. Mettez
+  aussi à jour 36Note sur le téléphone (1.28).
+- **Corrigé** : tableaux : tout ce que vous tapez va dans la case ouverte, les retours à la ligne
+  restent, et un tableau coupé se recolle tel quel.
+- **Corrigé** : images : une seule copie au collage, et la page ne se ferme plus avant qu’elles
+  soient enregistrées.
+- **Amélioré** : grands collages, tris et longues notes : la fenêtre ne reste plus figée.
+- **Corrigé** : note temporaire sortie de la corbeille : elle revient pour de bon.
+- **Amélioré** : installation : fermer la fenêtre pendant le travail ne le coupe plus, et la mise
+  à jour garde l’ancienne version jusqu’à ce que la nouvelle soit en place.
+
 ## 0.1.7 — 22 décembre 2026
 
 - **Nouveau** : vue complète : clic droit sur un dossier, une section ou un groupe de pages,

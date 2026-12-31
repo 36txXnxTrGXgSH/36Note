@@ -11,6 +11,12 @@ use dessin_icones::{Icone, ico};
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    // Bibliothèques liées au programme : cherchées dans le seul dossier système de Windows
+    // (LOAD_LIBRARY_SEARCH_SYSTEM32), jamais à côté de l'exécutable (dossier des téléchargements,
+    // clé USB).
+    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        println!("cargo:rustc-link-arg-bins=/DEPENDENTLOADFLAG:0x800");
+    }
     println!("cargo:rerun-if-changed=ressources/dessin_icones.rs");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;

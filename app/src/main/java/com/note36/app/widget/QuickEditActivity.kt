@@ -23,11 +23,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,6 +39,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.note36.app.MainActivity
 import com.note36.app.Note36App
 import com.note36.app.data.Item
@@ -59,8 +64,8 @@ import java.util.UUID
  * ## L'enregistrement est continu
  * Chaque frappe est écrite après une courte pause, exactement comme dans l'éditeur du téléphone.
  * Le dépôt prévient alors les widgets, et **le widget se met à jour derrière la fenêtre pendant
- * qu'on tape** : c'est là que se voit le « temps réel ». Fermer d'un geste, par le bouton retour
- * ou en touchant à côté, n'a donc rien à sauver en catastrophe.
+ * qu'on tape** : c'est là que se voit le « temps réel ». Fermer d'un geste écrit ce que la pause
+ * n'avait pas encore enregistré, et tourner le téléphone ne vide pas le champ.
  *
  * ## Ce qu'elle refuse de faire
  * - Une note **protégée et verrouillée** : ni lecture ni écriture, on renvoie vers l'application.
@@ -120,7 +125,7 @@ class QuickEditActivity : ComponentActivity() {
                     accent = Palette.accent(note.colorIndex),
                     ajout = ajout,
                     depart = depart,
-                    onTexte = { texte -> enregistrer(app, note, blocId, rang, ajout, texte) },
+                    onTexte = { ancien, texte -> enregistrer(app, note, blocId, rang, ajout, ancien, texte) },
                     onOuvrirApplication = { ouvrirApplication(note) },
                     onFermer = { finish() }
                 )
@@ -135,6 +140,9 @@ class QuickEditActivity : ComponentActivity() {
      * qui garantit qu'une note protégée **ouverte** est réécrite chiffrée, et que les trois
      * chemins d'écriture ne se contredisent pas. `flushPendingEncrypt` force l'écriture tout de
      * suite : une fenêtre de bureau peut être fermée d'un geste, il n'y a pas de « plus tard ».
+     *
+     * Retourne `false` si rien n'a pu être écrit : note supprimée ou refermée, ou ligne modifiée
+     * ailleurs ([ancien] n'est plus à sa place).
      */
     private fun enregistrer(
         app: Note36App,
@@ -142,19 +150,21 @@ class QuickEditActivity : ComponentActivity() {
         blocId: String?,
         rang: Int,
         ajout: Boolean,
+        ancien: String,
         texte: String
-    ) {
+    ): Boolean {
         // Le contenu est relu à chaque enregistrement : la note a pu changer depuis le téléphone
         // ou depuis le pont web pendant que la fenêtre était ouverte.
-        val actuels = app.access.blocksOf(app.repository.find(note.id) ?: return) ?: return
+        val actuels = app.access.blocksOf(app.repository.find(note.id) ?: return false) ?: return false
         val nouveaux = if (ajout) {
             WidgetContent.append(actuels, texte) { UUID.randomUUID().toString() }
         } else {
-            WidgetContent.replaceLine(actuels, blocId ?: return, rang, texte)
+            WidgetContent.replaceLine(actuels, blocId ?: return false, rang, texte, ancien)
         }
-        if (nouveaux == actuels) return
+        if (nouveaux == actuels) return false
         app.access.stageBlocks(note.id, nouveaux)
         app.access.flushPendingEncrypt()
+        return true
     }
 
     private fun ouvrirApplication(note: Item) {
@@ -181,14 +191,17 @@ private fun FenetreRapide(
     accent: Color,
     ajout: Boolean,
     depart: String,
-    onTexte: (String) -> Unit,
+    onTexte: (ancien: String, texte: String) -> Boolean,
     onOuvrirApplication: () -> Unit,
     onFermer: () -> Unit
 ) {
-    var valeur by remember {
+    var valeur by rememberSaveable(stateSaver = TextFieldValue.Saver) {
         mutableStateOf(TextFieldValue(depart, TextRange(depart.length)))
     }
+    // Ce que la note contient à cet endroit, d'après cette fenêtre.
+    var dernierEcrit by rememberSaveable { mutableStateOf(depart) }
     var enregistre by remember { mutableStateOf(false) }
+    var refuse by remember { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
 
     // Le clavier tout de suite : la fenêtre n'existe que pour taper.
@@ -202,18 +215,30 @@ private fun FenetreRapide(
      *
      * Réécrire la note à chaque caractère chiffrerait la note entière à chaque frappe ; attendre
      * la fermeture perdrait tout si le système reprenait la main. Une courte pause après la
-     * dernière frappe est le même compromis que celui de l'éditeur du téléphone.
+     * dernière frappe est le même compromis que celui de l'éditeur du téléphone. Quitter la
+     * fenêtre, de n'importe quelle façon, écrit ce que cette pause retenait encore.
      *
      * En mode ajout, rien n'est écrit avant validation : sinon chaque lettre de « pain »
      * ajouterait une ligne, puis la remplacerait.
      */
-    if (!ajout) {
-        LaunchedEffect(valeur.text) {
-            if (valeur.text == depart) return@LaunchedEffect
-            delay(400)
-            onTexte(valeur.text)
-            enregistre = true
+    fun ecrire() {
+        if (ajout || valeur.text == dernierEcrit) return
+        refuse = !onTexte(dernierEcrit, valeur.text)
+        if (refuse) return
+        dernierEcrit = valeur.text
+        enregistre = true
+    }
+    LaunchedEffect(valeur.text) {
+        delay(400)
+        ecrire()
+    }
+    val cycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(cycle) {
+        val alaSortie = LifecycleEventObserver { _, evenement ->
+            if (evenement == Lifecycle.Event.ON_PAUSE) ecrire()
         }
+        cycle.addObserver(alaSortie)
+        onDispose { cycle.removeObserver(alaSortie) }
     }
 
     Box(
@@ -264,6 +289,7 @@ private fun FenetreRapide(
 
                 Text(
                     when {
+                        refuse -> "Non enregistré : cette ligne a changé ailleurs, ou la note s'est refermée. Ouvrez 36Note."
                         ajout -> "La ligne s'ajoute à la fin de la note."
                         enregistre -> "Enregistré. Le widget est déjà à jour."
                         else -> "L'enregistrement se fait au fil de la frappe."
@@ -283,8 +309,8 @@ private fun FenetreRapide(
                         TextButton(
                             onClick = {
                                 if (valeur.text.isBlank()) return@TextButton
-                                onTexte(valeur.text)
-                                valeur = TextFieldValue("")
+                                refuse = !onTexte("", valeur.text)
+                                if (!refuse) valeur = TextFieldValue("")
                             }
                         ) { Text("Ajouter") }
                     }

@@ -104,6 +104,30 @@ class WidgetContentTest {
     }
 
     @Test
+    fun `la frappe continue sur une ligne ne la dedouble pas`() {
+        var blocs = listOf(puces("a", "x", "pain", "z"))
+        blocs = WidgetContent.replaceLine(blocs, "a", 1, "pain\nlait", ancien = "pain")
+        blocs = WidgetContent.replaceLine(blocs, "a", 1, "pain\nlait frais", ancien = "pain\nlait")
+        assertEquals("x\npain\nlait frais\nz", blocs.first().text)
+    }
+
+    @Test
+    fun `une ligne qui n'est plus a sa place n'est pas ecrasee`() {
+        val blocs = listOf(puces("a", "pain", "vis")) // « x », au-dessus, vient d'être retirée par le PC
+        assertEquals(blocs, WidgetContent.replaceLine(blocs, "a", 1, "pain complet", ancien = "pain"))
+        val paragraphe = listOf(texte("p", "écrit par le PC"))
+        assertEquals(paragraphe, WidgetContent.replaceLine(paragraphe, "p", 0, "mon texte", ancien = "avant"))
+    }
+
+    @Test
+    fun `vider l'unique ligne puis taper autre chose garde ce qui est tape`() {
+        var blocs = listOf(puces("a", "pain"))
+        blocs = WidgetContent.replaceLine(blocs, "a", 0, "", ancien = "pain")
+        blocs = WidgetContent.replaceLine(blocs, "a", 0, "lait", ancien = "")
+        assertEquals("lait", blocs.first().text)
+    }
+
+    @Test
     fun `corriger un paragraphe remplace son texte`() {
         val apres = WidgetContent.replaceLine(listOf(texte("p", "avant")), "p", 0, "après")
         assertEquals("après", apres.first().text)

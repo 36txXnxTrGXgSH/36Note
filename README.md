@@ -93,7 +93,7 @@ bibliothèque réseau, aucun traceur.
 | Dossiers de notes | Dossiers imbriqués à volonté, fil d'Ariane pour naviguer |
 | Ajouter / supprimer | Bouton « Créer » (dossier, note, versions temporaires) ; suppression par appui long → *Supprimer* |
 | Changer la couleur | 29 couleurs applicables à chaque dossier, chaque note et chaque portion de texte — teintes douces, néons, et le **blanc** pour le thème sombre |
-| Mot de passe optionnel | Protection par élément : contenu chiffré **AES-256-GCM**, clé dérivée du mot de passe (PBKDF2-HMAC-SHA256, 120 000 itérations) ; déverrouillage biométrique optionnel via le Keystore matériel |
+| Mot de passe optionnel | Protection par élément : contenu chiffré **AES-256-GCM**, clé dérivée du mot de passe (PBKDF2-HMAC-SHA256, 210 000 itérations) ; déverrouillage biométrique optionnel via le Keystore matériel |
 | Reconnaissance et ouverture des liens | URL, `www.`, e-mails et numéros de téléphone détectés automatiquement et cliquables en mode lecture ; la section « Liens détectés » ne liste que les adresses web. Numéro = chiffres séparés au plus par un espace, point ou tiret, 9 chiffres minimum, jamais collé à « / » (les périodes « 2018 - 01/2024 » ne sont pas des numéros) |
 | Mode sombre | Clair / Sombre / Système, plus couleurs dynamiques Android 12+ |
 | Listes à puces et numérotées | Blocs dédiés : une ligne = un élément |
@@ -214,12 +214,9 @@ vignette publique.
 
 Dans l'éditeur, le bouton **+** propose désormais **Image** à côté de Paragraphe, Liste et
 Tableau. Le sélecteur de photos du système s'ouvre — il **ne demande aucune permission** :
-36Note ne reçoit que l'image choisie, jamais l'accès à la galerie. Une légende facultative
-peut l'accompagner.
+36Note ne reçoit que l'image choisie, jamais l'accès à la galerie.
 
-Depuis le navigateur, le bouton **Image +** fait la même chose. Le navigateur réduit la photo
-avant de l'envoyer : une photo de téléphone dépasserait sinon la taille de requête acceptée par
-le pont.
+Depuis le navigateur, le bouton **Image +** fait la même chose, à la résolution d'origine.
 
 ### Redimensionner
 
@@ -230,9 +227,9 @@ C'est une **taille d'affichage**, pas un redimensionnement du fichier : réduire
 dégrade jamais la photo, et remettre la poignée à droite retrouve la pleine résolution. La
 valeur voyage dans le `.36note` et se retrouve identique après restauration.
 
-Les photos sont réduites à 2048 pixels de côté et réencodées en JPEG : une photo de téléphone
-pèse couramment plusieurs mégaoctets, et la garder telle quelle rendrait les sauvegardes
-intransportables pour un affichage qui ne dépassera jamais la largeur d'un écran.
+Les photos sont gardées à leur résolution d'origine (jusqu'à 16 Mo chacune) ; seules leurs
+métadonnées (position, appareil) sont retirées. Une sauvegarde les contient toutes : 36Note en
+relit jusqu'à 128 Mo, et prévient si la vôtre dépasse.
 
 ### Où elles vivent, et comment elles sont protégées
 
@@ -317,8 +314,7 @@ sans perte, même quand on corrige le texte depuis le PC.
 - **Couleurs et tailles** : une barre de mise en forme applique la couleur ou la taille à la
   sélection. Le calcul des portions reste sur le téléphone — c'est le même code que l'éditeur
   mobile, donc le même résultat aux mêmes caractères.
-- **Images** : affichées, ajoutables (**Image +**), redimensionnables à la poignée, avec leur
-  légende modifiable.
+- **Images** : affichées, ajoutables (**Image +**), redimensionnables à la poignée.
 
 Un bloc s'affiche **rendu** par défaut et devient un champ de saisie au clic : un champ de texte
 ne sait afficher ni couleur, ni lien cliquable, et montrer le rendu par défaut donne les deux.

@@ -54,14 +54,17 @@ chaque écriture (`WebRouter.appairer` pour le type de l'appairage, `SyncApi` po
 6. **Durée de vie du jeton** : il vit en mémoire du téléphone tant que le pont est ouvert. Il meurt
    quand le pont est coupé (bouton, notification), quand le téléphone révoque les navigateurs, et
    à l'extinction automatique du pont après **30 minutes sans requête**
-   (`WebBridgeService.INACTIVITE_MAX_MS`). Chaque requête acceptée repousse cette extinction.
+   (`WebBridgeService.INACTIVITE_MAX_MS`). Chaque requête acceptée repousse cette extinction, sauf
+   si elle porte l'en-tête **`X-36-Veille`** : à mettre sur un sondage automatique, pour qu'il ne
+   garde pas le pont, et les coffres ouverts, sans fin.
 7. **Appairage** : un code à 6 chiffres affiché sur le téléphone s'échange contre un jeton.
    Chaque essai attend **1 seconde** (`Pairing.DELAI_MS`) ; le code change après **5** échecs ;
    après **30** échecs depuis l'ouverture du pont (`ECHECS_ABSOLUS`), plus aucun appairage
    jusqu'à sa réouverture (403 « Trop de codes erronés… »).
 8. **Taille des requêtes** : corps au plus 4 Mio (`HttpServer.CORPS_MAX`), 24 Mio pour
-   `POST /api/image`, 32 Mio pour `/api/sync/appliquer` admis ; en-têtes 8 Kio par ligne, 100
-   lignes ; 20 s par requête. Au-delà : **400** « Requête illisible ». Huit requêtes servies de
+   `POST /api/image` avec un jeton valide, 32 Mio pour `/api/sync/appliquer` admis ; en-têtes 8 Kio
+   par ligne, 100 lignes ; 20 s par requête, plus le temps de faire passer le corps à 50 Ko/s avec un
+   jeton valide. Au-delà : **400** « Requête illisible ». Huit requêtes servies de
    front.
 9. **La liaison n'est pas chiffrée** : sur un Wi-Fi partagé, une autre machine peut lire ce qui
    circule, jeton compris. Préférer le câble USB (partage de connexion, ou `adb forward`) ou le
@@ -81,11 +84,12 @@ version 1).
 | 403 | Hôte refusé ; modification désactivée sur le téléphone ; code d'appairage faux ou saturé ; déplacement d'un élément protégé. |
 | 404 | Adresse, élément, bloc ou image introuvable. |
 | 405 | Méthode refusée (`GET` sur une écriture…). |
-| 409 | `POST /api/note` : la note a changé sur le téléphone depuis `base` (relire avant d'écrire). |
+| 409 | `POST /api/note` : la note a changé depuis `base` (relire avant d'écrire). |
 | 413 | Bornes dépassées (voir « Bornes »). |
 | 415 | `Content-Type` n'est pas `application/json`. |
 | 423 | Élément protégé dont le coffre est fermé sur le téléphone. |
 | 500 | Erreur interne (rotation d'une image illisible…). |
+| 507 | Écriture faite dans la mémoire du téléphone mais **pas dans son fichier** (plus de place) : elle serait perdue si 36Note s'arrêtait. Le corps est celui d'une réponse 200, plus `erreur` ; `modifie` sert de `base` au nouvel essai. Refaire telle quelle la même demande `creer` ou `ajouter` dans les dix minutes n'ajoute rien une seconde fois : elle rend la première réponse, en 200 une fois le fichier écrit. **Sans** `ok` ni `id` dans le corps : rien n'a été fait. |
 
 ## Bornes
 
@@ -169,8 +173,12 @@ PC » actif ; un élément verrouillé rend 423.
 ### `POST /api/note`
 
 Remplace le contenu d'une note : `{id, blocs: [Block], titre?, base?, portionsAJour?}`.
-- `base` : la date `modifie` lue avec la note ; si la note a changé depuis sur le téléphone,
-  **409** et rien n'est écrit. `0` ou absent : pas de contrôle.
+- `base` : la date `modifie` lue avec la note ; si celle de la note est différente, **409** et rien
+  n'est écrit. `0` ou absent : pas de contrôle.
+- `page` : un identifiant choisi par le client. Si la réponse se perd en route, renvoyer la même
+  `base` et la même `page` n'est pas un conflit tant que rien d'autre n'a changé la note.
+- `revision` : avec `page`, un nombre qui augmente à chaque modification. Une requête abandonnée qui
+  arrive après une plus récente est refusée (**409**). Absent : pas de contrôle.
 - `titre` : renomme en même temps.
 - `portionsAJour` : `true` si le client a lui-même recalé les portions de mise en forme
   (`spans`) sur le texte modifié ; sinon le téléphone les recale (`TextStyles.remap`).
@@ -183,8 +191,10 @@ Réponse `{ok: true, modifie}`. 404, 400 (dossier, blocs illisibles), 413 (borne
 
 ### `POST /api/creer`
 
-`{type: "note"|"dossier", titre, parent?, couleur?, blocs?}` → `{id}`. `blocs` : contenu initial
-d'une note (sinon un paragraphe vide) ; refusé pour un dossier (400) ; bornes comme
+`{type: "note"|"dossier", titre, parent?, couleur?, blocs?, copieDe?}` → `{id}`. `blocs` : contenu
+initial d'une note (sinon un paragraphe vide), sans images de cellule, sauf celles de la note
+`copieDe` (jamais d'un coffre vers l'extérieur), dont chaque image est recopiée dans un nouveau
+fichier (**507** sans `id`, et rien de créé, si la place manque) ; refusé pour un dossier (400) ; bornes comme
 `/api/note` (413). Dans un dossier protégé ouvert, la note naît chiffrée ; fermé, 423. 404
 (parent), 400 (parent qui n'est pas un dossier, blocs illisibles).
 
@@ -240,7 +250,7 @@ changée) s'il n'y a rien à remplacer ou si le texte reste identique. 400 (`che
 ### `POST /api/image`
 
 Ajoute une image à la fin d'une note : `{id, donnees: "<base64>", legende?}` →
-`{ok: true, bloc}`. Le téléphone vérifie la signature (PNG, JPEG, WEBP, GIF) et retire les
+`{ok: true, bloc, modifie}`. Le téléphone vérifie la signature (PNG, JPEG, WEBP, GIF) et retire les
 métadonnées. 400 (dossier, base64 illisible, image vide ou format non reconnu), 413 (note
 pleine), 423.
 
@@ -281,7 +291,9 @@ cellule, ses lignes plus courtes sont complétées de cellules vides). 400, 413,
 
 ### `POST /api/image-taille`
 
-`{id, bloc, largeurPc, image?}` (pixels CSS, 0 = automatique, bornée) → `{ok: true, largeurPc, modifie}`.
+`{id, bloc, largeurPc, image?}` (pixels CSS, 0 = automatique, bornée) →
+`{ok: true, largeurPc, avant, modifie}`. `avant` : la date de la note juste avant ; si ce n'est pas
+celle que le client connaît, la note a changé entre-temps et doit être relue.
 `image` (1.27) : une image de cellule du tableau `bloc` ; 404 si le tableau ne la tient pas.
 
 ### `POST /api/image-pivoter`

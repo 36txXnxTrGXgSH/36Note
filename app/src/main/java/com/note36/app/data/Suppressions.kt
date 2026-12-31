@@ -122,7 +122,7 @@ class Suppressions(
             dossier.mkdirs()
             val contenu = json.encodeToString(serialiseur, avis.values.sortedBy { it.supprimeLe })
             val temporaire = File.createTempFile("suppressions", ".tmp", dossier)
-            temporaire.writeText(contenu)
+            temporaire.ecrireSurLeSupport(contenu)
             if (fichier.exists()) fichier.copyTo(secours, overwrite = true)
             if (renommer(temporaire, fichier)) return
             /*

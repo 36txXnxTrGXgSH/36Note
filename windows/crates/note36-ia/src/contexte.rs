@@ -159,11 +159,18 @@ impl Contexte {
         self.oubli.is_some()
     }
 
-    /// Le trousseau de la session, après oubli des clés trop vieilles. Toujours vide sans
-    /// `--autoriser-mot-de-passe`.
+    /// Le trousseau de la session, après oubli des clés trop vieilles et de celles dont le mot de
+    /// passe a changé depuis (dans l'application, par une synchronisation) : le coffre redevient
+    /// protégé pour l'IA. Toujours vide sans `--autoriser-mot-de-passe`.
     pub fn trousseau(&self) -> &Trousseau {
         self.purger();
-        &self.coffres.trousseau
+        let trousseau = &self.coffres.trousseau;
+        if !trousseau.ids_ouverts().is_empty()
+            && let Some(Ok(items)) = self.magasin_deja_ouvert().map(|m| m.lire())
+        {
+            trousseau.fermer_perimes(&items);
+        }
+        trousseau
     }
 
     /// Oublie les clés restées sans usage au-delà du délai.
@@ -254,9 +261,13 @@ impl Contexte {
 
     /// Le magasin a-t-il été ouvert ?
     pub fn magasin_ouvert(&self) -> bool {
+        self.magasin_deja_ouvert().is_some()
+    }
+
+    fn magasin_deja_ouvert(&self) -> Option<Arc<Magasin>> {
         self.magasin
             .lock()
             .unwrap_or_else(|empoisonne| empoisonne.into_inner())
-            .is_some()
+            .clone()
     }
 }

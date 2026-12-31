@@ -33,48 +33,121 @@ let boucle = null;
 
 let arbre = [];
 let dossierCourant = null;
-let note = null;          // { id, titre, blocs, base }
+let note = null;          // { id, titre, blocs, base, modifiable, protege, rangee, refus }
 let modifie = false;
 let minuterie = null;
+
+/** Avance à chaque modification : dit si l'on a tapé depuis le départ d'un enregistrement. */
+let revision = 0;
+/** Écriture en route vers le téléphone : une seule à la fois, sinon leurs dates se croisent. */
+let envoi = null;
+/** Cette page, pour que le téléphone reconnaisse une écriture dont la réponse s'est perdue. */
+const PAGE = identifiant();
+/** Un enregistrement resté sans réponse, ou refusé faute de place, repart tout seul. */
+const REESSAI_MS = 5000;
+
+/** Dernier geste fait dans la page. Passé ce délai, elle sonde sans tenir le pont ouvert. */
+let dernierGeste = Date.now();
+const VEILLE_MS = 60000;
 
 const $ = (id) => document.getElementById(id);
 
 // ------------------------------------------------------------------ réseau
 
+/** Le corps JSON de [reponse] ; [recu] est appelé à chaque morceau qui arrive. */
+async function lireJson(reponse, recu) {
+  const lecteur = reponse.body.getReader();
+  const decodeur = new TextDecoder();
+  let texte = '';
+  for (;;) {
+    const morceau = await lecteur.read();
+    if (morceau.done) return JSON.parse(texte + decodeur.decode());
+    texte += decodeur.decode(morceau.value, { stream: true });
+    recu();
+  }
+}
+
 /**
- * Appel au pont.
+ * Appel au pont. `options.recu` est appelé à chaque morceau de réponse reçu.
  *
  * Le jeton voyage dans un en-tête, jamais dans un cookie : un cookie serait renvoyé
  * automatiquement sur une requête déclenchée par un autre site ouvert dans un onglet voisin.
  */
 async function api(chemin, options) {
   const parametres = Object.assign({ headers: {} }, options || {});
-  parametres.headers = Object.assign({ 'X-36-Jeton': jeton || '' }, parametres.headers);
+  const present = jeton;
+  parametres.headers = Object.assign({ 'X-36-Jeton': present || '' }, parametres.headers);
+  // Sans personne devant, la page continue de regarder si une note a été reverrouillée ; le pont,
+  // lui, doit pouvoir s'éteindre après trente minutes.
+  if (document.hidden || Date.now() - dernierGeste > VEILLE_MS) parametres.headers['X-36-Veille'] = '1';
+  let delai = parametres.delai || 15000;
+  const recu = parametres.recu || (() => {});
+  delete parametres.delai;
+  delete parametres.recu;
   if (parametres.corps !== undefined) {
     parametres.headers['Content-Type'] = 'application/json';
     parametres.method = 'POST';
     parametres.body = JSON.stringify(parametres.corps);
+    // Une liaison Bluetooth passe environ 250 Ko par seconde ; on en laisse dix fois moins.
+    delai += parametres.body.length / 25;
     delete parametres.corps;
   }
 
-  const reponse = await fetch(chemin, parametres);
+  // Un Wi-Fi qui tombe ne ferme pas la connexion : sans délai, la page attendrait des minutes. Il
+  // repart à chaque morceau reçu : une longue liste sur une liaison lente finit par arriver.
+  const abandon = new AbortController();
+  let horloge = null;
+  const patienter = () => {
+    clearTimeout(horloge);
+    horloge = setTimeout(() => abandon.abort(), delai);
+  };
+  patienter();
+  let reponse;
   let donnees = {};
   try {
-    donnees = await reponse.json();
+    reponse = await fetch(chemin, Object.assign(parametres, { signal: abandon.signal }));
+    try {
+      donnees = await lireJson(reponse, () => {
+        patienter();
+        recu();
+      });
+    } catch (e) {
+      // Une réponse « réussie » mais coupée en route ne doit pas passer pour une note vide.
+      if (reponse.ok) throw e;
+    }
   } catch (e) {
-    // 204, ou réponse tronquée : `donnees` reste vide, le statut suffit à décider.
+    throw new Error('Le téléphone ne répond pas : vérifiez que le pont est ouvert et la liaison active.');
+  } finally {
+    clearTimeout(horloge);
   }
-  if (reponse.status === 401) {
+  if (reponse.status === 401 && jeton === present) {
     oublier('La session a expiré. Entrez le code affiché sur le téléphone.');
-    throw new Error('session expirée');
   }
   if (!reponse.ok) {
     // Le message du serveur est affiché tel quel. Une erreur qui ment sur sa cause coûte des
     // heures : « Code incorrect » affiché alors que le vrai motif était un type de contenu
     // refusé a fait perdre deux jours dans 36Messages.
-    throw new Error(donnees.erreur || ('Erreur ' + reponse.status));
+    const erreur = new Error(reponse.status === 401 ? 'session expirée' : donnees.erreur || ('Erreur ' + reponse.status));
+    // Absent quand le téléphone n'a pas répondu : c'est ce qui décide d'un nouvel essai.
+    erreur.statut = reponse.status;
+    erreur.donnees = donnees;
+    throw erreur;
   }
   return donnees;
+}
+
+/**
+ * Téléphone plein (507) : c'est fait, mais seulement dans sa mémoire. La page le dit et continue ;
+ * recommencer ferait la même chose une seconde fois.
+ */
+async function faitMemePlein(appel) {
+  try {
+    return await appel;
+  } catch (e) {
+    if (e.statut !== 507 || !(e.donnees.ok || e.donnees.id)) throw e;
+    signaler(e.message);
+    return e.donnees;
+  }
 }
 
 // ------------------------------------------------------------------ appairage
@@ -142,14 +215,21 @@ function oublier(message) {
     localStorage.removeItem(CLE_JETON);
   } catch (e) {
   }
-  note = null;
-  modifie = false;
+  // Rien ne reste dans la page, même masqué. Une saisie pas encore enregistrée attend en mémoire
+  // la prochaine session (`suivreLaNote`) : la jeter ici la perdait sans un mot.
+  interrompreOperation();
+  if (modifie) rangerNote();
+  else viderEditeur();
+  arbre = [];
+  $('liste').textContent = '';
+  $('fil').textContent = '';
   $('application').hidden = true;
   $('appairage').hidden = false;
   if (message) $('erreur-appairage').textContent = message;
 }
 
-function quitter() {
+async function quitter() {
+  if (!(await peutQuitterLaNote())) return;
   oublier('');
   $('code').value = '';
   $('code').focus();
@@ -158,9 +238,14 @@ function quitter() {
 async function entrer() {
   $('appairage').hidden = true;
   $('application').hidden = false;
-  await rafraichir();
-  demarrerBoucle();
   $('recherche').focus();
+  // Avant la première lecture : si elle échoue, la boucle la recommence.
+  demarrerBoucle();
+  try {
+    await rafraichir();
+  } catch (e) {
+    if (jeton) signaler(e.message);   // Sinon `oublier` a déjà redemandé le code.
+  }
 }
 
 function demarrerBoucle() {
@@ -169,8 +254,29 @@ function demarrerBoucle() {
   if (boucle) clearInterval(boucle);
   boucle = setInterval(() => {
     // La liste se rafraîchit ; l'éditeur ouvert n'est jamais écrasé par un sondage.
-    rafraichir().catch(() => {});
+    sonder();
   }, CADENCE_MS);
+}
+
+/** Sondages sans réponse, d'affilée. */
+let sondagesRates = 0;
+const SONDAGES_RATES_MAX = 3;
+
+async function sonder() {
+  // La liste est en train d'arriver, lentement : une demande de plus la ralentirait encore.
+  if (arbreEnCours) return;
+  try {
+    await rafraichir();
+  } catch (e) {
+    /*
+     * Couper le pont referme les coffres, et la page n'en reçoit aucun avis : au bout de quelques
+     * sondages sans réponse, ce qui est protégé quitte l'écran, comme après un reverrouillage.
+     */
+    if (++sondagesRates !== SONDAGES_RATES_MAX) return;
+    arbre = arbre.filter((it) => !it.protege);
+    dessinerArbre();
+    if (note && note.protege) retirerLaNote('Téléphone injoignable : la note protégée n’est plus affichée.');
+  }
 }
 
 /**
@@ -181,20 +287,45 @@ function demarrerBoucle() {
  * puis se faire éjecter par la première requête, était toute l'origine d'une panne célèbre.
  */
 async function ouverture() {
-  if (!jeton) return;
+  if (!jeton || boucle) return;   // On a pu entrer avec un nouveau code entre deux essais.
   try {
     await api('/api/etat');
-    await entrer();
   } catch (e) {
     // Jeton périmé : on reste sur l'écran d'appairage. `api` a déjà posé le message.
+    if (!jeton || boucle) return;
+    $('erreur-appairage').textContent = e.message + ' Nouvel essai dans quelques secondes.';
+    setTimeout(ouverture, REESSAI_MS);
+    return;
   }
+  $('erreur-appairage').textContent = '';
+  await entrer();
 }
 
 // ------------------------------------------------------------------ arborescence
 
+let demandeArbre = 0;
+let arbreRecu = 0;
+/** La demande dont la réponse a commencé à arriver. */
+let arbreEnCours = 0;
+
 async function rafraichir() {
-  const donnees = await api('/api/arbre');
+  const demande = ++demandeArbre;
+  let donnees;
+  try {
+    donnees = await api('/api/arbre', { delai: 8000, recu: () => { arbreEnCours = demande; } });
+  } finally {
+    if (arbreEnCours === demande) arbreEnCours = 0;
+  }
+  sondagesRates = 0;
+  // Une réponse en retard ne remplace pas une plus récente, ni ce que la fin de session a vidé.
+  if (demande < arbreRecu || !jeton) return;
+  arbreRecu = demande;
   arbre = donnees.items || [];
+  dessinerArbre();
+  suivreLaNote();
+}
+
+function dessinerArbre() {
   // Le dossier courant a pu disparaître (supprimé depuis le téléphone) : on remonte plutôt
   // que d'afficher une liste vide sans explication.
   if (dossierCourant && !arbre.some((it) => it.id === dossierCourant)) dossierCourant = null;
@@ -322,12 +453,10 @@ function dessinerEtat() {
 }
 
 async function ouvrirDossier(id) {
-  await enregistrerSiBesoin();
+  if (!(await peutQuitterLaNote())) return;
+  demandeNote++;
   dossierCourant = id;
-  note = null;
-  selection = null;
-  $('editeur').hidden = true;
-  $('accueil').hidden = false;
+  viderEditeur();
   $('recherche').value = '';
   dessinerFil();
   dessinerListe();
@@ -335,34 +464,134 @@ async function ouvrirDossier(id) {
 
 // ------------------------------------------------------------------ éditeur
 
+/** Dernière ouverture demandée : la réponse d'une plus ancienne est ignorée. */
+let demandeNote = 0;
+
 async function ouvrirNote(item) {
-  await enregistrerSiBesoin();
   if (item.verrouille) {
     signaler('« ' + (item.titre || 'Sans titre') + ' » est protégée : ouvrez-la sur le téléphone '
       + 'pour la lire ici. Le mot de passe ne circule jamais sur le réseau.');
     return;
   }
+  const demande = ++demandeNote;
   try {
-    const donnees = await api('/api/note?id=' + encodeURIComponent(item.id));
+    let donnees;
+    // On a pu taper dans l'ancienne note pendant la lecture : elle s'enregistre d'abord, et si
+    // c'est la même, elle est relue.
+    do {
+      if (!(await peutQuitterLaNote())) return;
+      donnees = await api('/api/note?id=' + encodeURIComponent(item.id));
+      if (demande !== demandeNote) return;
+    } while (modifie);
+    // La même note garde sa place et son historique d'annulation.
+    if (!note || note.id !== donnees.id || note.rangee) viderEditeur();
     note = {
       id: donnees.id,
       titre: donnees.titre,
       blocs: donnees.blocs || [],
       base: donnees.modifie || 0,
-      modifiable: donnees.modifiable !== false
+      modifiable: donnees.modifiable !== false,
+      protege: donnees.protege === true,
+      rangee: false,
+      refus: 0
     };
-    modifie = false;
-    $('accueil').hidden = true;
-    $('editeur').hidden = false;
-    selection = null;
-    $('titre').value = note.titre || '';
-    $('titre').readOnly = !note.modifiable;
-    dessinerBlocs();
-    dessinerListe();
-    marquer(note.modifiable ? '' : 'Lecture seule (modification désactivée sur le téléphone)');
+    montrerNote();
   } catch (e) {
     signaler(e.message);
   }
+}
+
+/** Affiche `note` dans l'éditeur. */
+function montrerNote() {
+  oublierLaFrappe();
+  selection = null;
+  $('accueil').hidden = true;
+  $('editeur').hidden = false;
+  $('titre').value = note.titre || '';
+  $('titre').readOnly = !note.modifiable;
+  dessinerBlocs();
+  dessinerListe();
+  marquer(note.modifiable ? '' : 'Lecture seule (modification désactivée sur le téléphone)');
+}
+
+/** Ce que l'éditeur affiche rejoint `note`. Une note rangée y est déjà. */
+function lireEditeur() {
+  if (!note || note.rangee) return;
+  // La vue Word écrit dans sa page : son contenu rejoint `note.blocs`.
+  if (typeof Word !== 'undefined') Word.synchroniser();
+  note.titre = $('titre').value;
+}
+
+/** Plus aucun texte de note dans la page, même masqué, et l'accueil à la place. */
+function viderPage() {
+  oublierLaFrappe();
+  if (minuterie) {
+    clearTimeout(minuterie);
+    minuterie = null;
+  }
+  libererImages();
+  $('titre').value = '';
+  if (typeof Word !== 'undefined') Word.vider();
+  selection = null;
+  choixCellules = null;
+  marquer('');
+  $('editeur').hidden = true;
+  $('accueil').hidden = false;
+}
+
+function viderEditeur() {
+  viderPage();
+  note = null;
+  modifie = false;
+}
+
+/** Retire la note de la page en gardant, en mémoire, une saisie que le téléphone n'a pas encore. */
+function rangerNote() {
+  if (!note || note.rangee) return;
+  lireEditeur();
+  note.rangee = true;
+  viderPage();
+}
+
+/** La note ne doit plus être lisible ici. */
+function retirerLaNote(raison) {
+  if (!note || note.rangee) return;
+  interrompreOperation();
+  if (modifie) {
+    rangerNote();
+    raison += ' Vos dernières modifications attendent dans cet onglet : rouvrez-la sur le téléphone pour les enregistrer.';
+  } else {
+    viderEditeur();
+  }
+  signaler(raison);
+}
+
+/** Après chaque lecture de l'arborescence : la note ouverte a-t-elle encore le droit d'être là ? */
+function suivreLaNote() {
+  if (!note) return;
+  const ici = arbre.find((it) => it.id === note.id);
+  if (ici) note.protege = ici.protege === true;
+  if (ici ? ici.verrouille : note.protege) {
+    retirerLaNote('Note reverrouillée sur le téléphone.');
+    return;
+  }
+  if (note.rangee) {
+    note.rangee = false;
+    note.refus = 0;
+    montrerNote();
+    toucher();
+  } else if (!ici && !modifie) {
+    // Avec une saisie en attente, elle reste à l'écran : le choix se fera en la quittant.
+    viderEditeur();
+    signaler('Cette note n’est plus accessible : supprimée, ou rangée dans un dossier fermé.');
+  }
+}
+
+/** Rend la mémoire des images affichées, et ce qu'elles montraient. */
+function libererImages() {
+  document.querySelectorAll('#editeur img').forEach((image) => {
+    if (image.src.indexOf('blob:') === 0) URL.revokeObjectURL(image.src);
+  });
 }
 
 /** Identifiant d'un nouveau bloc. */
@@ -637,17 +866,14 @@ function alignementCss(bloc) {
  * Ce qui a été tapé est enregistré **d'abord** : sinon le téléphone insérerait une ligne dans
  * l'ancienne version du tableau, et la relecture effacerait la saisie en cours.
  */
-async function operationTableau(bloc, operation, index) {
-  if (!note || !note.modifiable) return;
-  await enregistrerSiBesoin();
-  try {
+function operationTableau(bloc, operation, index) {
+  return confier('', async (cible) => {
     await api('/api/tableau', {
-      corps: { id: note.id, bloc: bloc.id, operation: operation, index: index }
+      corps: { id: cible.id, bloc: bloc.id, operation: operation, index: index }
     });
-    await rechargerNote();
-  } catch (e) {
-    signaler(e.message);
-  }
+    if (lieu && lieu.cellule && lieu.cellule.bloc === bloc.id) suivreLaCellule(lieu.cellule, operation, index);
+    await rechargerNote(cible);
+  });
 }
 
 /** Dernière sélection connue, pour savoir sur quoi la barre de mise en forme doit agir. */
@@ -688,6 +914,8 @@ function dessinerImage(bloc) {
     if (!reponse.ok) throw new Error('statut ' + reponse.status);
     return reponse.blob();
   }).then((donnees) => {
+    // La note a pu être quittée ou reverrouillée entre-temps.
+    if (!image.isConnected) return;
     image.src = URL.createObjectURL(donnees);
     etat.remove();
   }).catch(() => {
@@ -832,17 +1060,23 @@ function poigneesDAngle(bloc, cadre, reference, options) {
 
 async function enregistrerTaille(bloc, largeurPc, image) {
   if (!note || !note.modifiable) return;
+  const cible = note;
+  // La copie locale d'abord : un enregistrement de la note emporte la nouvelle largeur (pour une
+  // image de cellule, `poigneesDAngle` a déjà modifié la référence du tableau).
+  if (bloc.image && !image) bloc.image.largeurPc = largeurPc;
+  if (!(await enregistrerSiBesoin())) return;
   try {
-    const corps = { id: note.id, bloc: bloc.id, largeurPc: largeurPc };
-    if (image) corps.image = image;
-    const reponse = await api('/api/image-taille', { corps: corps });
-    // La copie locale suit, pour qu'un enregistrement ultérieur de la note ne réécrive
-    // pas l'ancienne largeur par-dessus celle qu'on vient de poser (pour une image de cellule,
-    // `poigneesDAngle` a déjà modifié la référence du tableau).
-    if (bloc.image && !image) bloc.image.largeurPc = largeurPc;
-    // Et la date de référence aussi : le téléphone vient de modifier la note, la page doit le
-    // savoir sous peine de se voir refuser son prochain enregistrement en 409.
-    if (reponse && reponse.modifie) note.base = reponse.modifie;
+    await seul(async () => {
+      const corps = { id: cible.id, bloc: bloc.id, largeurPc: largeurPc };
+      if (image) corps.image = image;
+      const reponse = await api('/api/image-taille', { corps: corps });
+      /*
+       * Le téléphone vient de modifier la note : la date de référence suit, sous peine d'un refus
+       * en 409 au prochain enregistrement. Seulement si la page connaissait la version d'avant :
+       * sinon elle ferait croire qu'elle a vu ce qui a été écrit sur le téléphone, et l'effacerait.
+       */
+      if (reponse.modifie && reponse.avant === cible.base) cible.base = reponse.modifie;
+    });
   } catch (e) {
     signaler(e.message);
   }
@@ -1015,7 +1249,7 @@ function remplirRendu(rendu, bloc, l, c) {
 /** Ouvre une cellule en saisie, curseur à la fin. */
 function ouvrirCellule(tableau, l, c) {
   const td = tableau.querySelector('td.cellule[data-l="' + l + '"][data-c="' + c + '"]');
-  if (!td) return;
+  if (!td) return null;
   const rendu = td.querySelector('.cellule-rendu');
   const champ = td.querySelector('input');
   rendu.hidden = true;
@@ -1023,6 +1257,7 @@ function ouvrirCellule(tableau, l, c) {
   champ.focus();
   const fin = champ.value.length;
   champ.setSelectionRange(fin, fin);
+  return champ;
 }
 
 /*
@@ -1213,22 +1448,20 @@ function gererCollage(evenement, bloc, l, c) {
   collerGrille(bloc, l, c, grille);
 }
 
-async function collerGrille(bloc, l, c, grille) {
-  try {
-    await enregistrerSiBesoin();
+function collerGrille(bloc, l, c, grille) {
+  return confier('', async (cible) => {
     const reponse = await api('/api/coller', {
-      corps: { id: note.id, bloc: bloc.id, ligne: l, colonne: c, cellules: grille }
+      corps: { id: cible.id, bloc: bloc.id, ligne: l, colonne: c, cellules: grille }
     });
+    if (note !== cible) return;
     const hauteur = grille.length;
     const largeurCollee = grille.reduce((m, ligne) => Math.max(m, ligne.length), 0);
     choixCellules = { blocId: bloc.id, ancre: { l: l, c: c }, bout: { l: l + hauteur - 1, c: c + largeurCollee - 1 } };
     choixVersSelection();
-    await rechargerNote();
+    await rechargerNote(cible);
     signaler('Collé : ' + hauteur + ' ligne(s) × ' + largeurCollee + ' colonne(s)' +
-      (reponse && reponse.lignes ? ' — tableau de ' + reponse.lignes + ' × ' + reponse.colonnes : ''));
-  } catch (e) {
-    signaler(e.message);
-  }
+      (reponse.lignes ? ' — tableau de ' + reponse.lignes + ' × ' + reponse.colonnes : ''));
+  });
 }
 
 /** Un fichier image du presse-papiers (capture d'écran, « Copier l'image »), ou `null`. */
@@ -1314,7 +1547,7 @@ function dessinerImagesCellule(bloc, l, c, colonnes) {
       if (!reponse.ok) throw new Error('statut ' + reponse.status);
       return reponse.blob();
     }).then((donnees) => {
-      image.src = URL.createObjectURL(donnees);
+      if (image.isConnected) image.src = URL.createObjectURL(donnees);
     }).catch(() => {
       cadre.classList.add('introuvable');
       cadre.title = 'Image introuvable sur le téléphone.';
@@ -1370,18 +1603,20 @@ function retirerImageCellule(blocId, imageId) {
  */
 async function envoyerImageCellule(bloc, l, c, fichier) {
   if (!note || !note.modifiable) return;
+  const cible = note;
+  if (typeof Word !== 'undefined' && Word.retenir) Word.retenir();
+  signaler('Préparation de l’image…');
   try {
-    if (typeof Word !== 'undefined' && Word.retenir) Word.retenir();
-    await enregistrerSiBesoin();
-    signaler('Préparation de l’image…');
     const donnees = await reduireImage(fichier);
-    const reponse = await api('/api/image', {
-      corps: { id: note.id, bloc: bloc.id, ligne: l, colonne: c, donnees: donnees }
+    if (note !== cible) return;
+    await confier('Envoi de l’image…', async () => {
+      await api('/api/image', {
+        corps: { id: cible.id, bloc: bloc.id, ligne: l, colonne: c, donnees: donnees }, delai: 60000
+      });
+      if (!(await rechargerNote(cible))) return;
+      if (typeof Word !== 'undefined' && Word.stabiliser) Word.stabiliser();
+      signaler('Image ajoutée dans la cellule.');
     });
-    if (reponse && reponse.modifie) note.base = reponse.modifie;
-    await rechargerNote();
-    if (typeof Word !== 'undefined' && Word.stabiliser) Word.stabiliser();
-    signaler('Image ajoutée dans la cellule.');
   } catch (e) {
     signaler(e.message);
   }
@@ -1742,53 +1977,346 @@ function bouton(texte, action) {
 
 // ------------------------------------------------------------------ enregistrement
 
-function marquer(texte) {
+/** État affiché à côté du titre ; [alerte] : pourquoi la saisie n'est pas sur le téléphone. */
+function marquer(texte, alerte) {
   $('sauvegarde').textContent = texte;
+  $('sauvegarde').title = alerte || '';
+  $('sauvegarde').classList.toggle('alerte', !!alerte);
 }
 
 function toucher() {
   if (!note || !note.modifiable) return;
   modifie = true;
-  marquer('Modifié…');
+  revision++;
+  // « Non enregistré » reste affiché tant qu'aucun essai n'a réussi.
+  if (!note.refus) marquer('Modifié…');
+  programmer(ENREGISTREMENT_MS);
+}
+
+function programmer(delai) {
   if (minuterie) clearTimeout(minuterie);
-  minuterie = setTimeout(() => enregistrer(), ENREGISTREMENT_MS);
+  minuterie = setTimeout(() => {
+    minuterie = null;
+    enregistrer();
+  }, delai);
 }
 
+/** Exécute [action] quand l'écriture en route est finie, et fait attendre la suivante. */
+async function seul(action) {
+  while (envoi) await envoi;
+  const resultat = action();
+  const fini = () => { envoi = null; };
+  envoi = resultat.then(fini, fini);
+  return resultat;
+}
+
+/** Vrai : le téléphone a tout. Faux : la dernière saisie n'est que dans cette page. */
 async function enregistrerSiBesoin() {
-  if (modifie) await enregistrer();
+  // Tapé pendant une opération du téléphone : rendu à la note quand elle finit.
+  while (modifie || (occupe && tampon.value)) {
+    if (!(await enregistrer())) return false;
+  }
+  return true;
 }
 
-async function enregistrer() {
-  if (!note || !modifie) return;
+function enregistrer() {
+  return seul(envoyerNote);
+}
+
+async function envoyerNote() {
+  if (!note || !modifie) return true;
   if (minuterie) {
     clearTimeout(minuterie);
     minuterie = null;
   }
-  // La vue Word écrit dans sa page : son contenu rejoint `note.blocs` avant l'envoi.
-  if (typeof Word !== 'undefined') Word.synchroniser();
+  lireEditeur();
   const cible = note;
-  marquer('Enregistrement…');
+  const partie = revision;
+  if (!cible.refus) marquer('Enregistrement…');
   try {
     const reponse = await api('/api/note', {
       corps: {
         id: cible.id,
-        titre: $('titre').value,
+        titre: cible.titre,
         // Date de modification connue à l'ouverture : le serveur refuse d'écraser une note que
         // le téléphone aurait modifiée entre temps.
         base: cible.base,
         blocs: cible.blocs,
-        portionsAJour: true
+        portionsAJour: true,
+        page: PAGE,
+        // Un envoi abandonné peut arriver après le suivant : le téléphone écarte le plus ancien.
+        revision: partie
       }
     });
     cible.base = reponse.modifie || cible.base;
-    modifie = false;
-    marquer('Enregistré');
-    await rafraichir();
+    cible.refus = 0;
+    // Tapé pendant l'envoi : ces lettres-là ne sont pas parties, leur minuterie court déjà.
+    if (note === cible && revision === partie) {
+      modifie = false;
+      marquer('Enregistré');
+    }
   } catch (e) {
-    modifie = true;
-    marquer('');
-    signaler(e.message);
+    if (note === cible) enregistrementRefuse(cible, e);
+    return false;
   }
+  rafraichir().catch(() => {});
+  return true;
+}
+
+/** Un enregistrement a échoué : la saisie reste dans la page, et la page le dit. */
+function enregistrementRefuse(cible, e) {
+  const dejaDit = cible.refus === (e.statut || -1);
+  cible.refus = e.statut || -1;
+  marquer('Non enregistré', e.message);
+  if (e.statut === 401) return;   // `oublier` a déjà rangé la note et demandé le code.
+  if (e.statut === 423) {
+    cible.protege = true;
+    retirerLaNote('Note reverrouillée sur le téléphone.');
+    return;
+  }
+  // Sans réponse, ou téléphone plein : la page réessaie seule. Un refus attend une décision.
+  if (!e.statut || e.statut >= 500) {
+    // Téléphone plein : la note est à jour dans sa mémoire, seul le fichier manque.
+    if (e.donnees && e.donnees.modifie) cible.base = e.donnees.modifie;
+    if (!minuterie) programmer(REESSAI_MS);
+  }
+  cible.motif = e.statut !== 409 ? e.message
+    : 'Cette note a aussi été modifiée sur le téléphone : rien n’a été remplacé. '
+      + 'Cliquez dessus dans la liste pour choisir ce que vous gardez.';
+  if (!dejaDit) signaler(cible.motif);
+}
+
+/** Un geste n'aura pas lieu parce que la note ne s'enregistre pas : le bandeau redit pourquoi. */
+function redireLeRefus(cible) {
+  if (note === cible && !cible.rangee && cible.refus) signaler(cible.motif);
+}
+
+/** Avant de quitter la note : tout est enregistré, ou l'utilisateur a choisi quoi faire du reste. */
+async function peutQuitterLaNote() {
+  if (await enregistrerSiBesoin()) return true;
+  if (!jeton) return false;   // Session finie : l'écran du code est déjà là, la saisie attend.
+  const cible = note;
+  const nom = '« ' + (cible.titre || 'Sans titre') + ' »';
+  if ((cible.refus === 409 || cible.refus === 404) && copiePossible(cible) && window.confirm(
+    nom + (cible.refus === 409 ? ' a aussi été modifiée sur le téléphone.' : ' n’existe plus sur le téléphone.')
+    + '\n\nOK : garder ce que vous avez écrit ici dans une nouvelle note, « ' + titreDeCopie(cible) + ' ».'
+    + '\nAnnuler : ne pas créer de copie.')) {
+    try {
+      await garderUneCopie(cible);
+    } catch (e) {
+      signaler(e.message);
+      return false;
+    }
+    if (note === cible) modifie = false;
+    return true;
+  }
+  if (!window.confirm('Vos dernières modifications de ' + nom + ' ne sont PAS enregistrées sur le téléphone.'
+    + '\n\nOK : les abandonner.\nAnnuler : rester sur la note.')) return false;
+  if (note === cible) modifie = false;
+  return true;
+}
+
+function titreDeCopie(cible) {
+  return (cible.titre || 'Sans titre') + ' (copie du PC)';
+}
+
+/** Dossier d'une copie : celui de la note, s'il existe encore. */
+function dossierDe(cible) {
+  const ici = arbre.find((it) => it.id === cible.id);
+  return (ici && arbre.find((it) => it.id === ici.parent)) || null;
+}
+
+/** Une note qui porte son propre mot de passe n'a pas de copie : elle naîtrait en clair. */
+function copiePossible(cible) {
+  const dossier = dossierDe(cible);
+  return !cible.protege || !!(dossier && dossier.protege);
+}
+
+async function garderUneCopie(cible) {
+  lireEditeur();
+  const dossier = dossierDe(cible);
+  // Le téléphone copie aussi les photos : il lui faut plus longtemps.
+  await faitMemePlein(api('/api/creer', {
+    corps: {
+      parent: dossier ? dossier.id : '', type: 'note', titre: titreDeCopie(cible),
+      blocs: cible.blocs, copieDe: cible.id
+    },
+    delai: 60000
+  }));
+  rafraichir().catch(() => {});
+}
+
+// ------------------------------------------------------------------ opérations faites par le téléphone
+
+/** Opération en cours : la page ne se modifie pas, elle va être relue. */
+let occupe = null;
+/** Où l'on tapait : ce qu'on tape pendant ce temps y est rendu à la fin. */
+let lieu = null;
+/**
+ * Reçoit la frappe pendant l'opération, à la place de la note. C'est un vrai champ, hors de vue :
+ * une lettre composée (accents, clavier de téléphone) ne peut être ni annulée ni retenue autrement,
+ * et le collage ou la correction y marchent comme partout.
+ */
+const tampon = document.createElement('textarea');
+tampon.tabIndex = -1;
+tampon.autocapitalize = 'off';
+tampon.setAttribute('aria-label', 'Texte tapé pendant une opération du téléphone');
+// Seize pixels : en dessous, un téléphone agrandit la page quand le champ prend la saisie.
+Object.assign(tampon.style, {
+  position: 'fixed', top: '0', left: '0', width: '1px', height: '1px', padding: '0', border: '0',
+  opacity: '0', pointerEvents: 'none', fontSize: '16px'
+});
+document.body.appendChild(tampon);
+
+/**
+ * Confie une opération au téléphone (image, tableau, style), qui modifie la note ; la page la relit
+ * ensuite. Ce qui a été tapé part d'abord : sinon l'opération porterait sur l'ancien texte, et la
+ * relecture effacerait la saisie. Si l'enregistrement est refusé, l'opération n'a pas lieu.
+ */
+function confier(etat, action) {
+  const cible = note;
+  if (!cible || !cible.modifiable) return Promise.resolve();
+  return seul(async () => {
+    do {
+      if (note !== cible) return;
+      if (!(await envoyerNote())) {
+        redireLeRefus(cible);
+        return;
+      }
+    } while (modifie);
+    if (note !== cible) return;
+    const operation = {};
+    occupe = operation;
+    detournerLaFrappe();
+    try {
+      // Quitter la note a pu terminer un mot en cours de composition : il part d'abord, lui aussi.
+      if (!(await envoyerNote())) {
+        redireLeRefus(cible);
+        return;
+      }
+      if (occupe !== operation) return;
+      if (etat) marquer(etat);
+      await action(cible);
+    } catch (e) {
+      await operationRefusee(cible, e);
+    } finally {
+      if (occupe === operation) {
+        occupe = null;
+        if (etat && !modifie && $('sauvegarde').textContent === etat) marquer('');
+        rendreLaFrappe();
+      }
+    }
+  });
+}
+
+async function operationRefusee(cible, e) {
+  signaler(e.message);
+  if (note !== cible) return;
+  if (e.statut === 423) {
+    cible.protege = true;
+    retirerLaNote('Note reverrouillée sur le téléphone.');
+  } else if (e.statut === 507) {
+    // Faite dans la mémoire du téléphone, pas dans son fichier : on la montre, et on réessaie.
+    try {
+      if (!(await rechargerNote(cible))) return;
+      modifie = true;
+      marquer('Non enregistré', e.message);
+      programmer(REESSAI_MS);
+    } catch (e2) {
+    }
+  }
+}
+
+const RECOMMENCER = 'Le téléphone n’a pas fini : recommencez dans un instant.';
+
+/** Bloque les gestes d'édition pendant une opération ; la frappe, elle, va dans `tampon`. */
+function pendantOperation(evenement) {
+  if (!occupe) return;
+  evenement.stopPropagation();
+  evenement.preventDefault();
+  if (evenement.type === 'drop') signaler(RECOMMENCER);
+}
+
+/** Là où l'on tape dans la note : une cellule (la relecture la redessine), la page ou un champ. */
+function lieuDeSaisie() {
+  const champ = document.activeElement;
+  if (!champ || !$('editeur').contains(champ)) return null;
+  if (champ.isContentEditable) return { champ: champ, position: Word.position() };
+  if (typeof champ.selectionStart !== 'number' || champ.readOnly) return null;
+  const td = champ.closest('td.cellule');
+  return {
+    champ: champ, debut: champ.selectionStart, fin: champ.selectionEnd,
+    cellule: td && { bloc: td.closest('figure[data-bloc]').dataset.bloc, l: Number(td.dataset.l), c: Number(td.dataset.c) }
+  };
+}
+
+function detournerLaFrappe() {
+  if (!lieu) lieu = lieuDeSaisie();
+  if (lieu) tampon.focus({ preventScroll: true });
+}
+
+/** Rouvre la saisie à l'endroit [ici] ; `null` s'il n'existe plus. */
+function reprendreLaSaisie(ici) {
+  let champ = ici.champ;
+  if (ici.cellule) {
+    const table = document.querySelector('#word figure[data-bloc="' + CSS.escape(ici.cellule.bloc) + '"] table.tableau');
+    champ = table && ouvrirCellule(table, ici.cellule.l, ici.cellule.c);
+  }
+  if (!champ) return null;
+  champ.focus({ preventScroll: true });
+  if (document.activeElement !== champ) return null;
+  if (champ.isContentEditable) {
+    Word.placer(ici.position);
+    Word.stabiliser();
+  } else {
+    champ.setSelectionRange(ici.debut, ici.fin);
+  }
+  return champ;
+}
+
+function rendreLaFrappe() {
+  const ici = lieu;
+  const actif = document.activeElement;
+  tampon.blur();   // Termine un mot en cours de composition.
+  const texte = tampon.value;
+  oublierLaFrappe();
+  if (!ici) return;
+  // Rien à rendre : ni si l'on est parti ailleurs, ni par-dessus les cellules qu'on vient de coller.
+  if (!texte && (actif !== tampon || (ici.cellule && choixCellules))) return;
+  const champ = reprendreLaSaisie(ici);
+  if (texte) {
+    const lignes = champ && champ.isContentEditable ? texte.split('\n') : [texte.replace(/[\n\t]/g, ' ')];
+    const ecrit = champ && lignes.every((ligne, i) =>
+      (!i || document.execCommand('insertParagraph')) && (!ligne || document.execCommand('insertText', false, ligne)));
+    if (!ecrit) window.prompt('Tapé pendant l’opération, mais il n’y a plus où l’écrire. À recopier :', texte);
+  }
+  // On a cliqué ailleurs entre-temps (la recherche de notes) : on y reste.
+  if (actif !== tampon && actif !== document.body && actif.isConnected) actif.focus();
+}
+
+function oublierLaFrappe() {
+  occupe = null;
+  lieu = null;
+  tampon.blur();
+  tampon.value = '';
+}
+
+/** La cellule où l'on tapait suit la ligne ou la colonne que le téléphone a insérée ou supprimée. */
+function suivreLaCellule(cellule, operation, index) {
+  const axe = /Ligne$/.test(operation) ? 'l' : 'c';
+  if (/^inserer/.test(operation)) {
+    if (index <= cellule[axe]) cellule[axe]++;
+  } else if (/^supprimer/.test(operation)) {
+    if (index === cellule[axe]) cellule[axe] = -1;
+    else if (index < cellule[axe]) cellule[axe]--;
+  }
+}
+
+/** La note quitte la page avant la fin de l'opération : ce qui a été tapé la rejoint d'abord. */
+function interrompreOperation() {
+  if (!occupe) return;
+  occupe = null;   // Avant de rendre : sinon la note redevient aussitôt bloquée.
+  rendreLaFrappe();
 }
 
 // ------------------------------------------------------------------ actions
@@ -1797,9 +2325,9 @@ async function creer(type) {
   const titre = window.prompt(type === 'dossier' ? 'Nom du dossier' : 'Titre de la note', '');
   if (titre === null) return;
   try {
-    const reponse = await api('/api/creer', {
+    const reponse = await faitMemePlein(api('/api/creer', {
       corps: { parent: dossierCourant || '', type: type, titre: titre.trim() }
-    });
+    }));
     await rafraichir();
     if (type === 'note') {
       const cree = arbre.find((it) => it.id === reponse.id);
@@ -1814,13 +2342,10 @@ async function supprimerNote() {
   if (!note) return;
   if (!window.confirm('Supprimer « ' + ($('titre').value || 'Sans titre') + ' » ? '
     + "Cette suppression est définitive et s'applique aussi sur le téléphone.")) return;
-  const id = note.id;
-  modifie = false;
+  const cible = note;
   try {
-    await api('/api/supprimer', { corps: { id: id } });
-    note = null;
-    $('editeur').hidden = true;
-    $('accueil').hidden = false;
+    await seul(() => faitMemePlein(api('/api/supprimer', { corps: { id: cible.id } })));
+    if (note === cible) viderEditeur();
     await rafraichir();
   } catch (e) {
     signaler(e.message);
@@ -1829,9 +2354,13 @@ async function supprimerNote() {
 
 async function copierMarkdown() {
   if (!note) return;
-  await enregistrerSiBesoin();
+  const cible = note;
+  if (!(await enregistrerSiBesoin())) {
+    redireLeRefus(cible);
+    return;
+  }
   try {
-    const donnees = await api('/api/markdown?id=' + encodeURIComponent(note.id));
+    const donnees = await api('/api/markdown?id=' + encodeURIComponent(cible.id));
     await copier(donnees.markdown || '');
   } catch (e) {
     signaler(e.message);
@@ -1885,23 +2414,22 @@ async function copier(texte) {
 async function appliquerStyle(couleur, taille, effacer, basculer, extra) {
   if (!note || !note.modifiable || !selection) return;
   const visee = selection;
-  try {
-    /*
-     * ⚠️ Enregistrer d'abord.
-     *
-     * Un bloc ajouté dans la page, ou du texte tapé il y a moins d'une seconde, n'existe pas
-     * encore sur le téléphone : la mise en forme visait un bloc inconnu, d'où « Bloc
-     * introuvable ». L'enregistrement en attente part donc avant.
-     */
-    await enregistrerSiBesoin();
-    if (!note.blocs.some((b) => b.id === visee.blocId)) {
+  /*
+   * ⚠️ `confier` enregistre d'abord.
+   *
+   * Un bloc ajouté dans la page, ou du texte tapé il y a moins d'une seconde, n'existe pas
+   * encore sur le téléphone : la mise en forme visait un bloc inconnu, d'où « Bloc
+   * introuvable ». L'enregistrement en attente part donc avant.
+   */
+  await confier('', async (cible) => {
+    if (!cible.blocs.some((b) => b.id === visee.blocId)) {
       selection = null;
-        signaler('Sélectionnez à nouveau le texte ou les cellules.');
+      signaler('Sélectionnez à nouveau le texte ou les cellules.');
       return;
     }
     await api('/api/style', {
       corps: {
-        id: note.id,
+        id: cible.id,
         bloc: visee.blocId,
         debut: visee.debut || 0,
         fin: visee.fin || 0,
@@ -1920,23 +2448,25 @@ async function appliquerStyle(couleur, taille, effacer, basculer, extra) {
     });
     // La note est relue depuis le téléphone : c'est lui qui vient de recalculer les portions,
     // et deviner le résultat ici ferait diverger l'affichage de ce qui est enregistré.
-    await rechargerNote();
-  } catch (e) {
-    signaler(e.message);
-  }
+    await rechargerNote(cible);
+  });
 }
 
-async function rechargerNote() {
-  if (!note) return;
-  const donnees = await api('/api/note?id=' + encodeURIComponent(note.id));
-  note.blocs = donnees.blocs || [];
-  note.base = donnees.modifie || note.base;
-  modifie = false;
+/**
+ * Relit [cible], que le téléphone vient de modifier. Faux si rien n'a été remplacé : la note n'est
+ * plus celle-là, ou quelque chose y a été tapé malgré tout (le prochain enregistrement demandera).
+ */
+async function rechargerNote(cible) {
+  const donnees = await api('/api/note?id=' + encodeURIComponent(cible.id));
+  if (note !== cible || modifie) return false;
+  cible.titre = donnees.titre;
+  cible.blocs = donnees.blocs || [];
+  cible.base = donnees.modifie || cible.base;
+  $('titre').value = cible.titre || '';
   dessinerBlocs();
   marquer('Enregistré');
+  return true;
 }
-
-
 
 let minuterieMessage = null;
 
@@ -1974,6 +2504,36 @@ document.addEventListener('keydown', (evenement) => {
   appliquerStyle(undefined, undefined, false, attribut);
 });
 $('supprimer-note').addEventListener('click', supprimerNote);
+['keydown', 'beforeinput', 'paste', 'cut', 'drop', 'pointerdown', 'mousedown', 'click', 'dblclick'].forEach((type) => {
+  $('editeur').addEventListener(type, pendantOperation, true);
+});
+// Le téléphone replace le curseur, ou l'on revient dans la note au clavier : la frappe reste détournée.
+$('editeur').addEventListener('focusin', () => {
+  if (occupe) detournerLaFrappe();
+});
+tampon.addEventListener('keydown', (evenement) => {
+  const raccourci = (evenement.ctrlKey || evenement.metaKey) && !evenement.altKey && evenement.key.length === 1;
+  if (evenement.key === 'Tab') tampon.setRangeText('\t', tampon.selectionStart, tampon.selectionEnd, 'end');
+  // Gras, annuler… : ils viseraient la note d'avant. Coller marche.
+  else if (!raccourci || evenement.key.toLowerCase() === 'v') return;
+  evenement.preventDefault();
+  evenement.stopPropagation();
+});
+tampon.addEventListener('paste', (evenement) => {
+  const grille = grilleDepuisPressePapiers(evenement.clipboardData);
+  const texte = evenement.clipboardData.getData('text/plain').trim();
+  // Un tableau ou une image ne tient pas dans un champ de texte.
+  if (!(grille && grille.flat().length > 1) && (texte || !fichierImageDuPressePapiers(evenement.clipboardData))) return;
+  evenement.preventDefault();
+  signaler(RECOMMENCER);
+});
+['pointerdown', 'pointermove', 'keydown', 'wheel'].forEach((type) => {
+  window.addEventListener(type, () => { dernierGeste = Date.now(); }, { capture: true, passive: true });
+});
+// Un onglet qui revient à l'écran vérifie tout de suite : caché, le navigateur espace ses sondages.
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && boucle) sonder();
+});
 
 // Ctrl+S : le réflexe de tout le monde. Sans cela, le navigateur propose d'enregistrer la page.
 document.addEventListener('keydown', (evenement) => {
@@ -1985,7 +2545,7 @@ document.addEventListener('keydown', (evenement) => {
 
 // Fermer l'onglet avec une modification en attente ne doit pas la perdre en silence.
 window.addEventListener('beforeunload', (evenement) => {
-  if (!modifie) return;
+  if (!modifie && !occupe) return;   // `occupe` : une photo en route, et ce qu'on tape pendant ce temps.
   evenement.preventDefault();
   evenement.returnValue = '';
 });

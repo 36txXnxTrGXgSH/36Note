@@ -145,6 +145,38 @@ class CoffresTest {
     }
 
     @Test
+    fun `changer un mot de passe ne demande pas de reecrire un sous-dossier, il n'a rien de chiffre`() {
+        val sous = Item(id = "sous", parentId = "coffre", type = ItemType.FOLDER, title = "Sous-dossier", lockOwnerId = "coffre")
+        val change = coffre.copy(lock = autreVerrou)
+        val rechiffree = secrete.copy(encrypted = "chiffre avec le nouveau")
+        val verdict = verifier(
+            listOf(change, sous, rechiffree, libre), setOf("coffre", "secrete"), ouvert = false,
+            avant = listOf(coffre, sous, secrete, libre)
+        )
+        assertTrue("Le PC n'envoie pas un dossier qui n'a pas changé : $verdict", verdict is Coffres.Conforme)
+    }
+
+    @Test
+    fun `une cle ouverte dont le verrou change ne verifie ni ne chiffre plus rien`() {
+        val neuf = coffre.copy(lock = autreVerrou)
+        // Tout le contenu réécrit avec la nouvelle clé : l'ancienne ne peut pas le juger.
+        val rechiffree = secrete.copy(encrypted = "chiffre(9):nouvelle clé")
+        assertTrue(verifier(listOf(neuf, rechiffree, libre), setOf("coffre", "secrete")) is Coffres.Conforme)
+        // Une note en clair qui entre en même temps serait chiffrée avec l'ancienne clé, donc perdue.
+        val entree = libre.copy(parentId = "coffre")
+        val refus = verifier(listOf(neuf, rechiffree, entree), setOf("coffre", "secrete", "libre"))
+        assertTrue("$refus", refus is Coffres.Refus && refus.ferme)
+    }
+
+    @Test
+    fun `changer un reglage du verrou sans son mot de passe ne demande pas de tout reecrire`() {
+        listOf(verrou.copy(biometric = "enveloppe"), verrou.copy(autoRelock = true)).forEach { regle ->
+            val verdict = verifier(base.map { if (it.id == "coffre") coffre.copy(lock = regle) else it }, setOf("coffre"))
+            assertTrue("$verdict", verdict is Coffres.Conforme)
+        }
+    }
+
+    @Test
     fun `une note protegee sortie de son coffre est refusee`() {
         val dehors = secrete.copy(parentId = null)
         val verdict = verifier(listOf(coffre, dehors, libre), setOf("secrete"))

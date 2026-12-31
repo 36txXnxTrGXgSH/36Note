@@ -2,6 +2,7 @@ package com.note36.app.ui
 
 import androidx.test.core.app.ApplicationProvider
 import com.note36.app.Note36App
+import com.note36.app.data.exchange.ImportRouter
 import com.note36.app.data.exchange.MergeStrategy
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -173,10 +174,10 @@ class ImportFlowTest {
         val backup = viewModel.exportedBackup()
 
         // Parcours de l'écran Réglages : aperçu, sélection de tout, puis import
-        val candidates = viewModel.previewBackup(backup)
-        assertEquals(4, candidates.size)
+        val candidates = ImportRouter.routeText(backup) as ImportRouter.Outcome.Document
+        assertEquals(4, candidates.items.size)
 
-        val result = viewModel.importParsed(candidates, candidates.map { it.id }.toSet())
+        val result = viewModel.importParsed(candidates, candidates.items.map { it.id }.toSet())
         assertEquals(PENDING_IMPORT, result)
 
         viewModel.confirmPendingImport(MergeStrategy.NEWEST)

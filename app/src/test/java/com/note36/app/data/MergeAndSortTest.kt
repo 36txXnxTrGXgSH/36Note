@@ -170,9 +170,8 @@ class MergeAndSortTest {
 
         val result = DocumentMerge.merge(imported, existing = emptyList(), newId = nextId)
 
-        // Un seul élément conservé, et c'est bien le plus récent
-        assertEquals(1, result.inserted.size)
-        assertEquals("récent", result.inserted[0].blocks[0].text)
+        // Les deux sont ajoutées : « Doublon » n'est qu'un titre, pas la preuve d'une même note
+        assertEquals(listOf("ancien", "récent"), result.inserted.map { it.blocks[0].text })
         assertTrue(result.replaced.isEmpty())
     }
 

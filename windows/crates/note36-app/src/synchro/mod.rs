@@ -517,22 +517,24 @@ fn revue(
             });
         ui.add_space(8.0);
     }
-    if let Some(massives) = &modele.suppressions_massives {
+    for message in &modele.dossiers_retenus {
+        ui.label(RichText::new(message).color(theme.avertissement));
+        ui.add_space(8.0);
+    }
+    let suppressions = modele.lignes_suppressions();
+    if !suppressions.is_empty() {
         Frame::group(ui.style())
             .stroke(Stroke::new(1.0_f32, theme.avertissement))
             .show(ui, |ui| {
-                let total = massives.locales.len() + massives.distantes.len();
+                let total = suppressions.len();
                 ui.label(
                     RichText::new(format!(
                         "{total} suppressions prévues : confirmez la liste avant d’appliquer"
                     ))
                     .color(theme.avertissement),
                 );
-                for id in massives.locales.iter() {
-                    ui.label(format!("• sur ce PC : {id}"));
-                }
-                for id in massives.distantes.iter() {
-                    ui.label(format!("• sur {} : {id}", modele.nom_distant.to_lowercase()));
+                for ligne in suppressions {
+                    ui.label(ligne);
                 }
                 ui.checkbox(&mut modele.suppressions_confirmees, "Confirmer ces suppressions");
             });

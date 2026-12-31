@@ -32,6 +32,7 @@ pub mod remplacement;
 pub mod styles;
 pub mod suppressions;
 pub mod tableaux;
+pub mod traces;
 pub mod trousseau;
 
 #[cfg(test)]

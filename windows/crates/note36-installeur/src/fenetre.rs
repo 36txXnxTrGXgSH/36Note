@@ -192,6 +192,9 @@ impl Fenetre {
                 for ligne in bilan.lignes() {
                     ui.colored_label(theme::SUCCES, ligne);
                 }
+                if let Some(manque) = bilan.manque() {
+                    ui.colored_label(theme::AVERTISSEMENT, manque);
+                }
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
                     if bouton_principal(ui, "Lancer 36Note") {
@@ -286,6 +289,11 @@ impl eframe::App for Fenetre {
         if let Some(fin) = self.resultat.lock().ok().and_then(|mut r| r.take()) {
             self.etat = fin;
         }
+        // Fermer maintenant arrêterait le travail au milieu (dossier à moitié échangé, entrée de
+        // « Applications installées » absente) : la fenêtre reste jusqu'à sa fin.
+        if matches!(self.etat, Etat::EnCours) && ctx.input(|i| i.viewport().close_requested()) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        }
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(theme::FOND).inner_margin(24.0))
             .show(ctx, |ui| {
@@ -374,6 +382,7 @@ mod tests {
             mise_a_jour: false,
             reparee: false,
             bureau: true,
+            raccourcis_refuses: None,
             notes: c.notes.actuel.clone(),
         };
         let textes = rendre(&mut fenetre(Demande::Installer, Etat::Installe(bilan), true));
@@ -399,5 +408,34 @@ mod tests {
         assert!(textes.contains("raté") && textes.contains("Réessayer"));
         let textes = rendre(&mut fenetre(Demande::Installer, Etat::EnCours, true));
         assert!(textes.contains("Un instant"));
+    }
+
+    /// Commandes envoyées à la fenêtre par une image où sa fermeture est demandée.
+    fn fermer(fenetre: &mut Fenetre) -> Vec<egui::ViewportCommand> {
+        let mut entree = egui::RawInput::default();
+        entree
+            .viewports
+            .entry(egui::ViewportId::ROOT)
+            .or_default()
+            .events
+            .push(egui::ViewportEvent::Close);
+        let sortie = egui::Context::default().run(entree, |ctx| {
+            eframe::App::update(fenetre, ctx, &mut eframe::Frame::_new_kittest());
+        });
+        sortie
+            .viewport_output
+            .get(&egui::ViewportId::ROOT)
+            .map(|v| v.commands.clone())
+            .unwrap_or_default()
+    }
+
+    /// Fermer pendant le travail couperait l'installation au milieu : refusé jusqu'à la fin.
+    #[test]
+    fn fermeture_refusee_pendant_le_travail() {
+        let annule = egui::ViewportCommand::CancelClose;
+        let commandes = fermer(&mut fenetre(Demande::Installer, Etat::EnCours, true));
+        assert!(commandes.contains(&annule), "{commandes:?}");
+        let commandes = fermer(&mut fenetre(Demande::Installer, Etat::Pret, true));
+        assert!(!commandes.contains(&annule), "{commandes:?}");
     }
 }

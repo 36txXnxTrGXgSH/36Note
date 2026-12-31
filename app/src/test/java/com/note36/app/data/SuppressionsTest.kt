@@ -4,6 +4,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.note36.app.Note36App
 import com.note36.app.data.exchange.MergeStrategy
 import com.note36.app.ui.NotesViewModel
+import com.note36.app.ui.exportedBackup
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -248,8 +249,9 @@ class SuppressionsTest {
 
         assertEquals(2, ajoutes)
         assertEquals(listOf("Réunion", "Travail"), repo.items.value.map { it.title }.sorted())
-        assertTrue(repo.items.value.none { it.id == dossier || it.id == note })
-        assertEquals(setOf(dossier, note), repo.suppressions.tous().map { it.id }.toSet())
+        // Ils reviennent sous leur identifiant : le PC les reconnaît, et ils ne sont plus supprimés.
+        assertEquals(setOf(dossier, note), repo.items.value.map { it.id }.toSet())
+        assertTrue(repo.suppressions.tous().isEmpty())
     }
 
     @Test

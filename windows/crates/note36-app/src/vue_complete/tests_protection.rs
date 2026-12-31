@@ -344,3 +344,91 @@ fn synchroniser_actif() {
     let (sortie, _) = image(vec![appui(false)]);
     assert!(sortie.synchroniser, "clic sur « Synchroniser » transmis");
 }
+
+/// Le geste du réveil ne compte pas comme une activité (même règle qu'en mode rapide).
+#[test]
+fn le_geste_du_reveil_n_annule_pas_le_reverrouillage() {
+    let (_d, m) = magasin("reveil");
+    let t = Arc::new(Trousseau::nouveau());
+    let j = jeu(&m, &t);
+    Operations::new(&m, &t)
+        .proteger(&j.idees, MOT_DE_PASSE, false)
+        .unwrap();
+    let mut v = vue(&m, &t);
+    v.attendre_ecritures();
+    assert!(!t.ids_ouverts().is_empty());
+    v.reverrouillage_minutes = 1;
+    v.derniere_activite = Instant::now()
+        .checked_sub(std::time::Duration::from_secs(3600))
+        .expect("poste allumé depuis plus d'une heure");
+    let ctx = egui::Context::default();
+    let theme = Prereglage::Sombre.theme(Mode::Complete);
+    let geste = egui::RawInput {
+        events: vec![egui::Event::PointerMoved(egui::pos2(5.0, 5.0))],
+        ..egui::RawInput::default()
+    };
+    let _ = ctx.run(geste, |ctx| v.afficher(ctx, &theme, &mut |_| {}));
+    v.attendre_ecritures();
+    assert!(
+        t.ids_ouverts().is_empty(),
+        "encore ouvert après une heure d'absence"
+    );
+}
+
+/// Sortir une page d'un coffre l'écrit sans chiffrement : l'écran le dit et attend un oui.
+#[test]
+fn sortir_d_un_coffre_se_confirme() {
+    let (_d, m) = magasin("sortir");
+    let t = Arc::new(Trousseau::nouveau());
+    let j = jeu(&m, &t);
+    Operations::new(&m, &t)
+        .proteger(&j.idees, MOT_DE_PASSE, false)
+        .unwrap();
+    let mut v = vue(&m, &t);
+    v.attendre_ecritures();
+    v.appliquer(Action::Deplacer {
+        id: j.page.clone(),
+        parent: Some(j.autre.clone()),
+    });
+    assert_eq!(v.ecrivain.en_vol(), 0, "écrite en clair sans le demander");
+    assert_eq!(item(&m, &j.page).parent_id.as_deref(), Some(j.idees.as_str()));
+    let ctx = egui::Context::default();
+    textes(&mut v, &ctx);
+    let tout = textes(&mut v, &ctx);
+    assert!(tout.contains("ne sera plus protégé"), "{tout}");
+    // Confirmé : déplacée.
+    v.dialogue = None;
+    v.appliquer(Action::SortirDuCoffre {
+        id: j.page.clone(),
+        parent: Some(j.autre.clone()),
+    });
+    v.attendre_ecritures();
+    assert_eq!(item(&m, &j.page).parent_id.as_deref(), Some(j.autre.as_str()));
+    // Vers un coffre, ou d'un dossier sans mot de passe à un autre : rien à confirmer.
+    v.appliquer(Action::Deplacer {
+        id: j.voyage.clone(),
+        parent: Some(j.idees.clone()),
+    });
+    assert_eq!(v.dialogue, None);
+    v.attendre_ecritures();
+    assert_eq!(item(&m, &j.voyage).parent_id.as_deref(), Some(j.idees.as_str()));
+}
+
+/// Même règle qu'en mode rapide : un mot de passe changé ailleurs referme le coffre à la relecture.
+#[test]
+fn mot_de_passe_change_ailleurs_le_coffre_se_referme() {
+    let (_d, m) = magasin("change-ailleurs");
+    let t = Arc::new(Trousseau::nouveau());
+    let j = jeu(&m, &t);
+    Operations::new(&m, &t)
+        .proteger(&j.idees, MOT_DE_PASSE, false)
+        .unwrap();
+    let mut v = vue(&m, &t);
+    v.rafraichir();
+    assert!(t.est_ouvert(&j.idees), "rien n'a changé");
+    Operations::new(&m, &Trousseau::nouveau())
+        .changer_mot_de_passe(&j.idees, MOT_DE_PASSE, AUTRE)
+        .unwrap();
+    v.rafraichir();
+    assert!(!t.est_ouvert(&j.idees), "encore ouvert avec l'ancienne clé");
+}

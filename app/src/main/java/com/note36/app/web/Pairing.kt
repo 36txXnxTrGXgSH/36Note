@@ -116,6 +116,7 @@ class Pairing {
             depuis = maintenant,
             derniereActivite = maintenant
         )
+        activite = maintenant
         return jeton
     }
 
@@ -147,8 +148,12 @@ class Pairing {
         return bon
     }
 
-    /** Le jeton présenté est-il valide ? Met à jour l'horodatage d'activité si oui. */
-    fun autorise(jeton: String?): Boolean {
+    /**
+     * Le jeton présenté est-il valide ? Met à jour l'horodatage d'activité si oui, sauf pour une
+     * page qui sonde sans personne devant ([actif] faux) : oubliée dans un onglet, elle garderait
+     * sinon le pont ouvert, et les coffres avec, sans fin.
+     */
+    fun autorise(jeton: String?, actif: Boolean = true): Boolean {
         if (jeton.isNullOrEmpty()) return false
         // Parcours complet plutôt qu'un `get` direct : la durée ne dépend pas de la présence de
         // la clé. Ce n'est pas un temps rigoureusement constant — la comparaison sort tôt si les
@@ -163,7 +168,10 @@ class Pairing {
                 )
             ) trouve = client
         }
-        trouve?.derniereActivite = System.currentTimeMillis()
+        if (trouve != null && actif) {
+            activite = System.currentTimeMillis()
+            trouve.derniereActivite = activite
+        }
         return trouve != null
     }
 
@@ -172,12 +180,21 @@ class Pairing {
     }
 
     fun toutRevoquer() {
+        activite = System.currentTimeMillis()
         clients.clear()
         regenererCode()
     }
 
-    /** Instant de la dernière requête d'un navigateur, pour l'extinction automatique. */
-    fun derniereActivite(): Long = clients.values.maxOfOrNull { it.derniereActivite } ?: 0L
+    /**
+     * Instant du dernier usage par un navigateur, pour l'extinction automatique.
+     *
+     * Gardé hors de la liste des navigateurs : la vider (« Déconnecter tous les navigateurs »)
+     * ferait passer pour inutilisé un pont ouvert depuis longtemps, qui se couperait aussitôt.
+     */
+    fun derniereActivite(): Long = activite
+
+    @Volatile
+    private var activite = 0L
 
     /**
      * Prévenu à chaque changement de code, pour que l'écran des paramètres ne montre jamais un

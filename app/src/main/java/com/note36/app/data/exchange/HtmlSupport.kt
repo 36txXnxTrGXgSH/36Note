@@ -268,15 +268,19 @@ object HtmlSupport {
         "ldquo" to "“", "rdquo" to "”", "ndash" to "–", "mdash" to "—", "bull" to "•"
     )
 
+    /** Au-delà d'Unicode, ce n'est pas un caractère : l'écriture d'origine reste telle quelle. */
+    private fun caractere(code: Int?): String? =
+        code?.takeIf(Character::isValidCodePoint)?.let { String(Character.toChars(it)) }
+
     fun decodeEntities(text: String): String =
         Regex("&(#x?[0-9a-fA-F]+|[a-zA-Z]+);").replace(text) { match ->
             val body = match.groupValues[1]
             when {
                 body.startsWith("#x", ignoreCase = true) ->
-                    body.drop(2).toIntOrNull(16)?.let { String(Character.toChars(it)) } ?: match.value
+                    caractere(body.drop(2).toIntOrNull(16)) ?: match.value
 
                 body.startsWith("#") ->
-                    body.drop(1).toIntOrNull()?.let { String(Character.toChars(it)) } ?: match.value
+                    caractere(body.drop(1).toIntOrNull()) ?: match.value
 
                 else -> entities[body.lowercase()] ?: match.value
             }

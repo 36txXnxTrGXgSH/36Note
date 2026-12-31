@@ -223,9 +223,22 @@ pub fn trouver(texte: &str) -> Vec<Lien> {
     octets.push(texte.len());
     let mut liens = Vec::new();
     let mut i = 0;
+    // Aucun courriel ne commence avant cette position. Quand il n'y en a pas en `i`, il n'y en a
+    // pas non plus plus loin dans la même suite de caractères (même « @ », même domaine) : la
+    // relire à chaque caractère figerait la saisie sur un très long mot (clé, données encodées).
+    let mut sans_courriel = 0;
     while i < cs.len() {
         let fin = adresse_web(&cs, i)
-            .or_else(|| courriel(&cs, i))
+            .or_else(|| {
+                if i < sans_courriel {
+                    return None;
+                }
+                let fin = courriel(&cs, i);
+                if fin.is_none() {
+                    sans_courriel = i + suite(&cs, i, partie_locale);
+                }
+                fin
+            })
             .or_else(|| telephone(&cs, i));
         match fin {
             Some(fin) if fin > i => {
@@ -268,6 +281,16 @@ mod tests {
             "suffixe de plus de 10 lettres"
         );
         assert_eq!(bruts("ftp://exemple.fr"), Vec::<String>::new());
+    }
+
+    /// Une clé ou des données encodées, sans aucun espace. La borne est très large (moins d'une
+    /// seconde attendue, des minutes si chaque caractère relisait tout le mot).
+    #[test]
+    fn tres_long_mot_sans_lien() {
+        let mot = "a1b2".repeat(25_000);
+        let chrono = std::time::Instant::now();
+        assert_eq!(bruts(&mot), Vec::<String>::new());
+        assert!(chrono.elapsed().as_secs() < 10, "{:?}", chrono.elapsed());
     }
 
     #[test]

@@ -799,3 +799,68 @@ fn notes_rapides_lister_une_seule_lecture_de_l_arbre() {
         "l'arbre puis une lecture par note : {chemins:?}"
     );
 }
+
+/// Écriture faite sur le téléphone, réponse perdue : l'IA apprend qu'elle a peut-être eu lieu (et
+/// ne la refait pas à l'aveugle), et le journal en garde la trace.
+#[test]
+fn reponse_perdue_apres_une_ecriture_dite_et_journalisee() {
+    let banc = Banc::nouveau();
+    banc.faux.etat.lock().unwrap().sans_reponse = true;
+    let ecritures = [
+        (
+            "ajouter_a_la_note",
+            json!({ "id": "n-courses", "texte": "beurre" }),
+        ),
+        ("creer_note", json!({ "titre": "Neuve", "contenu": "texte" })),
+    ];
+    for (outil, arguments) in ecritures {
+        let refus = banc.refus(outil, arguments);
+        assert!(refus.contains("peut-être été faite"), "{outil} : {refus}");
+        assert!(refus.contains("lire_note"), "{outil} : {refus}");
+    }
+    let journal = banc.journal();
+    assert_eq!(journal.len(), 2, "{journal:?}");
+    assert!(
+        journal.iter().all(|l| l.resume.contains("issue inconnue")),
+        "{journal:?}"
+    );
+    assert!(
+        journal
+            .iter()
+            .any(|l| l.cible == "n-courses" && l.outil == "ajouter_a_la_note")
+    );
+
+    // Lecture : rien n'a pu être écrit, message habituel.
+    banc.faux.etat.lock().unwrap().sans_reponse = false;
+    banc.structure("lire_note", json!({ "id": "n-courses" }));
+    assert_eq!(banc.journal().len(), 2);
+}
+
+/// Téléphone plein (507) : l'écriture est dans sa mémoire, pas dans son fichier. L'IA l'apprend et ne
+/// recommence pas (chaque essai ajouterait le même bloc), et le journal en garde la trace.
+#[test]
+fn telephone_plein_507_dit_de_ne_pas_recommencer_et_journalise() {
+    let banc = Banc::nouveau();
+    banc.faux.etat.lock().unwrap().plein = true;
+    let ecritures = [
+        (
+            "ajouter_a_la_note",
+            json!({ "id": "n-courses", "texte": "beurre" }),
+        ),
+        ("creer_note", json!({ "titre": "Neuve", "contenu": "texte" })),
+        ("renommer", json!({ "id": "n-courses", "titre": "Marché" })),
+    ];
+    for (outil, arguments) in ecritures {
+        let refus = banc.refus(outil, arguments);
+        assert!(refus.contains("plus de place"), "{outil} : {refus}");
+        assert!(refus.contains("Ne recommencez pas"), "{outil} : {refus}");
+    }
+    let journal = banc.journal();
+    assert_eq!(journal.len(), 3, "{journal:?}");
+    assert!(journal.iter().all(|l| l.resume.contains("plus de place")));
+    assert!(
+        journal
+            .iter()
+            .any(|l| l.cible == "n-courses" && l.outil == "renommer")
+    );
+}

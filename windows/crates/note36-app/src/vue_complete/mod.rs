@@ -149,6 +149,11 @@ pub enum Action {
         id: String,
         parent: Option<String>,
     },
+    /// [`Action::Deplacer`] hors d'un coffre, une fois confirmé.
+    SortirDuCoffre {
+        id: String,
+        parent: Option<String>,
+    },
     /// Nouvel ordre (positions 0, 1, 2…) de ces éléments frères.
     Reordonner(Vec<String>),
     /// Protéger / Changer / Retirer le mot de passe de l'élément (FR-111).
@@ -176,9 +181,24 @@ pub enum Action {
 /// Fenêtre de dialogue ouverte.
 #[derive(Debug, Clone, PartialEq)]
 enum Dialogue {
-    NouveauPortefeuille { titre: String, couleur: i32 },
-    Renommer { id: String, titre: String },
-    Supprimer { id: String, titre: String },
+    NouveauPortefeuille {
+        titre: String,
+        couleur: i32,
+    },
+    Renommer {
+        id: String,
+        titre: String,
+    },
+    Supprimer {
+        id: String,
+        titre: String,
+    },
+    /// Déplacement qui ferait perdre à l'élément le mot de passe de son dossier.
+    SortirDuCoffre {
+        id: String,
+        parent: Option<String>,
+        titre: String,
+    },
 }
 
 /// Ce que le menu ☰ demande à l'application.
@@ -239,6 +259,8 @@ pub struct VueComplete {
     page_precedente: Option<String>,
     items: Arc<Vec<Item>>,
     index: HashMap<String, usize>,
+    /// `meta-pc.json` à sa dernière lecture.
+    meta: MetaPc,
     arbo: Arborescence,
     choix: Choix,
     memoire: MemoireVueComplete,
@@ -313,6 +335,7 @@ impl VueComplete {
             page_precedente: None,
             items: Arc::new(Vec::new()),
             index: HashMap::new(),
+            meta: MetaPc::default(),
             arbo: Arborescence::default(),
             choix: Choix::default(),
             memoire_ecrite: memoire.clone(),
@@ -346,21 +369,24 @@ impl VueComplete {
     /// Relit les données et recalcule l'arborescence et ce qui est ouvert.
     pub fn rafraichir(&mut self) {
         match self.magasin.lire() {
-            Ok(items) => self.items = items,
+            Ok(items) => {
+                self.trousseau.fermer_perimes(&items);
+                self.items = items;
+            }
             Err(e) => self.erreur = Some(e.to_string()),
         }
-        let meta = self
-            .magasin
-            .lire_fichier::<MetaPc>()
-            .map(|lu| lu.valeur)
-            .unwrap_or_else(|_| MetaPc::default());
+        // Sans attendre le verrou : la synchronisation ou le connecteur IA peut le tenir
+        // plusieurs secondes, et l'écran se figerait.
+        if let Some(meta) = self.magasin.lire_fichier_sans_attendre::<MetaPc>() {
+            self.meta = meta;
+        }
         self.index = self
             .items
             .iter()
             .enumerate()
             .map(|(i, item)| (item.id.clone(), i))
             .collect();
-        self.arbo = Arborescence::calculer(&self.items, &meta);
+        self.arbo = Arborescence::calculer(&self.items, &self.meta);
         self.appliquer_tris();
         self.choix = selection::choisir(&self.arbo, &self.memoire);
         self.recherche_faite.clear();
@@ -577,7 +603,9 @@ impl VueComplete {
         if relire {
             self.rafraichir();
         }
-        if ctx.input(|i| !i.events.is_empty()) {
+        // Délai déjà dépassé (réveil du PC) : ce geste ne le fait pas repartir, `suivre_protection`
+        // referme d'abord les coffres.
+        if ctx.input(|i| !i.events.is_empty()) && !self.reverrouillage_du(maintenant) {
             self.derniere_activite = maintenant;
         }
         self.suivre_protection(maintenant, ctx);
@@ -607,6 +635,22 @@ impl VueComplete {
         }
         self.ecrire_pages(Instant::now(), ctx);
         self.retenir(ctx);
+    }
+
+    /// À chaque image où le mode rapide est affiché : les réponses du fil d'écriture sont lues et
+    /// le texte en attente part, comme si la vue était à l'écran. Sans cela, une écriture finie
+    /// restait « en cours » : fermeture retardée par une fausse alerte, changement de dossier
+    /// refusé.
+    pub fn suivre_en_fond(&mut self, ctx: &egui::Context) {
+        let maintenant = Instant::now();
+        // L'inactivité est alors l'affaire du mode rapide, qui partage le trousseau.
+        if ctx.input(|i| !i.events.is_empty()) {
+            self.derniere_activite = maintenant;
+        }
+        if self.recevoir(maintenant) {
+            self.rafraichir();
+        }
+        self.ecrire_pages(maintenant, ctx);
     }
 
     /// Tab / Maj+Tab sur la page choisie : sous-page de la précédente / promotion (FR-055).
@@ -691,7 +735,8 @@ impl VueComplete {
                 self.ecrire(OperationVue::Promouvoir { page });
                 Ok(())
             }
-            Action::Deplacer { id, parent } => self.deplacer(&id, parent.as_deref()),
+            Action::Deplacer { id, parent } => self.deplacer(&id, parent.as_deref(), false),
+            Action::SortirDuCoffre { id, parent } => self.deplacer(&id, parent.as_deref(), true),
             Action::Reordonner(ids) => self.reordonner(&ids),
             Action::Coffre { genre, id } => {
                 self.demander_coffre(genre, &id);
@@ -801,8 +846,10 @@ impl VueComplete {
     }
 
     /// Déplace un élément ; une page emmène ses sous-pages (même dossier que leur mère, la
-    /// relation de `meta-pc.json` reste donc valable), dans la même transaction (FR-056).
-    fn deplacer(&mut self, id: &str, parent: Option<&str>) -> Result<(), String> {
+    /// relation de `meta-pc.json` reste donc valable), dans la même transaction (FR-056). Hors du
+    /// coffre où il est rangé, il serait enregistré sans chiffrement : demandé d'abord, sauf
+    /// `confirme`.
+    fn deplacer(&mut self, id: &str, parent: Option<&str>, confirme: bool) -> Result<(), String> {
         let sous_pages: Vec<String> = self
             .arbo
             .portefeuilles
@@ -823,6 +870,14 @@ impl VueComplete {
             .unwrap_or_default();
         let ids: Vec<String> = std::iter::once(id.to_owned()).chain(sous_pages).collect();
         self.deplacement_permis(&ids, parent)?;
+        if !confirme && self.perd_sa_protection(id, parent) {
+            self.dialogue = Some(Dialogue::SortirDuCoffre {
+                id: id.to_owned(),
+                parent: parent.map(str::to_owned),
+                titre: self.item(id).map(|i| i.title.clone()).unwrap_or_default(),
+            });
+            return Ok(());
+        }
         self.ecrire(OperationVue::Deplacer {
             ids,
             parent: parent.map(str::to_owned),
@@ -928,10 +983,14 @@ impl VueComplete {
             Dialogue::NouveauPortefeuille { .. } => "portefeuille".to_owned(),
             Dialogue::Renommer { id, .. } => format!("renommer {id}"),
             Dialogue::Supprimer { id, .. } => format!("supprimer {id}"),
+            Dialogue::SortirDuCoffre { id, .. } => format!("sortir {id}"),
         };
         let premier = self.dialogue_vu.as_deref() != Some(cle.as_str());
         // Le champ n'a son état qu'après sa première image : son texte est choisi à la suivante.
-        let mut vu = matches!(dialogue, Dialogue::Supprimer { .. });
+        let mut vu = matches!(
+            dialogue,
+            Dialogue::Supprimer { .. } | Dialogue::SortirDuCoffre { .. }
+        );
         let (mut valider, mut annuler) = (false, false);
         egui::Modal::new(egui::Id::new("vue-complete-dialogue")).show(ctx, |ui| {
             ui.set_width(340.0);
@@ -965,6 +1024,20 @@ impl VueComplete {
                             .color(theme.texte_secondaire),
                     );
                 }
+                Dialogue::SortirDuCoffre { titre, .. } => {
+                    ui.label(
+                        RichText::new(format!("Sortir « {titre} » de son dossier protégé ?"))
+                            .strong()
+                            .color(theme.texte),
+                    );
+                    ui.label(
+                        RichText::new(
+                            "À son nouvel emplacement, il ne sera plus protégé par un mot de passe : \
+                             son contenu sera enregistré sans chiffrement.",
+                        )
+                        .color(theme.avertissement),
+                    );
+                }
             }
             ui.add_space(10.0);
             ui.horizontal(|ui| {
@@ -972,6 +1045,7 @@ impl VueComplete {
                     Dialogue::NouveauPortefeuille { .. } => "Créer",
                     Dialogue::Renommer { .. } => "Renommer",
                     Dialogue::Supprimer { .. } => "Supprimer",
+                    Dialogue::SortirDuCoffre { .. } => "Déplacer",
                 };
                 valider |= ui.button(libelle).clicked();
                 annuler = ui.button("Annuler").clicked();
@@ -988,6 +1062,9 @@ impl VueComplete {
                 }
                 Some(Dialogue::Renommer { id, titre }) => Some(Action::Renommer { id, titre }),
                 Some(Dialogue::Supprimer { id, .. }) => Some(Action::Supprimer(id)),
+                Some(Dialogue::SortirDuCoffre { id, parent, .. }) => {
+                    Some(Action::SortirDuCoffre { id, parent })
+                }
                 None => None,
             };
             self.actions.extend(action);

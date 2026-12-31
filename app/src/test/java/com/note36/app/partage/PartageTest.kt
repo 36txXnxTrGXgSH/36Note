@@ -262,4 +262,23 @@ class PartageTest {
         assertTrue(tableau.peutInsererAuDessus(1))
         assertTrue(tableau.copy(headerRow = false).peutInsererAuDessus(0))
     }
+
+    @Test
+    fun `un caractere qui n'existe pas dans le titre d'une page ne fait pas echouer le partage`() {
+        val html = "<html><head><title>a&#9999999;b&#xFFFFFFF;c&#233;</title></head></html>"
+        val apercu = ApercuLien.analyser(html, "https://exemple.fr/")
+        assertEquals("a&#9999999;b&#xFFFFFFF;cé", apercu.titre)
+    }
+
+    /** Un octet de temps en temps : chaque lecture aboutit, la page ne finit jamais. */
+    @Test(timeout = 10_000)
+    fun `une page envoyee au compte-gouttes est abandonnee`() {
+        val goutte = object : java.io.InputStream() {
+            override fun read(): Int = 'a'.code.also { Thread.sleep(20) }
+            override fun read(b: ByteArray, off: Int, len: Int): Int { b[off] = read().toByte(); return 1 }
+        }
+        val echeance = System.currentTimeMillis() + 300
+        val lu = runCatching { ApercuLien.lireBorne(goutte, 512 * 1024, arreterApresHead = true, echeance = echeance) }
+        assertTrue("$lu", lu.exceptionOrNull() is java.net.SocketTimeoutException)
+    }
 }

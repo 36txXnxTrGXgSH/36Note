@@ -60,6 +60,9 @@ pub enum Demande {
         origine: VersionRapide,
         /// « Garder la mienne ».
         forcer: bool,
+        /// Note protégée à sa dernière lecture : disparue entre-temps, elle n'est pas recréée en
+        /// clair.
+        protege: bool,
     },
     /// Ranger les onglets ouverts et l'actif dans `config.json` (FR-031).
     Onglets { ids: Vec<String>, actif: Option<String> },
@@ -131,6 +134,9 @@ pub enum IssueNote {
         version: VersionRapide,
     },
     Erreur(ErreurOperation),
+    /// La note, protégée, avait disparu et le dossier des notes rapides ne l'est pas : la recréer
+    /// l'aurait écrite en clair. Rien n'est écrit.
+    ProtectionPerdue,
     /// Panique rattrapée pendant l'écriture (FR-106) : rien n'est réputé écrit.
     Panique,
 }
@@ -306,6 +312,15 @@ pub enum Reponse {
     },
 }
 
+/// Le dossier des notes rapides est-il dans un coffre ? Ce qui y est créé est alors chiffré. Dans le
+/// doute (dossier ou notes illisibles) : non.
+fn dossier_rapide_protege(ops: &Operations<'_>, magasin: &Magasin) -> bool {
+    let (Ok(dossier), Ok(base)) = (ops.dossier_rapide(), magasin.lire()) else {
+        return false;
+    };
+    crate::coffres_ui::deverrouillage::porteur_dans(&base, &dossier).is_some()
+}
+
 /// Exécute une demande, sur le fil qui appelle (le fil d'écriture ; directement dans les tests).
 pub fn executer(magasin: &Magasin, trousseau: &Trousseau, demande: Demande) -> Reponse {
     let ops = Operations::new(magasin, trousseau);
@@ -316,9 +331,15 @@ pub fn executer(magasin: &Magasin, trousseau: &Trousseau, demande: Demande) -> R
             affiches,
             origine,
             forcer,
+            protege,
         } => {
             let issue = match ops.enregistrer_note_rapide(&id, affiches.clone(), &origine, forcer) {
                 Ok(e) => IssueNote::Enregistrement(e),
+                Err(ErreurOperation::Introuvable { .. })
+                    if protege && !dossier_rapide_protege(&ops, magasin) =>
+                {
+                    IssueNote::ProtectionPerdue
+                }
                 Err(ErreurOperation::Introuvable { .. }) => match ops.recreer_note_rapide(affiches) {
                     Ok((id, version)) => IssueNote::Recreee { id, version },
                     Err(e) => IssueNote::Erreur(e),

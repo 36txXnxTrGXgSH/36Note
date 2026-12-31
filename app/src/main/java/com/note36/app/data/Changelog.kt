@@ -33,6 +33,59 @@ object Changelog {
     /** De la plus récente à la plus ancienne : c'est l'ordre d'affichage. */
     val versions: List<VersionNote> = listOf(
         VersionNote(
+            code = 30,
+            nom = "1.28",
+            date = "31 décembre 2026",
+            lignes = listOf(
+                LigneNote(
+                    GenreNote.CORRIGE,
+                    "Vos notes sont mieux gardées : un fichier abîmé ou un téléphone plein ne fait plus rien " +
+                        "perdre, et l'application vous prévient."
+                ),
+                LigneNote(
+                    GenreNote.CORRIGE,
+                    "Une note modifiée depuis le PC pendant que vous l'écrivez sur le téléphone n'est plus " +
+                        "écrasée : les deux versions sont gardées."
+                ),
+                LigneNote(
+                    GenreNote.CORRIGE,
+                    "Notes protégées : elles se referment toujours quand vous quittez l'application, ne se " +
+                        "voient plus dans les applications récentes, et leur ancien texte disparaît aussitôt de " +
+                        "la copie de secours."
+                ),
+                LigneNote(
+                    GenreNote.CORRIGE,
+                    "Import d'une sauvegarde : les photos reviennent, les notes de même titre aussi, et la " +
+                        "version la plus récemment modifiée est gardée. Refaire l'import remet les photos qui " +
+                        "manquent."
+                ),
+                LigneNote(
+                    GenreNote.AMELIORE,
+                    "Les grandes sauvegardes, avec beaucoup de photos, s'enregistrent et se relisent. Vous " +
+                        "pouvez continuer à utiliser 36Note pendant ce temps."
+                ),
+                LigneNote(
+                    GenreNote.CORRIGE,
+                    "Dans le navigateur du PC : aucun texte perdu si la connexion se coupe, si la session " +
+                        "expire ou si vous tapez pendant l'envoi d'une photo."
+                ),
+                LigneNote(
+                    GenreNote.AMELIORE,
+                    "Synchronisation avec le PC : un dossier protégé passe en entier, même après un " +
+                        "changement de mot de passe. Mettez aussi à jour 36Note sur le PC (0.1.8)."
+                ),
+                LigneNote(
+                    GenreNote.CORRIGE,
+                    "Widget : dernières lettres tapées toujours enregistrées, plus de lignes en double."
+                ),
+                LigneNote(
+                    GenreNote.AMELIORE,
+                    "Lecteur d'écran : couleurs, interrupteurs et choix sont lus avec leur nom. Sur un petit " +
+                        "écran, le clavier ne cache plus le bouton « Protéger »."
+                )
+            )
+        ),
+        VersionNote(
             code = 29,
             nom = "1.27",
             date = "22 décembre 2026",

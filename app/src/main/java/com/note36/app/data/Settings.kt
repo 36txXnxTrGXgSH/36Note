@@ -1,5 +1,6 @@
 package com.note36.app.data
 
+import android.annotation.SuppressLint
 import android.content.Context
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -162,6 +163,17 @@ class Settings(context: Context) {
         prefs.getString(KEY_APPAREIL, null) ?: java.util.UUID.randomUUID().toString().also {
             prefs.edit().putString(KEY_APPAREIL, it).apply()
         }
+    }
+
+    /**
+     * Le PC verra un téléphone qu'il ne connaît pas : aucune note absente ici ne vaut alors
+     * suppression chez lui, il la renvoie. Écrit tout de suite : au démarrage suivant, plus rien
+     * ne dirait que les notes viennent de la copie de secours.
+     */
+    @SuppressLint("ApplySharedPref")
+    fun oublierIdentifiantAppareil() = synchronized(this) {
+        prefs.edit().remove(KEY_APPAREIL).commit()
+        Unit
     }
 
     fun setApercuLiens(enabled: Boolean) {

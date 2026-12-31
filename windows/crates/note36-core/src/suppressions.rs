@@ -90,6 +90,15 @@ pub fn lire(magasin: &Magasin) -> Result<Vec<AvisSuppression>, ErreurMagasin> {
     lire_sous_verrou(magasin.emplacement())
 }
 
+/// Note comme supprimé du PC, le `supprime_le`, un élément qui n'est pas dans `36note.json` : version
+/// écartée d'une note, que la synchronisation ne doit pas reprendre.
+///
+/// ⚠️ Pas depuis une transaction en cours (pas de réentrance du verrou).
+pub fn noter(magasin: &Magasin, id: &str, supprime_le: i64) -> Result<(), ErreurMagasin> {
+    let _garde = magasin.verrouiller()?;
+    noter_sous_verrou(magasin.emplacement(), [&id.to_owned()], ORIGINE_PC, supprime_le)
+}
+
 /// Lecture, le verrou du magasin étant déjà tenu : le principal, sinon la copie de secours,
 /// sinon aucun avis.
 pub(crate) fn lire_sous_verrou(emplacement: &Emplacement) -> Result<Vec<AvisSuppression>, ErreurMagasin> {

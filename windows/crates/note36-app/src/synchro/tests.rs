@@ -25,6 +25,8 @@ use crate::theme::Prereglage;
 #[derive(Default)]
 struct Memoire {
     items: BTreeMap<String, Item>,
+    /// Copies de conflit d'un service cloud.
+    concurrentes: Vec<Item>,
     /// Identifiant d'appareil annoncé (téléphone, D-037).
     appareil: Option<String>,
     /// Appelé (une fois) au début de `etat` : une saisie sur le PC pendant une analyse.
@@ -47,6 +49,7 @@ impl Distant for DistantMemoire {
                 .map(|(id, i)| (id.clone(), empreinte(i)))
                 .collect(),
             appareil: memoire.appareil.clone(),
+            concurrentes: memoire.concurrentes.clone(),
             ..EtatDistant::default()
         };
         etat.declarer_liste();
@@ -374,6 +377,74 @@ fn suppressions_massives_a_confirmer() {
     modele.suppressions_confirmees = true;
     assert_eq!(banc.appliquer(&analysee, &modele).supprimees, 3);
     assert!(banc.local("n0").is_none());
+}
+
+/// La liste à confirmer nomme les notes, des deux côtés : un identifiant ne dit pas ce qu'on perd.
+#[test]
+fn suppressions_a_confirmer_nommees_par_leur_titre() {
+    let banc = Banc::nouveau();
+    let mut notes: Vec<Item> = (0..10).map(|n| note(&format!("n{n}"), &["x"], 1)).collect();
+    notes[1].title = String::new();
+    notes[5].title = "Recette de gaufres".into();
+    banc.poser(notes);
+    let analysee = banc.analyser();
+    banc.appliquer(&analysee, &banc.modele(&analysee));
+    for n in 0..3 {
+        banc.memoire.lock().unwrap().items.remove(&format!("n{n}"));
+    }
+    banc.contexte
+        .magasin
+        .modifier(|base| {
+            base.retain(|i| !["n5", "n6", "n7"].contains(&i.id.as_str()));
+            Ok::<_, ErreurMagasin>(())
+        })
+        .unwrap();
+    let analysee = banc.analyser();
+    assert_eq!(
+        banc.modele(&analysee).lignes_suppressions(),
+        [
+            "• sur ce PC\u{a0}: Note n0",
+            "• sur ce PC\u{a0}: (sans titre)",
+            "• sur ce PC\u{a0}: Note n2",
+            "• sur téléphone\u{a0}: Recette de gaufres",
+            "• sur téléphone\u{a0}: Note n6",
+            "• sur téléphone\u{a0}: Note n7",
+        ]
+    );
+}
+
+/// Dossier et note supprimés sur le téléphone, modifiés ici, les deux laissés partir : la note
+/// d'abord, sinon le dossier serait gardé parce qu'elle y est encore.
+#[test]
+fn choix_de_suppression_le_contenu_avant_son_dossier() {
+    let banc = Banc::nouveau();
+    let dossier = |titre: &str| Item {
+        id: "a-dossier".into(),
+        genre: ItemType::Folder,
+        title: titre.into(),
+        ..Item::default()
+    };
+    let dedans = |texte: &str| Item {
+        parent_id: Some("a-dossier".into()),
+        ..note("b-note", &[texte], 1)
+    };
+    banc.poser(vec![
+        dossier("Dossier"),
+        dedans("commun"),
+        note("c", &["reste"], 1),
+    ]);
+    let analysee = banc.analyser();
+    banc.appliquer(&analysee, &banc.modele(&analysee));
+    banc.memoire.lock().unwrap().items.retain(|id, _| id == "c");
+    banc.poser(vec![dossier("Renommé"), dedans("modifiée ici")]);
+    let analysee = banc.analyser();
+    let mut modele = banc.modele(&analysee);
+    for id in ["a-dossier", "b-note"] {
+        modele.choisir(id, ChoixCarte::GarderDistant);
+    }
+    let resume = banc.appliquer(&analysee, &modele);
+    assert!(resume.refuses.is_empty(), "{:?}", resume.refuses);
+    assert!(banc.local("a-dossier").is_none() && banc.local("b-note").is_none());
 }
 
 fn image(ctx: &egui::Context, ecran: &mut EcranSynchro) {
@@ -710,6 +781,62 @@ fn fond_ne_confirme_jamais_les_suppressions_massives() {
     assert_eq!((suppressions_retenues, appliques), (4, 0));
     assert!(banc.local("n0").is_some());
     assert_eq!(bilan.en_attente(), 4);
+}
+
+/// Ce que l'autre côté refuse, et une version en double qui attend un dossier protégé fermé : la
+/// barre ne dit pas « Synchronisé ».
+#[test]
+fn refus_et_copies_en_attente_signales() {
+    let banc = Banc::nouveau();
+    let (verrou, _): (_, Cle) = creer_verrou("mot de passe inventé").unwrap();
+    let coffre = Item {
+        id: "coffre".into(),
+        genre: ItemType::Folder,
+        title: "Coffre".into(),
+        lock: Some(verrou),
+        lock_owner_id: Some("coffre".into()),
+        ..Item::default()
+    };
+    banc.poser(vec![coffre]);
+    let analysee = banc.analyser();
+    banc.appliquer(&analysee, &banc.modele(&analysee));
+    banc.memoire.lock().unwrap().concurrentes = vec![Item {
+        parent_id: Some("coffre".into()),
+        ..note("n1", &["en double"], 1)
+    }];
+    assert_eq!(passer(&banc, true).en_attente(), 1);
+
+    let refus = BilanFond::Faite {
+        appliques: 3,
+        conflits: 0,
+        a_revoir: 0,
+        suppressions_retenues: 0,
+        refuses: 1,
+    };
+    let bilans = BTreeMap::from([("s".to_owned(), refus)]);
+    assert_eq!(Resume::de(1, false, &bilans, false), Resume::ARevoir(1));
+}
+
+/// Le résumé dit pourquoi un élément n'est pas passé, raisons identiques regroupées.
+#[test]
+fn resume_dit_la_raison_des_refus() {
+    let refus = |id: &str, raison: &str| (id.to_owned(), raison.to_owned());
+    let resume = modele::Resume {
+        refuses: vec![
+            refus("a", "Titre invalide"),
+            refus("b", "trop volumineux"),
+            refus("c", "Titre invalide"),
+        ],
+        ..modele::Resume::default()
+    };
+    let lignes = resume.lignes("Téléphone");
+    assert_eq!(
+        lignes[4..],
+        [
+            "2 élément(s) non synchronisé(s)\u{a0}: Titre invalide",
+            "1 élément(s) non synchronisé(s)\u{a0}: trop volumineux",
+        ]
+    );
 }
 
 #[test]
@@ -1812,4 +1939,52 @@ fn d057_resume_a_saisir_efface_apres_la_saisie() {
         assert!(debut.elapsed() < Duration::from_secs(20));
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+/// `36note.json` abîmé, notes reprises d'une copie de secours plus ancienne : ce qui y manque n'a
+/// pas été supprimé par l'utilisateur, rien ne doit donc être supprimé de l'autre côté.
+#[test]
+fn fond_apres_la_copie_de_secours_ne_supprime_rien_en_face() {
+    let mut banc = Banc::nouveau();
+    banc.poser(vec![note("n1", &["ancienne"], 1)]);
+    banc.poser(vec![
+        note("n1", &["récente"], 4),
+        note("n2", &["récente"], 2),
+        note("n3", &["récente"], 3),
+    ]);
+    let analysee = banc.analyser();
+    banc.appliquer(&analysee, &banc.modele(&analysee));
+    assert_eq!(banc.memoire.lock().unwrap().items.len(), 3);
+    fs::write(banc.racine.join("36note.json"), "{").unwrap();
+    let (magasin, _) = Magasin::ouvrir(Emplacement::dans(&banc.racine)).unwrap();
+    banc.contexte.magasin = Arc::new(magasin);
+    assert!(
+        banc.local("n2").is_none(),
+        "la copie de secours est plus ancienne"
+    );
+    let bilan = passer(&banc, true);
+    let en_face: Vec<String> = banc.memoire.lock().unwrap().items.keys().cloned().collect();
+    assert_eq!(en_face, ["n1", "n2", "n3"], "{bilan:?}");
+    assert!(matches!(bilan, BilanFond::Erreur(_)), "en pause : {bilan:?}");
+
+    // L'utilisateur le sait : ce qui manque revient, la note qui diffère attend son choix.
+    assert_eq!(fond::oublier_les_accords(&banc.contexte.magasin).unwrap(), 1);
+    banc.contexte.magasin.noter_reprise_signalee();
+    let bilan = passer(&banc, true);
+    assert!(
+        matches!(
+            bilan,
+            BilanFond::Faite {
+                appliques: 2,
+                conflits: 1,
+                ..
+            }
+        ),
+        "{bilan:?}"
+    );
+    assert!(banc.local("n2").is_some() && banc.local("n3").is_some());
+    assert_eq!(banc.local("n1").unwrap().blocks[0].text, "ancienne");
+    let memoire = banc.memoire.lock().unwrap();
+    assert_eq!(memoire.items.len(), 3);
+    assert_eq!(memoire.items["n1"].blocks[0].text, "récente");
 }

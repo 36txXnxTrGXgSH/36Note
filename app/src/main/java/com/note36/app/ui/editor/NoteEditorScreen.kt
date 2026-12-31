@@ -52,7 +52,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
+import android.widget.Toast
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -61,6 +63,7 @@ import androidx.compose.runtime.remember
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.AlertDialog
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -88,6 +91,7 @@ import com.note36.app.ui.common.ConfirmDialog
 import com.note36.app.ui.common.CreatePasswordDialog
 import com.note36.app.ui.common.ExpiryDialog
 import com.note36.app.ui.common.LockFlow
+import com.note36.app.ui.common.messageSansProtection
 import com.note36.app.ui.common.UnlockDialog
 import com.note36.app.ui.common.findUrls
 import com.note36.app.ui.common.openLink
@@ -125,7 +129,7 @@ fun NoteEditorScreen(viewModel: NotesViewModel, noteId: String, activity: Fragme
 
     val locked = viewModel.isLocked(note)
     var editing by remember(noteId) { mutableStateOf(false) }
-    var title by remember(noteId) { mutableStateOf(note.title) }
+    var title by remember(noteId, locked) { mutableStateOf(note.title) }
     var blocks by remember(noteId, locked) { mutableStateOf(viewModel.blocksOf(note).orEmpty()) }
     var dialog by remember { mutableStateOf<EditorDialog?>(null) }
 
@@ -150,29 +154,41 @@ fun NoteEditorScreen(viewModel: NotesViewModel, noteId: String, activity: Fragme
     val history = remember(noteId, locked) { EditorHistory(EditorSnapshot(note.title, blocks)) }
 
     /*
-     * Une note ouverte peut recevoir du contenu d'ailleurs pendant qu'on regarde une autre
-     * application : un partage vers cette note, une modification depuis le PC. Sans relecture,
-     * l'écran garderait l'ancienne version — et la première frappe l'enregistrerait par-dessus,
-     * effaçant ce qui venait d'être ajouté. Hors édition, on relit donc à chaque changement.
+     * Une note ouverte peut recevoir du contenu d'ailleurs : un partage vers cette note, une
+     * modification depuis le PC ou le widget. Sans relecture, l'écran garderait l'ancienne version,
+     * et la première frappe (ou « Annuler ») l'enregistrerait par-dessus.
+     *
+     * On retient donc ce que **cet écran** a lu ou écrit en dernier : tout autre contenu vient
+     * d'ailleurs et s'adopte, même en pleine modification. Chaque frappe étant déjà enregistrée,
+     * adopter la version de la base ne perd rien.
      */
-    LaunchedEffect(note.updatedAt, locked) {
-        if (!editing && !locked) {
-            val frais = viewModel.blocksOf(note).orEmpty()
-            if (frais != blocks) blocks = frais
-        }
+    var connu by remember(noteId, locked) { mutableStateOf(EditorSnapshot(note.title, blocks)) }
+
+    LaunchedEffect(note, locked) {
+        if (locked) return@LaunchedEffect
+        // La base elle-même : « note » peut avoir une frappe de retard.
+        val actuelle = viewModel.find(noteId) ?: return@LaunchedEffect
+        val frais = EditorSnapshot(actuelle.title, viewModel.blocksOf(actuelle) ?: return@LaunchedEffect)
+        if (frais == connu) return@LaunchedEffect
+        connu = frais
+        title = frais.title
+        blocks = frais.blocks
+        history.repartir(frais)
+    }
+
+    fun enregistrer(etat: EditorSnapshot) {
+        connu = etat
+        title = etat.title
+        blocks = etat.blocks
+        viewModel.rename(noteId, etat.title)
+        viewModel.updateBlocks(noteId, etat.blocks)
     }
 
     fun commit(updated: List<Block>, touchedBlockId: String? = null) {
+        connu = connu.copy(blocks = updated)
         blocks = updated
         viewModel.updateBlocks(noteId, updated)
         history.record(EditorSnapshot(title, updated), System.currentTimeMillis(), touchedBlockId)
-    }
-
-    fun applySnapshot(snapshot: EditorSnapshot) {
-        title = snapshot.title
-        blocks = snapshot.blocks
-        viewModel.rename(noteId, snapshot.title)
-        viewModel.updateBlocks(noteId, snapshot.blocks)
     }
 
     /**
@@ -387,13 +403,13 @@ fun NoteEditorScreen(viewModel: NotesViewModel, noteId: String, activity: Fragme
                 actions = {
                     if (editing && !locked) {
                         IconButton(
-                            onClick = { history.undo()?.let { applySnapshot(it) } },
+                            onClick = { history.undo()?.let { enregistrer(it) } },
                             enabled = history.canUndo
                         ) {
                             Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "Annuler")
                         }
                         IconButton(
-                            onClick = { history.redo()?.let { applySnapshot(it) } },
+                            onClick = { history.redo()?.let { enregistrer(it) } },
                             enabled = history.canRedo
                         ) {
                             Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = "Rétablir")
@@ -448,12 +464,11 @@ fun NoteEditorScreen(viewModel: NotesViewModel, noteId: String, activity: Fragme
                                 text = { Text("Fichier 36Note (.36note)") },
                                 onClick = {
                                     showShareMenu = false
-                                    Exporter.shareAsFile(
-                                        context,
-                                        Exporter.safeFileName(title, "36note"),
-                                        viewModel.exportedDocument(note),
-                                        "application/json"
-                                    )
+                                    scope.launch {
+                                        Exporter.partagerSauvegarde(context, Exporter.safeFileName(title, "36note")) {
+                                            viewModel.ecrireDocument(it, note)
+                                        }?.let { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
+                                    }
                                 }
                             )
                             DropdownMenuItem(
@@ -624,7 +639,7 @@ fun NoteEditorScreen(viewModel: NotesViewModel, noteId: String, activity: Fragme
             return@Scaffold
         }
 
-        ZonePage(forcer = nuitPage != null, sombre = nuitPage == true) {
+        ZonePage(forcer = nuitPage != null, sombre = nuitPage == true, protegee = note.isProtected) {
         val couleurs = couleursPage(accent)
         val numeros = PageWord.premiersNumeros(blocks)
         LazyColumn(
@@ -640,6 +655,7 @@ fun NoteEditorScreen(viewModel: NotesViewModel, noteId: String, activity: Fragme
                         value = title,
                         onValueChange = {
                             title = it
+                            connu = connu.copy(title = it)
                             // la mise en forme ne vise jamais le titre
                             activeBlockId = null
                             activeCellKey = null
@@ -835,14 +851,14 @@ fun NoteEditorScreen(viewModel: NotesViewModel, noteId: String, activity: Fragme
 
         EditorDialog.UNPROTECT -> ConfirmDialog(
             title = "Retirer la protection",
-            message = "Le contenu sera de nouveau enregistré en clair sur l'appareil.",
+            message = messageSansProtection(viewModel.protectionAuDessus(note.lockOwnerId ?: noteId)),
             confirmLabel = "Retirer",
             onDismiss = { dialog = null },
             onConfirm = {
                 val ownerId = note.lockOwnerId ?: noteId
                 val ok = viewModel.removeLock(ownerId)
                 dialog = null
-                scope.launch { snackbar.showSnackbar(if (ok) "Protection retirée" else "Impossible") }
+                scope.launch { snackbar.showSnackbar(if (ok) "Protection retirée" else viewModel.raisonDuRefus(ownerId)) }
             }
         )
 
@@ -863,10 +879,9 @@ fun NoteEditorScreen(viewModel: NotesViewModel, noteId: String, activity: Fragme
                     }
                 },
                 onSubmit = { password ->
-                    if (viewModel.unlock(ownerId, password)) {
-                        dialog = null
-                        unlockError = null
-                    } else unlockError = "Mot de passe incorrect"
+                    val ouvert = viewModel.unlock(ownerId, password)
+                    if (ouvert == true) dialog = null
+                    unlockError = if (ouvert == false) "Mot de passe incorrect" else null
                 }
             )
         }
@@ -885,12 +900,11 @@ fun NoteEditorScreen(viewModel: NotesViewModel, noteId: String, activity: Fragme
     if (imageEnCours) {
         // Réduire une photo prend une seconde : sans ce mot, l'utilisateur croit que son choix
         // n'a rien donné et recommence.
-        ConfirmDialog(
-            title = "Image",
-            message = "Préparation de l'image…",
-            confirmLabel = "Patienter",
-            onDismiss = { },
-            onConfirm = { }
+        AlertDialog(
+            onDismissRequest = { },
+            title = { Text("Image") },
+            text = { Text("Préparation de l'image…") },
+            confirmButton = { }
         )
     }
 
@@ -899,6 +913,7 @@ fun NoteEditorScreen(viewModel: NotesViewModel, noteId: String, activity: Fragme
             title = "Image",
             message = texte,
             confirmLabel = "D'accord",
+            seulBouton = true,
             onDismiss = { imageErreur = null },
             onConfirm = { imageErreur = null }
         )
@@ -909,6 +924,8 @@ fun NoteEditorScreen(viewModel: NotesViewModel, noteId: String, activity: Fragme
 
 /** La page, dans son propre mode clair ou sombre quand il est forcé. */
 @Composable
-private fun ZonePage(forcer: Boolean, sombre: Boolean, content: @Composable () -> Unit) {
-    if (forcer) Note36Zone(sombre = sombre, content = content) else content()
+private fun ZonePage(forcer: Boolean, sombre: Boolean, protegee: Boolean, content: @Composable () -> Unit) {
+    CompositionLocalProvider(LocalNoteProtegee provides protegee) {
+        if (forcer) Note36Zone(sombre = sombre, content = content) else content()
+    }
 }

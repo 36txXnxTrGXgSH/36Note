@@ -44,7 +44,6 @@ pub use insertion::{DemandeImage, InsertionImages, TravailImage};
 #[cfg(test)]
 pub use insertion::{PressePapiers, simuler_fichiers_choisis, simuler_presse_papiers};
 
-use super::barre;
 use super::ruban::{self, ActionRuban};
 use super::vue_page::{self, EnTete};
 use super::{BANDEAU, Note, Redaction};
@@ -405,11 +404,9 @@ impl EditeurPage {
                 }
             }
             Some(action) => {
-                let coller = action == ActionRuban::Commune(barre::Action::Coller);
+                // « Coller » demande aussi l'image du presse-papiers (`demander_collage_image`),
+                // prise à l'image suivante par `sources_d_images`.
                 self.redaction.agir_ruban(ui.ctx(), action, ui.input(|i| i.time));
-                if coller && self.images_possibles {
-                    self.coller_image(ui.ctx());
-                }
             }
             None => {}
         }
@@ -602,17 +599,13 @@ impl EditeurPage {
         }
     }
 
-    /// Remplace le texte par cette version, curseur et sélection gardés au plus près ; la page
-    /// est de nouveau « enregistrée ».
+    /// Remplace le texte par cette version, curseur, sélection et cellule en saisie gardés sur
+    /// leur texte (`Redaction::remplacer_document`) ; la page est de nouveau « enregistrée ».
     fn recharger(&mut self, version: VersionRapide) {
-        let edition = &mut self.redaction.edition;
-        let (curseur, ancre) = (edition.curseur, edition.ancre);
-        edition.doc = document_de_page(&version.corps);
-        edition.curseur = edition.borner(curseur);
-        edition.ancre = ancre.map(|a| edition.borner(a));
-        edition.generation += 1;
-        self.enregistree = edition.generation;
-        self.generation_vue = edition.generation;
+        self.redaction
+            .remplacer_document(document_de_page(&version.corps));
+        self.enregistree = self.redaction.edition.generation;
+        self.generation_vue = self.enregistree;
         self.modifie = version.modifie_le;
         let titre = version.titre.clone();
         self.origine = version;
@@ -1747,6 +1740,131 @@ mod tests {
         assert_eq!(p.etat(), EtatPage::Enregistree);
     }
 
+    /// Page rechargée après un changement fait ailleurs, à plusieurs endroits : le curseur reste
+    /// sur sa ligne et la frappe y continue.
+    #[test]
+    fn rechargee_la_frappe_continue_sur_la_meme_ligne() {
+        let banc = Banc::nouveau();
+        let id = banc
+            .ops()
+            .creer_note_rapide("Courses\nlait\npain\nbeurre\noeufs")
+            .unwrap();
+        let Some(mut p) = EditeurPage::ouvrir(&banc.item(&id), &banc.trousseau) else {
+            panic!("page en clair")
+        };
+        edition(&mut p).aller(Position::new(2, 6), false);
+        let mut ailleurs = banc.item(&id).blocks;
+        ailleurs[0].text = "sel\nriz\nlait".into();
+        ailleurs[3].text = "oeufs\nmiel".into();
+        banc.ops().ecrire_blocs(&id, ailleurs).unwrap();
+        p.changement_externe(&banc.item(&id), &banc.trousseau);
+        edition(&mut p).inserer(" salé");
+        assert_eq!(
+            textes_de(&p.blocs()),
+            ["sel\nriz\nlait", "pain", "beurre salé", "oeufs\nmiel"]
+        );
+        // La ligne du curseur a disparu ailleurs : il reste au plus près, rien n'est effacé.
+        let id = banc.ops().creer_note_rapide("Courses\nlait\npain").unwrap();
+        let Some(mut p) = EditeurPage::ouvrir(&banc.item(&id), &banc.trousseau) else {
+            panic!("page en clair")
+        };
+        edition(&mut p).aller(Position::new(1, 4), false);
+        let mut ailleurs = banc.item(&id).blocks;
+        ailleurs.remove(1);
+        banc.ops().ecrire_blocs(&id, ailleurs).unwrap();
+        p.changement_externe(&banc.item(&id), &banc.trousseau);
+        assert_eq!(p.redaction.edition.curseur, Position::new(0, 4));
+    }
+
+    /// La sélection ne couvre jamais un autre texte que celui que l'utilisateur a choisi : la
+    /// touche suivante la remplacerait.
+    #[test]
+    fn rechargee_la_selection_garde_son_texte_ou_disparait() {
+        let banc = Banc::nouveau();
+        for change_ailleurs in [false, true] {
+            let id = banc
+                .ops()
+                .creer_note_rapide("Courses\nlait\npain\noeufs")
+                .unwrap();
+            let Some(mut p) = EditeurPage::ouvrir(&banc.item(&id), &banc.trousseau) else {
+                panic!("page en clair")
+            };
+            edition(&mut p).aller(Position::new(1, 0), false);
+            edition(&mut p).aller(Position::new(1, 4), true);
+            let mut ailleurs = banc.item(&id).blocks;
+            ailleurs.insert(0, texte("riz", BlockType::Text));
+            if change_ailleurs {
+                ailleurs[2].text = "un gros pain".into();
+            }
+            banc.ops().ecrire_blocs(&id, ailleurs).unwrap();
+            p.changement_externe(&banc.item(&id), &banc.trousseau);
+            if change_ailleurs {
+                assert_eq!(p.redaction.edition.selection(), None);
+                continue;
+            }
+            edition(&mut p).inserer("z");
+            assert_eq!(textes_de(&p.blocs()), ["riz", "lait", "z", "oeufs"]);
+        }
+    }
+
+    /// Une rangée insérée ailleurs au-dessus de la cellule en saisie : la suite de la frappe va
+    /// dans la même rangée, à la même place ; la rangée supprimée ailleurs ferme la saisie.
+    #[test]
+    fn rechargee_la_cellule_en_saisie_garde_sa_rangee() {
+        let banc = Banc::nouveau();
+        let table = |rangees: &[[&str; 2]]| Block {
+            genre: BlockType::Table,
+            table: Some(TableData {
+                rows: rangees
+                    .iter()
+                    .map(|r| r.iter().map(|c| (*c).to_owned()).collect())
+                    .collect(),
+                ..TableData::default()
+            }),
+            ..Block::default()
+        };
+        let depart = [["Objet", "Nombre"], ["vis", "12"], ["clou", "40"]];
+        let id = banc.ops().creer_note_rapide("Atelier").unwrap();
+        banc.ops()
+            .ecrire_blocs(&id, vec![texte("stock", BlockType::Text), table(&depart)])
+            .unwrap();
+        let Some(mut p) = EditeurPage::ouvrir(&banc.item(&id), &banc.trousseau) else {
+            panic!("page en clair")
+        };
+        let ctx = Context::default();
+        evenements(&ctx, &mut p, vec![]);
+        p.redaction.ouvrir_cellule(1, 2, 0);
+        evenements(&ctx, &mut p, vec![]);
+        evenements(&ctx, &mut p, vec![touche(Key::Home)]);
+        let mut ailleurs = banc.item(&id).blocks;
+        ailleurs[0].text = "avant\nstock".into();
+        if let Some(t) = &mut ailleurs[1].table {
+            t.rows.insert(1, vec!["écrou".into(), "7".into()]);
+        }
+        banc.ops().ecrire_blocs(&id, ailleurs).unwrap();
+        p.changement_externe(&banc.item(&id), &banc.trousseau);
+        evenements(&ctx, &mut p, vec![Event::Text("gros ".into())]);
+        let rangees = |p: &mut EditeurPage| {
+            let n = p.redaction.edition.nb_lignes() - 1;
+            let t = (0..=n).find_map(|n| p.redaction.edition.tableau(n)).cloned();
+            t.map_or_else(Vec::new, |t| {
+                t.rows.iter().map(|r| r[0].clone()).collect::<Vec<_>>()
+            })
+        };
+        assert_eq!(rangees(&mut p), ["Objet", "écrou", "vis", "gros clou"]);
+        assert!(p.ecrire_sur_place(&banc.ops(), Instant::now(), true));
+        // Sa rangée supprimée ailleurs : la frappe ne va dans aucune autre cellule.
+        let mut ailleurs = banc.item(&id).blocks;
+        if let Some(t) = &mut ailleurs[1].table {
+            t.rows.remove(3);
+        }
+        banc.ops().ecrire_blocs(&id, ailleurs).unwrap();
+        p.changement_externe(&banc.item(&id), &banc.trousseau);
+        evenements(&ctx, &mut p, vec![Event::Text("x".into())]);
+        assert_eq!(rangees(&mut p), ["Objet", "écrou", "vis"]);
+        assert_eq!(textes_de(&p.blocs())[0], "avant\nstock");
+    }
+
     #[test]
     fn echec_d_ecriture_puis_nouvel_essai() {
         let banc = Banc::nouveau();
@@ -2364,6 +2482,108 @@ objets",
         assert!(p.a_poser_image().is_none());
         assert!(!p.images_en_attente());
         let _ = std::fs::remove_dir_all(&dossier);
+    }
+
+    /// « Coller » du ruban : l'image du presse-papiers n'est lue et collée qu'une fois.
+    #[test]
+    fn coller_du_ruban_ne_pose_l_image_qu_une_fois() {
+        let ctx = Context::default();
+        let mut p = page("Captures", vec![texte("début", BlockType::Text)]);
+        p.autoriser_images(true);
+        evenements(&ctx, &mut p, vec![]);
+        evenements(&ctx, &mut p, vec![]);
+        let png = crate::redaction::image_page::png_de_rgba(4, 3, &[255u8; 4 * 3 * 4]).unwrap();
+        insertion::FAUX_PRESSE_IMAGE
+            .with(|f| *f.borrow_mut() = Some(insertion::PressePapiers::Image(Ok(png))));
+        let lances = p.images.lances;
+        // Premier bouton du ruban, en haut à gauche.
+        let bouton = pos2(34.0, 18.0);
+        for pressed in [true, false] {
+            evenements(
+                &ctx,
+                &mut p,
+                vec![
+                    Event::PointerMoved(bouton),
+                    Event::PointerButton {
+                        pos: bouton,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: Modifiers::NONE,
+                    },
+                ],
+            );
+        }
+        evenements(&ctx, &mut p, vec![]);
+        assert_eq!(p.images.lances, lances + 1, "un seul collage");
+        let dossier = dossier_jetable();
+        assert!(p.poser_images_sur_place(&dossier));
+        assert_eq!(images_de(&p.blocs()).len(), 1);
+        let _ = std::fs::remove_dir_all(&dossier);
+    }
+
+    /// Ctrl+V tapé vite, Ctrl levé avant V : l'image est collée quand même. Un V relâché après
+    /// une vraie frappe, après Win+V ou après Ctrl+Maj+V ne colle rien.
+    #[test]
+    fn ctrl_v_d_une_capture_ctrl_leve_avant_v() {
+        let maj = Modifiers {
+            shift: true,
+            ..Modifiers::COMMAND
+        };
+        let v = |pressed| Event::Key {
+            key: Key::V,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        // Suite d'images : (touches de modification tenues, événements).
+        type Suite = Vec<(Modifiers, Vec<Event>)>;
+        let essais: [(Suite, usize); 5] = [
+            (
+                vec![(Modifiers::COMMAND, vec![]), (Modifiers::NONE, vec![v(false)])],
+                1,
+            ),
+            (
+                vec![
+                    (Modifiers::COMMAND, vec![]),
+                    (Modifiers::NONE, vec![]),
+                    (Modifiers::NONE, vec![v(false)]),
+                ],
+                1,
+            ),
+            (
+                vec![
+                    (Modifiers::COMMAND, vec![]),
+                    (Modifiers::NONE, vec![v(true)]),
+                    (Modifiers::NONE, vec![v(false)]),
+                ],
+                0,
+            ),
+            (vec![(Modifiers::NONE, vec![v(false)])], 0),
+            (vec![(maj, vec![]), (Modifiers::NONE, vec![v(false)])], 0),
+        ];
+        for (n, (suite, attendu)) in essais.into_iter().enumerate() {
+            let ctx = Context::default();
+            let mut p = page("Captures", vec![texte("début", BlockType::Text)]);
+            p.autoriser_images(true);
+            evenements(&ctx, &mut p, vec![]);
+            evenements(&ctx, &mut p, vec![]);
+            let lances = p.images.lances;
+            let dossier = dossier_jetable();
+            let mut images = Images::nouvelles(dossier.clone());
+            for (modifiers, events) in suite {
+                let entree = RawInput {
+                    events,
+                    modifiers,
+                    ..Default::default()
+                };
+                let _ = ctx.run(entree, |ctx| {
+                    egui::CentralPanel::default()
+                        .show(ctx, |ui| p.afficher(ui, &theme(), &mut images, &dossier));
+                });
+            }
+            assert_eq!(p.images.lances - lances, attendu, "essai {n}");
+        }
     }
 
     #[test]

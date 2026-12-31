@@ -17,6 +17,9 @@ use note36_core::modele::{Block, ItemType, LockInfo};
 use note36_core::operations::Operations;
 use note36_core::trousseau::encoder_blocs;
 
+mod coffres;
+mod regle_android;
+
 use super::*;
 use crate::decision::Action;
 use crate::pont::AdressePont;
@@ -36,6 +39,8 @@ struct Telephone {
     modifier_avant_appliquer: Option<Item>,
     /// Annonce un élément de plus que la liste (liste tronquée, D-032).
     tronquer: bool,
+    /// Version où un verrou peut changer sans les sous-dossiers (`regle_android`).
+    a_jour: bool,
     appliques: usize,
     /// Identifiant annoncé par `/api/sync/etat` (« telephone-test » par défaut).
     appareil: Option<String>,
@@ -45,6 +50,9 @@ struct Telephone {
     liste_max: Option<usize>,
     /// Ordre des suppressions reçues.
     suppressions_recues: Vec<String>,
+    /// Appelé (une fois) quand une image est demandée : une saisie sur le PC pendant le
+    /// téléchargement.
+    pendant_image: Option<Box<dyn FnOnce() + Send>>,
 }
 
 impl Telephone {
@@ -86,6 +94,9 @@ impl Telephone {
                 ReponseBrute::json(200, &json!({"elements": elements, "absents": absents}))
             }
             ("GET", chemin) if chemin.starts_with("/api/sync/image?id=") => {
+                if let Some(crochet) = self.pendant_image.take() {
+                    crochet();
+                }
                 match self.images.get(chemin.trim_start_matches("/api/sync/image?id=")) {
                     Some(contenu) => ReponseBrute::octets(200, "text/plain", contenu.as_bytes()),
                     None => ReponseBrute::erreur(404, "Image absente"),
@@ -115,42 +126,32 @@ impl Telephone {
                     self.items.insert(item.id.clone(), item);
                 }
                 let corps = requete.json();
-                let mut ecrits = Vec::new();
-                for e in corps["ecrire"].as_array().cloned().unwrap_or_default() {
-                    let item: Item = serde_json::from_value(e["item"].clone()).unwrap();
-                    let attendue = e["empreinteAttendue"].as_str().map(str::to_owned);
-                    if self.items.get(&item.id).map(empreinte) != attendue {
-                        ecrits.push(json!({"id": item.id, "statut": 409, "erreur": "Élément modifié sur le téléphone"}));
-                    } else if item.lock_owner_id.is_some() && !item.blocks.is_empty() {
-                        ecrits.push(json!({"id": item.id, "statut": 400, "erreur": "Élément protégé envoyé en clair"}));
-                    } else {
-                        let valeur = empreinte(&item);
-                        ecrits.push(json!({"id": item.id, "statut": 200, "empreinte": valeur}));
-                        self.items.insert(item.id.clone(), item);
+                let ecrire: Vec<(Item, Option<String>)> = (corps["ecrire"].as_array().into_iter().flatten())
+                    .map(|e| {
+                        let item = serde_json::from_value(e["item"].clone()).unwrap();
+                        (item, e["empreinteAttendue"].as_str().map(str::to_owned))
+                    })
+                    .collect();
+                let supprimer: Vec<(String, String)> = (corps["supprimer"].as_array().into_iter().flatten())
+                    .map(|s| {
+                        let texte = |cle: &str| s[cle].as_str().unwrap_or_default().to_owned();
+                        (texte("id"), texte("empreinteAttendue"))
+                    })
+                    .collect();
+                self.suppressions_recues
+                    .extend(supprimer.iter().map(|(id, _)| id.clone()));
+                let (items, statuts) = regle_android::calculer(&self.items, &ecrire, &supprimer, self.a_jour);
+                self.items = items;
+                let resultat = |id: &String| {
+                    let (statut, raison) = &statuts[id];
+                    let empreinte = self.items.get(id).map(empreinte);
+                    match statut {
+                        200 => json!({"id": id, "statut": 200, "empreinte": empreinte}),
+                        _ => json!({"id": id, "statut": statut, "erreur": raison}),
                     }
-                }
-                let mut supprimes = Vec::new();
-                for s in corps["supprimer"].as_array().cloned().unwrap_or_default() {
-                    let id = s["id"].as_str().unwrap_or_default().to_owned();
-                    self.suppressions_recues.push(id.clone());
-                    // D-026 : un dossier dont un enfant reste n'est pas supprimé.
-                    let enfant_reste = self
-                        .items
-                        .values()
-                        .any(|i| i.parent_id.as_deref() == Some(id.as_str()));
-                    if enfant_reste {
-                        supprimes
-                            .push(json!({"id": id, "statut": 409, "erreur": "Le dossier n'est pas vide"}));
-                    } else if self.items.get(&id).map(empreinte).as_deref() != s["empreinteAttendue"].as_str()
-                    {
-                        supprimes.push(
-                            json!({"id": id, "statut": 409, "erreur": "Élément modifié sur le téléphone"}),
-                        );
-                    } else {
-                        self.items.remove(&id);
-                        supprimes.push(json!({"id": id, "statut": 200}));
-                    }
-                }
+                };
+                let ecrits: Vec<Value> = ecrire.iter().map(|(i, _)| resultat(&i.id)).collect();
+                let supprimes: Vec<Value> = supprimer.iter().map(|(id, _)| resultat(id)).collect();
                 let mut images = Vec::new();
                 if let Some(carte) = corps["images"].as_object() {
                     for (id, contenu) in carte {
@@ -489,7 +490,9 @@ fn jeton_expire_remonte_tel_quel() {
 
 /// Coffre commun aux deux côtés, note protégée chiffrée avec la même clé.
 fn coffre(cle: &Cle) -> (Item, Item) {
-    let verrou: LockInfo = serde_json::from_value(json!({"salt": "c2Vs", "check": "Y2hr"})).unwrap();
+    use note36_core::chiffrement::{JETON_CONTROLE, chiffrer_texte};
+    let controle = chiffrer_texte(cle, JETON_CONTROLE).unwrap();
+    let verrou: LockInfo = serde_json::from_value(json!({"salt": "c2Vs", "check": controle})).unwrap();
     let coffre = Item {
         id: "coffre".into(),
         genre: ItemType::Folder,
@@ -987,4 +990,391 @@ fn image_non_posee_rien_ecrit_puis_apportee_a_la_synchro_suivante() {
             .as_deref(),
         Some("SW1hZ2VUZWw=")
     );
+}
+
+// ------------------------------------------------------------------ coffre dont le verrou change
+
+const MDP: &str = "ancien-invente";
+const NOUVEAU_MDP: &str = "nouveau-invente";
+const RETENU: &str = "Le mot de passe de « Coffre inventé »";
+
+/// Dossier protégé « c » (cinq notes e0 à e4) et note libre « l », synchronisés.
+fn banc_avec_coffre() -> Banc {
+    let banc = Banc::nouveau();
+    let dossier = Item {
+        id: "c".into(),
+        genre: ItemType::Folder,
+        title: "Coffre inventé".into(),
+        ..Item::default()
+    };
+    let mut items = vec![dossier, note("l", "libre")];
+    items.extend((0..5).map(|n| Item {
+        parent_id: Some("c".into()),
+        ..note(&format!("e{n}"), &format!("secret {n}"))
+    }));
+    banc.poser(items);
+    banc.ops().proteger("c", MDP, false).unwrap();
+    let (_, rapport) = banc.synchroniser();
+    assert!(rapport.refuses.is_empty(), "{rapport:?}");
+    banc
+}
+
+impl Banc {
+    fn ops(&self) -> Operations<'_> {
+        Operations::new(&self.magasin, &self.trousseau)
+    }
+
+    fn ouvrir_coffre(&self, mot_de_passe: &str) {
+        let verrou = self.local("c").lock.unwrap();
+        let cle = note36_core::chiffrement::verifier(&verrou, mot_de_passe).unwrap();
+        self.trousseau.ouvrir("c", cle);
+    }
+
+    fn retirer_protection(&self, mot_de_passe: &str) {
+        self.ouvrir_coffre(mot_de_passe);
+        self.ops().retirer_protection("c").unwrap();
+    }
+}
+
+/// Tout ce qui est chiffré s'ouvre avec `mot_de_passe` et le verrou de ce côté.
+fn tout_lisible<'a>(items: impl IntoIterator<Item = &'a Item>, mot_de_passe: &str) -> usize {
+    let items: Vec<&Item> = items.into_iter().collect();
+    let trousseau = Trousseau::nouveau();
+    for porteur in items.iter().filter(|i| i.lock.is_some()) {
+        let cle = note36_core::chiffrement::verifier(porteur.lock.as_ref().unwrap(), mot_de_passe);
+        trousseau.ouvrir(porteur.id.clone(), cle.expect("verrou d'un autre mot de passe"));
+    }
+    let chiffres: Vec<&&Item> = items.iter().filter(|i| i.encrypted.is_some()).collect();
+    for item in &chiffres {
+        assert!(trousseau.blocs_de(item).is_some(), "{} illisible", item.id);
+    }
+    chiffres.len()
+}
+
+/// Le mot de passe change (ou est retiré) sur le PC : le dossier et ses notes partent ensemble,
+/// ou pas du tout quand ils dépassent un envoi ; le reste passe.
+#[test]
+fn coffre_au_verrou_change_jamais_coupe() {
+    for retirer in [false, true] {
+        let banc = banc_avec_coffre();
+        if retirer {
+            banc.retirer_protection(MDP);
+        } else {
+            banc.ops().changer_mot_de_passe("c", MDP, NOUVEAU_MDP).unwrap();
+        }
+        banc.ops().supprimer("e4", Origine::Application).unwrap();
+        banc.poser(vec![note("l", "libre, modifiée")]);
+        let (_, rapport) = appliquer_avec(&banc, 3, CORPS_MAX);
+        assert_eq!(
+            tout_lisible(banc.tel().items.values(), MDP),
+            5,
+            "le téléphone garde l'ancien état entier"
+        );
+        assert_eq!(textes(&banc.tel().items["l"]), ["libre, modifiée"]);
+        assert!(rapport.refuses["c"].contains("ensemble"), "{:?}", rapport.refuses);
+        assert!(rapport.registre_mis_a_jour, "l'accord de la note libre est noté");
+
+        // Assez de place : une seule requête.
+        let avant = banc.tel().appliques;
+        let (_, rapport) = appliquer_avec(&banc, 500, CORPS_MAX);
+        assert!(rapport.refuses.is_empty(), "{:?}", rapport.refuses);
+        assert_eq!(banc.tel().appliques, avant + 1);
+        let chiffres = tout_lisible(banc.tel().items.values(), NOUVEAU_MDP);
+        assert_eq!(chiffres, if retirer { 0 } else { 4 });
+        assert_eq!(banc.synchroniser().0.plan.compteurs(), Default::default());
+    }
+}
+
+/// Premier envoi d'un gros coffre : le téléphone n'a encore rien qui en dépende, il peut partir
+/// en plusieurs fois.
+#[test]
+fn coffre_neuf_envoye_en_plusieurs_fois() {
+    let banc = banc_avec_coffre();
+    *banc.tel() = Telephone::default();
+    banc.tel().appareil = Some("autre-telephone".into());
+    let (_, rapport) = appliquer_avec(&banc, 3, CORPS_MAX);
+    assert!(rapport.refuses.is_empty(), "{:?}", rapport.refuses);
+    assert_eq!(tout_lisible(banc.tel().items.values(), MDP), 5);
+}
+
+/// Mot de passe changé sur le téléphone, note ajoutée dans ce dossier sur le PC (et l'inverse) :
+/// le dossier attend, rien n'y devient illisible, et le reste se synchronise.
+#[test]
+fn coffre_change_des_deux_cotes_retenu_seul() {
+    for mdp_sur_le_telephone in [true, false] {
+        let banc = banc_avec_coffre();
+        // Le téléphone vu comme un second PC : ses éléments, avec les mêmes opérations.
+        let autre = Banc::nouveau();
+        autre.poser(banc.tel().items.values().cloned().collect());
+        let (verrou, ajout) = if mdp_sur_le_telephone {
+            (&autre, &banc)
+        } else {
+            (&banc, &autre)
+        };
+        verrou.ops().changer_mot_de_passe("c", MDP, NOUVEAU_MDP).unwrap();
+        ajout.ouvrir_coffre(MDP);
+        ajout
+            .ops()
+            .creer_note(Some("c"), "Ajoutée", 0, note("x", "ajout").blocks)
+            .unwrap();
+        banc.trousseau.tout_fermer();
+        autre.poser(vec![note("l", "libre, modifiée")]);
+        banc.tel().items = autre
+            .magasin
+            .lire()
+            .unwrap()
+            .iter()
+            .map(|i| (i.id.clone(), i.clone()))
+            .collect();
+
+        for _ in 0..2 {
+            let (_, rapport) = banc.synchroniser();
+            assert_eq!(textes(&banc.local("l")), ["libre, modifiée"]);
+            assert!(rapport.refuses["c"].starts_with(RETENU), "{:?}", rapport.refuses);
+            assert!(rapport.registre_mis_a_jour);
+            let (mdp_tel, mdp_pc) = if mdp_sur_le_telephone {
+                (NOUVEAU_MDP, MDP)
+            } else {
+                (MDP, NOUVEAU_MDP)
+            };
+            tout_lisible(banc.tel().items.values(), mdp_tel);
+            tout_lisible(banc.magasin.lire().unwrap().iter(), mdp_pc);
+        }
+
+        // L'issue annoncée : mot de passe retiré des deux côtés, puis synchronisation.
+        let (mdp_tel, mdp_pc) = if mdp_sur_le_telephone {
+            (NOUVEAU_MDP, MDP)
+        } else {
+            (MDP, NOUVEAU_MDP)
+        };
+        banc.retirer_protection(mdp_pc);
+        autre.retirer_protection(mdp_tel);
+        banc.tel().items = autre
+            .magasin
+            .lire()
+            .unwrap()
+            .iter()
+            .map(|i| (i.id.clone(), i.clone()))
+            .collect();
+        let (_, rapport) = banc.synchroniser();
+        assert!(rapport.refuses.is_empty(), "{:?}", rapport.refuses);
+        for items in [
+            banc.magasin.lire().unwrap().as_ref().clone(),
+            banc.tel().items.values().cloned().collect(),
+        ] {
+            assert!(
+                items
+                    .iter()
+                    .any(|i| i.title == "Ajoutée" && textes(i) == ["ajout"])
+            );
+        }
+    }
+}
+
+/// Dossier protégé renommé sur le téléphone, mot de passe changé sur le PC : ses notes ne partent
+/// pas sans lui.
+#[test]
+fn coffre_en_conflit_ses_notes_attendent() {
+    let banc = banc_avec_coffre();
+    banc.ops().changer_mot_de_passe("c", MDP, NOUVEAU_MDP).unwrap();
+    banc.tel().items.get_mut("c").unwrap().title = "Coffre renommé".into();
+    let (_, rapport) = banc.synchroniser();
+    assert_eq!(tout_lisible(banc.tel().items.values(), MDP), 5);
+    assert!(rapport.refuses["c"].starts_with(RETENU), "{:?}", rapport.refuses);
+}
+
+// ------------------------------------------------------------------ titres et refus isolés
+
+/// « Garder les deux » sur un titre déjà au maximum : la copie garde « (PC) » et reste dans la
+/// limite du téléphone, qui sinon la refuserait à chaque synchronisation.
+#[test]
+fn copie_d_une_note_au_titre_le_plus_long() {
+    let banc = Banc::nouveau();
+    // 200 unités UTF-16 en caractères de deux unités : la coupe ne doit pas en casser un.
+    let titre = "🎈".repeat(100);
+    let longue = |texte: &str| Item {
+        title: titre.clone(),
+        ..note("n1", texte)
+    };
+    banc.poser(vec![longue("commun")]);
+    banc.synchroniser();
+    banc.poser(vec![longue("version PC")]);
+    banc.tel().items.insert("n1".into(), longue("version téléphone"));
+    let (analyse, _) = banc.synchroniser();
+    let mut distant = DistantTelephone::new(&banc.client);
+    let rapport = resoudre_conflit(
+        &banc.magasin,
+        &banc.trousseau,
+        &analyse,
+        "n1",
+        Choix::GarderLesDeux,
+        &mut distant,
+        6,
+    )
+    .unwrap();
+    assert!(rapport.registre_mis_a_jour, "{:?}", rapport.refuses);
+    let base = banc.magasin.lire().unwrap();
+    let copie = base.iter().find(|i| i.id != "n1").unwrap();
+    assert!(copie.title.ends_with(" (PC)"), "{}", copie.title);
+    assert!(copie.title.encode_utf16().count() <= 200);
+}
+
+/// Un élément que le téléphone n'accepte pas (400 : c'est l'élément qui ne va pas, l'autre côté
+/// n'a pas changé) n'empêche pas de retenir l'accord des autres.
+#[test]
+fn refus_isole_n_empeche_pas_l_accord_des_autres() {
+    let banc = Banc::nouveau();
+    banc.poser(vec![
+        note("n1", "un"),
+        Item {
+            title: "t".repeat(201),
+            ..note("n2", "deux")
+        },
+    ]);
+    let (_, rapport) = banc.synchroniser();
+    assert_eq!(rapport.refuses["n2"], "Titre invalide");
+    assert!(rapport.registre_mis_a_jour);
+    let registre = lire_registre(&banc.magasin, &banc.source).unwrap();
+    assert!(registre.elements.contains_key("n1") && !registre.elements.contains_key("n2"));
+}
+
+// ------------------------------------------------------------------ suppressions reçues
+
+fn dossier_invente(id: &str) -> Item {
+    Item {
+        id: id.into(),
+        genre: ItemType::Folder,
+        title: format!("Dossier {id}"),
+        ..Item::default()
+    }
+}
+
+/// Note supprimée sur le téléphone et modifiée sur le PC pendant le téléchargement d'une image :
+/// elle reste, avec ce qui vient d'être tapé ; le conflit vient à l'analyse suivante.
+#[test]
+fn note_modifiee_pendant_la_synchro_pas_supprimee() {
+    let banc = Banc::nouveau();
+    let mut items: Vec<Item> = (0..20).map(|n| note(&format!("n{n}"), "texte")).collect();
+    items.push(dossier_invente("d"));
+    items[2].parent_id = Some("d".into());
+    banc.poser(items);
+    banc.synchroniser();
+    {
+        let mut tel = banc.tel();
+        for id in ["n1", "n2", "d"] {
+            tel.items.remove(id);
+        }
+        tel.images.insert("img-1".into(), "A".repeat(64));
+        let avec_image = Item {
+            image_ids: vec!["img-1".into()],
+            ..note("n0", "avec une photo")
+        };
+        tel.items.insert("n0".into(), avec_image);
+        let donnees = banc.magasin.emplacement().racine().to_path_buf();
+        tel.pendant_image = Some(Box::new(move || {
+            let (magasin, _) = Magasin::ouvrir(Emplacement::dans(&donnees)).unwrap();
+            magasin
+                .modifier(|base| {
+                    for item in base.iter_mut().filter(|i| ["n1", "n2"].contains(&i.id.as_str())) {
+                        item.blocks[0].text = "tapé à l'instant".into();
+                    }
+                    Ok::<_, ErreurMagasin>(())
+                })
+                .unwrap();
+        }));
+    }
+    let (_, rapport) = banc.synchroniser();
+    for id in ["n1", "n2"] {
+        assert!(
+            banc.ids().contains(&id.to_owned()),
+            "{id} supprimée : {:?}",
+            banc.ids()
+        );
+        assert_eq!(textes(&banc.local(id)), ["tapé à l'instant"]);
+        assert!(rapport.modifies_depuis_analyse.contains(id), "{rapport:?}");
+    }
+    assert!(banc.ids().contains(&"d".to_owned()), "le dossier de n2 reste");
+    let (analyse, _) = banc.synchroniser();
+    assert!(matches!(analyse.plan.action("n1"), Action::Conflit(_)));
+}
+
+/// « Garder l'autre côté » sur un dossier supprimé là-bas : il n'emporte pas la note qu'on y a
+/// gardée ou qui attend encore un choix.
+#[test]
+fn dossier_supprime_la_bas_n_emporte_pas_une_note_en_conflit() {
+    let banc = Banc::nouveau();
+    let dedans = |texte: &str| Item {
+        parent_id: Some("d".into()),
+        ..note("n1", texte)
+    };
+    banc.poser(vec![dossier_invente("d"), dedans("commun"), note("n2", "autre")]);
+    banc.synchroniser();
+    banc.tel().items.retain(|id, _| id == "n2");
+    let renomme = Item {
+        title: "Renommé".into(),
+        ..dossier_invente("d")
+    };
+    banc.poser(vec![renomme, dedans("modifiée sur le PC")]);
+    let (analyse, _) = banc.synchroniser();
+    let mut distant = DistantTelephone::new(&banc.client);
+    let mut trancher = |id: &str| {
+        resoudre_conflit(
+            &banc.magasin,
+            &banc.trousseau,
+            &analyse,
+            id,
+            Choix::GarderDistant,
+            &mut distant,
+            6,
+        )
+        .unwrap()
+    };
+    let rapport = trancher("d");
+    assert_eq!(textes(&banc.local("n1")), ["modifiée sur le PC"]);
+    assert!(banc.ids().contains(&"d".to_owned()));
+    assert!(rapport.refuses["d"].contains("contient"), "{:?}", rapport.refuses);
+    assert!(!rapport.registre_mis_a_jour);
+    // La note supprimée à son tour, le dossier peut partir.
+    assert!(trancher("n1").refuses.is_empty());
+    assert!(trancher("d").refuses.is_empty());
+    assert_eq!(banc.ids(), ["n2"]);
+}
+
+/// Note protégée sur le téléphone après que l'IA l'a lue ou écrite en clair sur le PC : son
+/// ancien texte ne reste pas lisible à côté.
+#[test]
+fn note_protegee_ailleurs_ne_laisse_pas_de_texte_en_clair() {
+    let banc = Banc::nouveau();
+    banc.poser(vec![
+        dossier_invente("c"),
+        Item {
+            parent_id: Some("c".into()),
+            ..note("n1", "secret inventé")
+        },
+    ]);
+    banc.synchroniser();
+    let autre = Banc::nouveau();
+    autre.poser(banc.tel().items.values().cloned().collect());
+    autre.ops().proteger("c", MDP, false).unwrap();
+    banc.tel().items = autre
+        .magasin
+        .lire()
+        .unwrap()
+        .iter()
+        .map(|i| (i.id.clone(), i.clone()))
+        .collect();
+    banc.synchroniser();
+    assert!(banc.local("n1").encrypted.is_some());
+    let mut restes = Vec::new();
+    let mut dossiers = vec![banc.magasin.emplacement().racine().to_path_buf()];
+    while let Some(dossier) = dossiers.pop() {
+        for entree in fs::read_dir(dossier).unwrap().flatten() {
+            if entree.path().is_dir() {
+                dossiers.push(entree.path());
+            } else if String::from_utf8_lossy(&fs::read(entree.path()).unwrap()).contains("secret inventé") {
+                restes.push(entree.file_name());
+            }
+        }
+    }
+    assert!(restes.is_empty(), "{restes:?}");
 }

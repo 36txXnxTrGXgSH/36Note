@@ -199,13 +199,15 @@ impl Operations<'_> {
             .ok_or_else(|| ErreurCorbeille::Introuvable { id: id.to_owned() })
     }
 
-    /// [`Self::supprimer`], seulement si `condition` accepte l'élément tel qu'il est au moment
-    /// de la transaction (`Ok(None)` sinon, rien n'est changé). Sert à l'annulation (FR-014).
-    pub(crate) fn supprimer_si(
+    /// [`Self::supprimer`], seulement si `condition` accepte ce qui partirait — l'élément
+    /// d'abord, puis ses descendants — tel que c'est au moment de la transaction (`Ok(None)`
+    /// sinon, rien n'est changé). Sert à l'annulation (FR-014) et aux suppressions reçues d'une
+    /// synchronisation.
+    pub fn supprimer_si(
         &self,
         id: &str,
         origine: Origine,
-        condition: &dyn Fn(&Item) -> bool,
+        condition: &dyn Fn(&[&Item]) -> bool,
     ) -> Result<Option<Suppression>, ErreurCorbeille> {
         let suppression = |id_entree: Option<String>, avertissement| {
             id_entree.map(|id_entree| Suppression {
@@ -237,7 +239,7 @@ impl Operations<'_> {
         &self,
         id: &str,
         origine: Origine,
-        condition: &dyn Fn(&Item) -> bool,
+        condition: &dyn Fn(&[&Item]) -> bool,
     ) -> Result<Option<String>, ErreurCorbeille> {
         let emplacement = self.magasin.emplacement();
         let entree = self.magasin.modifier(|base| {
@@ -245,14 +247,15 @@ impl Operations<'_> {
                 .iter()
                 .find(|i| i.id == id)
                 .ok_or_else(|| ErreurCorbeille::Introuvable { id: id.to_owned() })?;
-            if !condition(item) {
+            let mut concernes: Vec<&Item> = vec![item];
+            concernes.extend(descendants_dans(base, id));
+            if !condition(&concernes) {
                 return Ok(None);
             }
             if origine == Origine::Ia && self.trousseau.est_verrouille(item) {
                 return Err(ErreurCorbeille::Verrouille);
             }
-            let mut partants: HashSet<String> = HashSet::from([id.to_owned()]);
-            partants.extend(descendants_dans(base, id).into_iter().map(|d| d.id.clone()));
+            let partants: HashSet<String> = concernes.iter().map(|i| i.id.clone()).collect();
             // D-031 : le verrou du coffre qui contient l'élément, pour vérifier à la restauration
             // que c'est toujours le même.
             let verrou_porteur = item
@@ -336,6 +339,7 @@ impl Operations<'_> {
         };
         // Tout se décide sous le verrou des notes : deux restaurations simultanées (deux
         // processus) ne peuvent pas lire toutes deux l'entrée comme « à faire ».
+        let mut chiffres = false;
         let restaures = self.magasin.modifier(|base| {
             if !condition(base) {
                 return Ok(None);
@@ -347,9 +351,12 @@ impl Operations<'_> {
                 .find(|e| e.id_entree == id_entree)
                 .ok_or_else(introuvable)?;
             if let Some(ids) = &entree.restauration
-                && base.iter().any(|i| ids.contains(&i.id))
+                && !ids.is_empty()
+                && ids.iter().all(|id| base.iter().any(|i| &i.id == id))
             {
-                // Déjà restaurée, l'entrée n'a pas encore été retirée.
+                // Déjà restaurée, l'entrée n'a pas encore été retirée. Une partie seulement (une
+                // note revenue seule par la synchronisation) : tout est restauré, avec de nouveaux
+                // ids, au pire un doublon.
                 return Ok(Some(ids.clone()));
             }
             let items = items_a_restaurer(base, entree)?;
@@ -358,7 +365,9 @@ impl Operations<'_> {
             let releve = Releve::de(base);
             let avant = self.magasin.suite_installee().then(|| base.clone());
             base.extend(items);
-            coffres::faire_respecter(&releve, base, &ids, self.trousseau)?;
+            chiffres = !coffres::faire_respecter(&releve, base, &ids, self.trousseau)?
+                .chiffres
+                .is_empty();
             // D-041 / FR-116 : la ligne du journal (annulation d'une suppression) avant tout
             // autre fichier ; si elle ne peut pas s'écrire, rien n'est écrit.
             if let Some(avant) = &avant {
@@ -384,6 +393,10 @@ impl Operations<'_> {
             corbeille.entrees.retain(|e| e.id_entree != id_entree);
             Ok::<_, ErreurCorbeille>(())
         })?;
+        if chiffres {
+            // Revenue en clair dans un coffre, donc chiffrée au passage.
+            crate::traces::effacer_ou_signaler(self.magasin);
+        }
         Ok(Some(restaures))
     }
 
@@ -407,8 +420,13 @@ impl Operations<'_> {
     /// [`Self::purger_corbeille`] avec la durée de `config.json` (`corbeilleJours`, 30 par
     /// défaut) : à appeler au lancement de l'application.
     pub fn purger_corbeille_selon_config(&self, maintenant: i64) -> Result<usize, ErreurCorbeille> {
-        let jours = self.magasin.lire_fichier::<Config>()?.valeur.corbeille_jours;
-        self.purger_corbeille(maintenant, jours)
+        let lu = self.magasin.lire_fichier::<Config>()?;
+        // Réglages illisibles : la durée choisie est inconnue. Rien n'est effacé pour de bon sur une
+        // supposition ; une fois le fichier réécrit, la plus longue s'applique (`si_illisible`).
+        if lu.avertissement.is_some() {
+            return Ok(0);
+        }
+        self.purger_corbeille(maintenant, lu.valeur.corbeille_jours)
     }
 
     fn vider_si(
@@ -419,31 +437,40 @@ impl Operations<'_> {
         let emplacement = self.magasin.emplacement();
         // Sous le verrou commun : les entrées retirées et les images encore citées (entrées
         // gardées et notes vivantes, lues sans passer par le magasin, dont le verrou est tenu).
-        let ((retirees, orphelines), _) = self.magasin.modifier_fichier(|corbeille: &mut Corbeille| {
-            let (retirees, gardees): (Vec<Entree>, Vec<Entree>) = std::mem::take(&mut corbeille.entrees)
-                .into_iter()
-                .partition(|e| condition(e));
-            corbeille.entrees = gardees;
-            if let Some(id) = exigee
-                && retirees.is_empty()
-            {
-                return Err(ErreurCorbeille::EntreeIntrouvable { id: id.to_owned() });
-            }
-            let mut servies = images_de_la_corbeille(corbeille);
-            if !retirees.is_empty() {
-                let vivantes = charger(emplacement)?.items;
-                servies.extend(vivantes.iter().flat_map(|i| i.image_ids.iter().cloned()));
-            }
-            let orphelines: HashSet<String> = retirees
-                .iter()
-                .flat_map(Entree::images)
-                .filter(|id| !servies.contains(*id))
-                .cloned()
-                .collect();
-            Ok((retirees.len(), orphelines))
-        })?;
+        let ((retirees, orphelines, disparus), _) =
+            self.magasin.modifier_fichier(|corbeille: &mut Corbeille| {
+                let (retirees, gardees): (Vec<Entree>, Vec<Entree>) = std::mem::take(&mut corbeille.entrees)
+                    .into_iter()
+                    .partition(|e| condition(e));
+                corbeille.entrees = gardees;
+                if let Some(id) = exigee
+                    && retirees.is_empty()
+                {
+                    return Err(ErreurCorbeille::EntreeIntrouvable { id: id.to_owned() });
+                }
+                let mut servies = images_de_la_corbeille(corbeille);
+                // Éléments partis pour de bon : ni vivants, ni dans une entrée gardée.
+                let mut disparus: HashSet<String> = HashSet::new();
+                if !retirees.is_empty() {
+                    let vivantes = charger(emplacement)?.items;
+                    servies.extend(vivantes.iter().flat_map(|i| i.image_ids.iter().cloned()));
+                    disparus.extend(retirees.iter().flat_map(|e| &e.items).map(|i| i.id.clone()));
+                    let gardes = corbeille.entrees.iter().flat_map(|e| &e.items);
+                    for item in vivantes.iter().chain(gardes) {
+                        disparus.remove(&item.id);
+                    }
+                }
+                let orphelines: HashSet<String> = retirees
+                    .iter()
+                    .flat_map(Entree::images)
+                    .filter(|id| !servies.contains(*id))
+                    .cloned()
+                    .collect();
+                Ok((retirees.len(), orphelines, disparus))
+            })?;
         // Après l'écriture de la corbeille : plus rien ne peut citer ces images.
         images::effacer(emplacement.racine(), &orphelines);
+        crate::traces::oublier_supprimes(self.magasin, &disparus);
         Ok(retirees)
     }
 
@@ -537,6 +564,14 @@ fn items_a_restaurer(base: &[Item], entree: &Entree) -> Result<Vec<Item>, Erreur
     };
     if let Some(item) = items.iter_mut().find(|i| i.id == racine) {
         item.parent_id = parent.map(str::to_owned);
+    }
+    // Une échéance déjà passée le ferait effacer pour de bon à la purge suivante, dans la minute :
+    // il revient permanent.
+    let maintenant = maintenant_ms();
+    for item in &mut items {
+        if item.expires_at.is_some_and(|echeance| echeance <= maintenant) {
+            item.expires_at = None;
+        }
     }
     Ok(items)
 }

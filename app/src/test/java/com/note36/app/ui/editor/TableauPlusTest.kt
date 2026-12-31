@@ -21,7 +21,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.doubleClick
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import com.note36.app.data.TableData
 import java.io.File
@@ -115,6 +119,19 @@ class TableauPlusTest {
         val table = afficher()
         compose.onNodeWithContentDescription("Insérer une ligne avant la ligne 1").performClick()
         assertEquals(3, table().rowCount)
+    }
+
+    @Test
+    fun `une ligne ajoutee se choisit par double appui comme les autres`() {
+        afficher()
+        compose.onNodeWithText("Alice").performTouchInput { click() } // le tableau est touché une première fois
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Insérer une ligne avant la ligne 3").performClick()
+        compose.onNodeWithContentDescription("Insérer une ligne avant la ligne 3").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Bob").performTouchInput { doubleClick() } // désormais ligne 5
+        compose.waitForIdle()
+        compose.onNodeWithText("Copier").assertExists()
     }
 
     @Test

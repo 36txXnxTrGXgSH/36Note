@@ -216,6 +216,9 @@ impl MemoireVueComplete {
     }
 }
 
+/// La plus longue durée de conservation proposée dans les réglages.
+pub const CORBEILLE_JOURS_MAX: u32 = 90;
+
 impl Default for Config {
     fn default() -> Self {
         Self {
@@ -242,4 +245,13 @@ impl FichierJson for Config {
     }
 
     const CHANGEMENT: Changement = Changement::Config;
+
+    /// La durée choisie pour la corbeille est inconnue : la plus longue, pour ne jamais effacer pour
+    /// de bon plus tôt que voulu. Les réglages l'affichent, et l'utilisateur peut la raccourcir.
+    fn si_illisible() -> Self {
+        Self {
+            corbeille_jours: CORBEILLE_JOURS_MAX,
+            ..Self::default()
+        }
+    }
 }

@@ -31,6 +31,7 @@ mod mesures;
 mod mise_en_forme;
 mod page;
 pub(crate) mod polices;
+mod rechargement;
 mod recherche;
 mod rendu;
 pub mod ruban;
@@ -43,6 +44,7 @@ use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use egui::output::IMEOutput;
 use egui::text::CCursor;
@@ -87,8 +89,13 @@ const CADRE_ECHEC: Vec2 = vec2(200.0, 40.0);
 /// Une opération du menu contextuel sur un tableau (FR-036).
 type OperationTableau = Box<dyn FnOnce(&mut note36_core::modele::TableData)>;
 
-/// Durée du message des bornes d'un tableau, en secondes.
+/// Durée d'un avis (geste refusé), en secondes.
 const DUREE_AVIS: f64 = 4.0;
+/// Couper refusé en note rapide : la sélection prend un tableau, ou une image avec du texte.
+const COUPER_REFUSE: &str = "Rien n’est coupé\u{a0}: le tableau ou l’image serait perdu au collage.";
+/// Couper en vue complète une sélection qui ne se recollerait pas telle quelle.
+const COPIE_SANS_COUPER: &str =
+    "Copié, mais rien n’est retiré\u{a0}: le tableau ou l’image serait perdu au collage.";
 /// Côté maximal d'une image copiée dans le presse-papiers.
 const COTE_COPIE: usize = 4096;
 
@@ -261,12 +268,18 @@ pub struct Redaction {
     mesures_cellule: tableau::MesuresCellule,
     /// Cellule en cours de saisie.
     cellule: Option<tableau::CelluleEnCours>,
+    /// Numéro de cette zone, unique dans le programme : il distingue les champs de cellule de
+    /// deux notes (voir [`Redaction::id_cellule`]).
+    instance: u64,
+    /// Champ de cellule dont egui garde l'état (curseur, annulation), et son contexte.
+    champ_cellule: Option<(Context, Id)>,
     /// Appui commencé sur une cellule (le glisser qui suit ne sélectionne pas le texte).
     appui_tableau: bool,
     /// Cellule du menu contextuel (ligne, rangée, colonne).
     menu_tableau: Option<(usize, usize, usize)>,
-    /// Instant où une borne de tableau a été atteinte (message affiché quelques secondes).
-    avis_tableau: Option<f64>,
+    /// Geste refusé (borne d'un tableau, collage impossible, Couper) : instant et raison, affichée
+    /// quelques secondes.
+    avis: Option<(f64, &'static str)>,
     /// Vue complète (FR-061) : cellules choisies, glisser commencé sur une cellule (ligne,
     /// rangée, colonne), dernier tri (ligne, colonne, croissant), défilement horizontal des
     /// tableaux larges et largeur visible de la page.
@@ -324,11 +337,26 @@ fn id_historique(id_note: &str) -> Id {
     Id::new(("36note-historique", id_note))
 }
 
+/// L'historique d'une note fermée est-il gardé dans le contexte egui ?
+#[cfg(test)]
+pub fn historique_garde(ctx: &Context, id_note: &str) -> bool {
+    ctx.data(|d| d.get_temp::<Option<Arc<note36_core::historique::Historique>>>(id_historique(id_note)))
+        .flatten()
+        .is_some()
+}
+
+/// Numéro de la prochaine zone de rédaction ([`Redaction::instance`]).
+static INSTANCES: AtomicU64 = AtomicU64::new(0);
+
 impl Drop for Redaction {
     /// Onglet fermé (ou contenu remplacé) : l'historique reste dans le contexte egui pour la
-    /// session ; il ne sera repris que si la note rouverte a le même texte.
+    /// session ; il ne sera repris que si la note rouverte a le même texte. Celui d'une note
+    /// protégée part avec elle : son texte ne reste pas en mémoire une fois le coffre refermé.
     fn drop(&mut self) {
-        if let Some((ctx, id)) = self.note_affichee.take() {
+        self.oublier_champ_cellule();
+        if let Some((ctx, id)) = self.note_affichee.take()
+            && !self.note_protegee()
+        {
             let historique = Arc::new(self.edition.prendre_historique());
             ctx.data_mut(|d| d.insert_temp(id_historique(&id), Some(historique)));
         }
@@ -440,9 +468,11 @@ impl Redaction {
                 interligne: 15.0,
             },
             cellule: None,
+            instance: INSTANCES.fetch_add(1, Ordering::Relaxed),
+            champ_cellule: None,
             appui_tableau: false,
             menu_tableau: None,
-            avis_tableau: None,
+            avis: None,
             cellules: None,
             glisse: None,
             tri: None,
@@ -826,8 +856,34 @@ impl Redaction {
         (point.x >= x_texte + largeur && (haut..=haut + grille.hauteur()).contains(&point.y)).then_some(n)
     }
 
+    /// Identifiant egui du champ de saisie d'une cellule. egui range sous cet identifiant le
+    /// curseur du champ et ses étapes d'annulation, texte compris : deux notes dont les tableaux
+    /// sont à la même place ne doivent jamais partager le même.
+    fn id_cellule(&self, cel: &tableau::CelluleEnCours) -> Id {
+        let bloc = self.edition.doc.ligne(cel.ligne).map(|v| v.bloc.id.as_str());
+        Id::new(("36note-cellule", self.instance, bloc, cel.l, cel.c))
+    }
+
+    /// Retire d'egui l'état du dernier champ de cellule : son texte ne survit pas à la saisie, et
+    /// la cellule rouverte plus tard l'est avec le curseur à la fin, sans annulation périmée.
+    fn oublier_champ_cellule(&mut self) {
+        if let Some((ctx, id)) = self.champ_cellule.take() {
+            ctx.data_mut(|d| d.remove::<egui::text_edit::TextEditState>(id));
+        }
+    }
+
+    /// Suit le champ de la cellule en saisie : il change ou se ferme, l'ancien est oublié.
+    fn suivre_champ_cellule(&mut self, ctx: &Context) {
+        let id = self.cellule.as_ref().map(|c| self.id_cellule(c));
+        if self.champ_cellule.as_ref().map(|(_, i)| *i) != id {
+            self.oublier_champ_cellule();
+            self.champ_cellule = id.map(|i| (ctx.clone(), i));
+        }
+    }
+
     /// Ouvre la saisie de la cellule (`l`, `c`) du tableau de la ligne `n`.
     fn ouvrir_cellule(&mut self, n: usize, l: usize, c: usize) {
+        self.oublier_champ_cellule();
         self.cellule = Some(tableau::CelluleEnCours {
             ligne: n,
             l,
@@ -1069,7 +1125,7 @@ impl Redaction {
         self.focus_zone = a_le_focus;
         // Menu clic droit ouvert (FR-137) : la frappe ne va pas au texte.
         let menu_ouvert = menu_contextuel::ouvert(ui.ctx(), id);
-        if a_le_focus && !lien_ferme && !menu_ouvert {
+        if (a_le_focus || self.cellule_attend_le_clavier(ui)) && !lien_ferme && !menu_ouvert {
             ui.memory_mut(|m| {
                 m.set_focus_lock_filter(
                     id,
@@ -1407,8 +1463,17 @@ impl Redaction {
                             .unwrap_or_default();
                         self.edition.inserer(&par);
                         self.edition.enregistrer(ms, false);
+                        // La suivante peut commencer juste après le texte remplacé.
+                        let ici = self.edition.curseur;
+                        let (trouvees, _) = self.occurrences();
+                        let suivante = trouvees.iter().find(|(a, _)| *a >= ici);
+                        if let Some(&(a, b)) = suivante.or(trouvees.first()) {
+                            self.edition.selectionner_plage(a, b);
+                        }
+                        self.x_voulu = None;
+                    } else {
+                        self.aller_occurrence(true);
                     }
-                    self.aller_occurrence(true);
                 }
                 recherche::Demande::ToutRemplacer => {
                     if let Some(r) = self.recherche.clone() {
@@ -1551,7 +1616,7 @@ impl Redaction {
         }
         self.edition.retirer_atomiques_de_selection();
         match geste {
-            Event::Text(texte) | Event::Paste(texte) => self.edition.inserer(texte),
+            Event::Text(texte) => self.edition.inserer(texte),
             Event::Ime(ImeEvent::Commit(texte)) => {
                 self.preedition.clear();
                 self.edition.inserer(texte);
@@ -1650,6 +1715,7 @@ impl Redaction {
         let x_texte = cadre.marge + INTERIEUR_GAUCHE;
 
         self.souris_tableaux(ui, &reponse, &plan, origine, x_texte);
+        self.suivre_champ_cellule(ui.ctx());
         if self.appui_tableau {
             liens::poser_survol(ui.ctx(), cadre.id, None);
         } else {
@@ -1899,6 +1965,12 @@ impl Redaction {
             });
         }
         let vu = (curseur, self.edition.generation);
+        self.montrer_cellule(ui, &plan, origine, x_texte, visible);
+        // Saisie dans un tableau : le modifier ne ramène pas la vue au curseur du texte, resté
+        // ailleurs ; seul un déplacement de ce curseur (recherche) le fait.
+        if self.cellule.is_some() || self.cellules.is_some() {
+            self.curseur_vu = self.curseur_vu.map(|(p, _)| (p, self.edition.generation));
+        }
         if self.curseur_vu != Some(vu) {
             // Le curseur ne doit pas finir sous la marge fixe quand le texte défile en largeur.
             let cible = Rect::from_min_max(
@@ -1976,7 +2048,7 @@ impl Redaction {
         };
         let portions = table.portions_a(cel.l, cel.c).to_vec();
         let entete = table.header_row && cel.l == 0;
-        let id = Id::new(("36note-cellule", cel.ligne, cel.l, cel.c));
+        let id = self.id_cellule(&cel);
         let mut suite = None;
         // Échap : egui retire le focus du champ avant qu'on le voie ; la saisie déjà ouverte
         // en sort quand même sous le tableau.
@@ -2060,6 +2132,20 @@ impl Redaction {
                 }
             });
         }
+        // Un texte de plusieurs lignes collé dans la cellule y entre sur une seule. Seul le texte
+        // collé est touché : la cellule peut déjà porter des retours à la ligne (Excel, téléphone),
+        // qui font partie de la note et restent.
+        if ui.memory(|m| m.has_focus(id)) {
+            ui.input_mut(|i| {
+                for e in &mut i.events {
+                    if let Event::Paste(t) = e
+                        && t.contains(['\r', '\n'])
+                    {
+                        *t = t.replace(['\r', '\n'], " ");
+                    }
+                }
+            });
+        }
         let rect = grille
             .bande_texte(cel.l, cel.c)
             .translate(coin.to_vec2())
@@ -2116,12 +2202,6 @@ impl Redaction {
             self.cellule = None;
             return;
         }
-        // Le champ multiligne garderait les sauts de ligne d'un texte collé : une cellule n'en a
-        // pas (le champ d'une ligne d'avant FR-122 les changeait en espaces ; un caractère pour
-        // un caractère, le curseur reste valable).
-        if texte.contains(['\r', '\n']) {
-            texte = texte.replace(['\r', '\n'], " ");
-        }
         let ms = Self::millisecondes(ui);
         if texte != stocke {
             let (l, c) = (cel.l, cel.c);
@@ -2131,9 +2211,18 @@ impl Redaction {
         }
         match suite {
             None => self.cellule = Some(cel),
-            Some(tableau::Suite::Cellule { l, c, ajouter }) => {
+            Some(suite) => self.quitter_cellule(ui, cel, suite),
+        }
+    }
+
+    /// Va où mène une touche de navigation tapée dans la cellule `cel`.
+    fn quitter_cellule(&mut self, ui: &Ui, mut cel: tableau::CelluleEnCours, suite: tableau::Suite) {
+        let ms = Self::millisecondes(ui);
+        let nb_l = self.edition.tableau(cel.ligne).map_or(0, |t| t.nb_lignes());
+        match suite {
+            tableau::Suite::Cellule { l, c, ajouter } => {
                 if ajouter && nb_l >= tableau::LIGNES_MAX {
-                    self.avis_tableau = Some(ui.input(|i| i.time));
+                    self.avis = Some((ui.input(|i| i.time), tableau::AVIS_BORNES));
                 } else {
                     if ajouter {
                         self.edition.modifier_tableau(cel.ligne, |t| t.inserer_ligne(l));
@@ -2145,13 +2234,13 @@ impl Redaction {
                 cel.focus = true;
                 self.cellule = Some(cel);
             }
-            Some(tableau::Suite::Droite) => {
+            tableau::Suite::Droite => {
                 self.cellule = None;
                 self.apres_tableau = Some(cel.ligne);
                 self.focus_demande = true;
                 self.derniere_action = ui.input(|i| i.time);
             }
-            Some(sortie) => {
+            sortie => {
                 let n = cel.ligne;
                 self.cellule = None;
                 if sortie == tableau::Suite::Dessous
@@ -2173,6 +2262,131 @@ impl Redaction {
                 self.focus_demande = true;
                 self.derniere_action = ui.input(|i| i.time);
             }
+        }
+    }
+
+    /// Une cellule est ouverte, mais son champ n'a pas encore le clavier : il le prend en se
+    /// dessinant, à la fin de l'image. Ce qui est tapé ou collé d'ici là est pour elle, à la fin de
+    /// son texte et avec les touches de son champ ; le reste (Suppr, Ctrl+D, F5…) est ignoré. Rien
+    /// ne va au texte de la note. `None` : pas de telle cellule, ou événement sans saisie.
+    fn taper_avant_le_champ(&mut self, ui: &Ui, evenement: &Event) -> Option<bool> {
+        let cel = self.cellule.clone().filter(|c| c.focus)?;
+        let (n, l, c) = (cel.ligne, cel.l, cel.c);
+        let Some((mut texte, nb_l, nb_c)) = self
+            .edition
+            .tableau(n)
+            .and_then(|t| Some((t.rows.get(l)?.get(c)?.clone(), t.nb_lignes(), t.nb_colonnes())))
+        else {
+            // Tableau ou cellule disparus : plus de saisie.
+            self.cellule = None;
+            return None;
+        };
+        match evenement {
+            Event::Text(t) | Event::Ime(ImeEvent::Commit(t)) if !t.chars().any(char::is_control) => {
+                self.preedition.clear();
+                texte.push_str(t);
+            }
+            Event::Paste(t) => {
+                self.coller_brut = false;
+                if self.page.is_some() && (t.contains('\t') || tableau_page::copie_avec_images(t)) {
+                    if self.coller_copie_avec_images(ui, n, l, c, t) {
+                        self.cellule = None;
+                    } else {
+                        self.coller_dans_tableau(ui, n, l, c, t);
+                    }
+                    return Some(true);
+                }
+                texte.push_str(&t.replace(['\r', '\n'], " "));
+            }
+            Event::Key {
+                key,
+                pressed: true,
+                modifiers: m,
+                ..
+            } => {
+                let fleche = matches!(key, Key::ArrowUp | Key::ArrowDown);
+                match key {
+                    // Pendant une composition IME, les touches appartiennent à l'IME.
+                    _ if !self.preedition.is_empty() => return Some(false),
+                    _ if m.command || m.alt || (m.shift && fleche) => return Some(false),
+                    Key::Backspace => {
+                        texte.pop();
+                    }
+                    Key::Tab | Key::Enter | Key::ArrowUp | Key::ArrowDown | Key::Escape => {
+                        self.quitter_cellule(ui, cel, tableau::suivante(l, c, nb_l, nb_c, *key, m.shift));
+                        return Some(true);
+                    }
+                    _ => return Some(false),
+                }
+            }
+            Event::Ime(_) => {
+                // La composition continue dans le champ : rien au curseur du texte.
+                self.preedition.clear();
+                return Some(false);
+            }
+            Event::Text(_) | Event::Copy | Event::Cut => return Some(false),
+            _ => return None,
+        }
+        Some(
+            self.edition
+                .modifier_tableau(n, |t| t.definir_cellule(l, c, &texte)),
+        )
+    }
+
+    /// La cellule ouverte attend-elle le clavier alors que la zone ne l'a pas ? Tab ou Entrée
+    /// viennent de l'ouvrir (le clavier est encore au champ de la précédente), ou la page a défilé
+    /// loin d'elle : son champ, qui n'était plus dessiné, a perdu le clavier, et la frappe l'y
+    /// ramène.
+    fn cellule_attend_le_clavier(&mut self, ui: &Ui) -> bool {
+        let Some(cel) = &self.cellule else {
+            return false;
+        };
+        let id = self.id_cellule(cel);
+        let precedent = self.champ_cellule.as_ref().map(|(_, i)| *i);
+        let (libre, a_un_autre) = ui.memory(|m| {
+            let clavier = m.focused();
+            (
+                clavier.is_none() && m.allows_interaction(ui.layer_id()),
+                clavier.is_some() && clavier == precedent && clavier != Some(id),
+            )
+        });
+        if cel.focus {
+            return libre || a_un_autre;
+        }
+        let (premiere, derniere) = self.lignes_affichees;
+        let hors_de_l_ecran = !(premiere..=derniere).contains(&cel.ligne);
+        let tape = |e: &Event| match e {
+            Event::Key { pressed: false, .. } => false,
+            e => matches!(e, Event::Paste(_)) || est_une_frappe(e),
+        };
+        if !(libre && hors_de_l_ecran && ui.input(|i| i.events.iter().any(tape))) {
+            return false;
+        }
+        // La saisie reprend à la fin du texte.
+        self.oublier_champ_cellule();
+        if let Some(cel) = &mut self.cellule {
+            cel.focus = true;
+        }
+        true
+    }
+
+    /// Ramène à l'écran la cellule ouverte : hors de la vue, son champ ne serait pas dessiné et
+    /// n'aurait jamais le clavier.
+    fn montrer_cellule(&self, ui: &Ui, plan: &Plan, origine: Pos2, x_texte: f32, visible: Rect) {
+        let Some(cel) = self.cellule.as_ref().filter(|c| c.focus) else {
+            return;
+        };
+        let Some(grille) = self.grilles.get(&cel.ligne) else {
+            return;
+        };
+        let coin = origine
+            + vec2(
+                x_texte - self.decalage_x(cel.ligne, grille),
+                plan.haut(cel.ligne) + self.decalage_grille(grille),
+            );
+        let rect = grille.cellule(cel.l, cel.c).translate(coin.to_vec2());
+        if !visible.y_range().intersects(rect.y_range()) {
+            ui.scroll_to_rect(rect, None);
         }
     }
 
@@ -2350,21 +2564,16 @@ impl Redaction {
 
     /// Message des bornes d'un tableau, quelques secondes en bas de la zone.
     fn peindre_avis(&mut self, ui: &Ui, peintre: &egui::Painter, visible: Rect, theme: &Theme) {
-        let Some(depuis) = self.avis_tableau else {
+        let Some((depuis, raison)) = self.avis else {
             return;
         };
         let maintenant = ui.input(|i| i.time);
         if maintenant - depuis > DUREE_AVIS {
-            self.avis_tableau = None;
+            self.avis = None;
             return;
         }
-        let galley = ui.fonts(|f| {
-            f.layout_no_wrap(
-                tableau::AVIS_BORNES.to_owned(),
-                FontId::proportional(12.0),
-                theme.texte,
-            )
-        });
+        let galley =
+            ui.fonts(|f| f.layout_no_wrap(raison.to_owned(), FontId::proportional(12.0), theme.texte));
         let coin = visible.right_bottom() - galley.size() - vec2(12.0, 10.0);
         let fond = Rect::from_min_size(coin, galley.size()).expand2(vec2(8.0, 4.0));
         peintre.rect_filled(fond, 4.0, theme.fond_panneau);
@@ -2757,10 +2966,30 @@ impl Redaction {
         if copie.texte.is_empty() {
             return;
         }
-        let html = self.html_de_la_selection(theme);
-        if !html.is_some_and(|h| html::ecrire_presse_papiers(&h, &copie.texte)) {
+        let html = self
+            .html_de_la_selection(theme)
+            .filter(|h| html::ecrire_presse_papiers(h, &copie.texte));
+        let Some(html) = html else {
             ctx.copy_text(copie.texte);
+            return;
+        };
+        // Ni ce texte ni ce HTML ne redonnent un tableau à l'identique : il est aussi gardé ici.
+        if let Some(t) = self.tableau_recollable() {
+            tableau_page::garder_tableau(html, &copie.texte, t.clone());
         }
+    }
+
+    /// Le tableau que prend la sélection s'il l'est seul et se recolle tel quel dans une page : sans
+    /// images dans ses cellules (deux tableaux citeraient le même fichier).
+    fn tableau_recollable(&self) -> Option<&note36_core::modele::TableData> {
+        self.page.as_ref()?;
+        self.edition.tableau_seul().filter(|t| t.cell_images.is_empty())
+    }
+
+    /// La sélection, qui prend un tableau ou une image, se recolle-t-elle telle quelle ? Une image
+    /// seule, ou (vue complète) un tableau seul ; mêlés à du texte, il ne resterait que leur texte.
+    fn selection_recollable(&self) -> bool {
+        self.edition.copie().image_seule().is_some() || self.tableau_recollable().is_some()
     }
 
     /// HTML de la sélection, en vue complète seulement.
@@ -2798,22 +3027,41 @@ impl Redaction {
         {
             return modifie;
         }
+        // Cellule ouverte dont le champ n'a pas encore le clavier.
+        if let Some(modifie) = self.taper_avant_le_champ(ui, evenement) {
+            return modifie;
+        }
+        // Ctrl+Maj+X (Barré) arrive aussi en `Cut` : il n'efface rien.
+        let couper =
+            matches!(evenement, Event::Cut) && !ui.input(|i| i.modifiers.command && i.modifiers.shift);
+        // Couper n'emporte un tableau ou une image que s'il se recolle tel quel : une image seule
+        // et, en vue complète, un tableau seul. Sinon rien n'est retiré, et un avis le dit.
+        if couper && self.edition.selection_atomique() && !self.selection_recollable() {
+            let raison = if self.page.is_some() {
+                self.copier(ui.ctx(), note.map(|n| n.dossier), theme);
+                COPIE_SANS_COUPER
+            } else {
+                COUPER_REFUSE
+            };
+            self.avis = Some((ui.input(|i| i.time), raison));
+            return false;
+        }
         // Effacer une sélection qui prend des tableaux ou des images les retire avec le texte, en
         // une étape (Ctrl+Z rend tout), sans confirmation, dans les deux modes (FR-147).
-        // Ctrl+Maj+X (Barré) arrive aussi en `Cut` : il n'efface rien. En note rapide, Couper
-        // n'emporte une ligne atomique que si c'est une image seule (le presse-papiers n'y porte
-        // que du texte : un tableau coupé y serait perdu) ; sinon seul le texte est coupé.
         if efface_la_selection(evenement, self.preedition.is_empty())
-            && !(matches!(evenement, Event::Cut) && ui.input(|i| i.modifiers.command && i.modifiers.shift))
+            && (couper || !matches!(evenement, Event::Cut))
             && self.edition.selection_atomique()
-            && (self.page.is_some()
-                || !matches!(evenement, Event::Cut)
-                || self.edition.copie().image_seule().is_some())
         {
             self.edition.enregistrer(Self::millisecondes(ui), false);
-            self.effacer_avec_atomiques(ui.ctx(), evenement, note.map(|n| n.dossier), theme);
-            self.edition.enregistrer(Self::millisecondes(ui), false);
-            return true;
+            if matches!(evenement, Event::Paste(_)) {
+                // Le collage continue plus bas, sur le texte resté sélectionné : il garde sa mise
+                // en forme ou sa grille.
+                self.edition.retirer_atomiques_de_selection();
+            } else {
+                self.effacer_avec_atomiques(ui.ctx(), evenement, note.map(|n| n.dossier), theme);
+                self.edition.enregistrer(Self::millisecondes(ui), false);
+                return true;
+            }
         }
         match evenement {
             // Lettres, accents, AltGr et touches mortes arrivent ici déjà composés.
@@ -2853,8 +3101,6 @@ impl Redaction {
                 self.copier(ui.ctx(), note.map(|n| n.dossier), theme);
                 return false;
             }
-            // Refusé quand la sélection traverse un tableau ou une image (FR-038) : ils ne se
-            // suppriment pas ici, les couper les dupliquerait au collage.
             // Ctrl+Maj+X (Barré) arrive aussi en `Cut` : egui-winit prend tout Ctrl+X pour couper.
             Event::Cut if ui.input(|i| i.modifiers.command && i.modifiers.shift) => {
                 self.agir(
@@ -3120,5 +3366,7 @@ mod tests_caracteres;
 mod tests_centrage;
 #[cfg(test)]
 mod tests_saisie;
+#[cfg(test)]
+mod tests_sans_perte;
 #[cfg(test)]
 mod tests_styles;

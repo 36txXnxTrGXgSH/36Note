@@ -105,7 +105,7 @@ const lignes = () => evaluer(`JSON.stringify(Array.from(document.querySelectorAl
     await envoyer('Runtime.enable');
     await envoyer('Page.enable');
     await envoyer('Page.navigate', { url: base + '/' });
-    await attendre(`!!document.getElementById('code')`, 15000);
+    await attendre(`!!document.getElementById('code') && document.readyState === 'complete'`, 15000);
     await evaluer(`(() => { const c = document.getElementById('code'); c.value = ${JSON.stringify(code)}; c.dispatchEvent(new Event('input', { bubbles: true })); document.getElementById('connecter').click(); return true; })()`);
     await attendre(`document.querySelectorAll('#liste .ligne').length > 0`, 15000);
     await evaluer(`(() => { const l = Array.from(document.querySelectorAll('#liste .ligne')).find((x) => x.textContent.includes('Inventaire')); l.click(); return true; })()`);

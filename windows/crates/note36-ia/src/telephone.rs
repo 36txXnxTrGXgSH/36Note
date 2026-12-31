@@ -169,7 +169,9 @@ impl Telephone {
             ErreurPont::Injoignable(m) => ErreurOutil::Refus(format!(
                 "Téléphone injoignable ({m}) : ouvrez le pont dans 36Note Android et vérifiez l'adresse"
             )),
+            ErreurPont::ReponsePerdue(_) => ErreurOutil::Refus(REFUS_REPONSE_PERDUE.into()),
             ErreurPont::Statut { statut: 400, message } => ErreurOutil::Refus(message),
+            ErreurPont::Statut { statut: 507, .. } => ErreurOutil::Refus(REFUS_TELEPHONE_PLEIN.into()),
             autre => interne(autre),
         }
     }
@@ -309,6 +311,17 @@ impl Telephone {
         std::mem::take(&mut *self.avertissements())
     }
 }
+
+/// Refus rendu quand l'écriture est partie et que la réponse n'est pas arrivée : recommencer à
+/// l'aveugle ferait un doublon.
+pub const REFUS_REPONSE_PERDUE: &str = "Le téléphone n'a pas répondu : l'écriture a peut-être été \
+     faite. Vérifiez avec lire_note ou lister avant de recommencer";
+
+/// Refus rendu quand le téléphone n'a plus de place : l'écriture est dans sa mémoire, et il réessaie
+/// seul de l'écrire dans son fichier. Recommencer l'ajouterait une fois de plus.
+pub const REFUS_TELEPHONE_PLEIN: &str = "Le téléphone n'a plus de place : l'écriture est dans sa \
+     mémoire, mais pas encore dans son fichier. Ne recommencez pas : libérez de la place sur le \
+     téléphone, puis vérifiez avec lire_note ou lister";
 
 /// Avertissement joint au résultat d'une écriture faite sur le téléphone dont la ligne du
 /// journal local n'a pas pu s'écrire.

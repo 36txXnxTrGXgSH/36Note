@@ -1,5 +1,9 @@
 package com.note36.app.ui.editor
 
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.OffsetMapping
@@ -28,6 +32,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -278,19 +283,21 @@ internal fun RubanTelephone(
                         }) { Text("Aucun") }
                     }
                     Palette.accents.forEachIndexed { index, couleur ->
+                        val choisie = (if (mode == "surligneur") style?.highlight else style?.colorIndex) == index
                         Box(
                             modifier = Modifier
                                 .size(28.dp)
                                 .background(couleur, CircleShape)
                                 .border(
-                                    if ((if (mode == "surligneur") style?.highlight else style?.colorIndex) == index) 3.dp else 1.dp,
+                                    if (choisie) 3.dp else 1.dp,
                                     MaterialTheme.colorScheme.onSurfaceVariant,
                                     CircleShape
                                 )
-                                .clickable {
+                                .selectable(choisie, role = Role.RadioButton) {
                                     palette = null
                                     if (mode == "surligneur") onSurligneur(index) else onCouleur(index)
                                 }
+                                .semantics { contentDescription = Palette.noms[index] }
                         )
                     }
                 }
@@ -674,7 +681,7 @@ internal fun BarreEtatWord(texte: String) {
             texte,
             style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)
+            modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 6.dp)
         )
     }
 }

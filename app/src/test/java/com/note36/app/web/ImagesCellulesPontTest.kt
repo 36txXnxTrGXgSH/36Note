@@ -14,8 +14,10 @@ import kotlinx.serialization.json.Json
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -171,6 +173,107 @@ class ImagesCellulesPontTest {
         assertEquals(200, post("/api/tableau", JSONObject().put("id", n.id).put("bloc", "t").put("operation", "insererLigne").put("index", 1).toString()).first)
         assertEquals(listOf(id), tableau(n.id).imagesAt(2, 1).map { it.id })
         assertTrue(tableau(n.id).imagesAt(1, 1).isEmpty())
+    }
+
+    /** Une photo assez lourde pour que son traitement dure : des pixels au hasard ne se compriment pas. */
+    private fun photo(): String {
+        val cote = 850
+        val lignes = ByteArray(cote * (1 + 3 * cote)).also { java.util.Random(36).nextBytes(it) }
+        for (y in 0 until cote) lignes[y * (1 + 3 * cote)] = 0 // aucun filtre
+        val sortie = java.io.ByteArrayOutputStream()
+        val flux = DataOutputStream(sortie)
+        fun morceau(type: String, contenu: ByteArray) {
+            val corps = type.toByteArray() + contenu
+            flux.writeInt(contenu.size)
+            flux.write(corps)
+            flux.writeInt(java.util.zip.CRC32().apply { update(corps) }.value.toInt())
+        }
+        flux.write(byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A))
+        morceau("IHDR", java.nio.ByteBuffer.allocate(13).putInt(cote).putInt(cote).put(8).put(2).put(0).put(0).put(0).array())
+        val comprime = java.io.ByteArrayOutputStream().also { java.util.zip.DeflaterOutputStream(it).use { d -> d.write(lignes) } }
+        morceau("IDAT", comprime.toByteArray())
+        morceau("IEND", ByteArray(0))
+        return java.util.Base64.getEncoder().encodeToString(sortie.toByteArray())
+    }
+
+    /** Ajoute des phrases pendant [longue], et rend celles que le téléphone a confirmées. */
+    private fun ecrirePendant(n: Item, longue: () -> Pair<Int, String>): List<String> {
+        var fini: Pair<Int, String>? = null
+        val fil = Thread { fini = longue() }.also { it.start() }
+        val confirmees = mutableListOf<String>()
+        var k = 0
+        while (fil.isAlive) {
+            val phrase = "phrase ${k++}"
+            val blocs = JSONArray().put(JSONObject().put("type", "TEXT").put("text", phrase))
+            if (post("/api/ajouter", JSONObject().put("id", n.id).put("blocs", blocs).toString()).first == 200) confirmees += phrase
+        }
+        assertEquals(fini?.second, 200, fini?.first)
+        return confirmees
+    }
+
+    private fun textes(n: Item) = app.access.blocksOf(app.repository.find(n.id)!!)!!.map { it.text }
+
+    @Test
+    fun `ce qui est ecrit pendant l'envoi d'une photo reste dans la note`() {
+        val donnees = photo()
+        val n = note(Block(id = "p", text = "début"))
+        val confirmees = ecrirePendant(n) { post("/api/image", JSONObject().put("id", n.id).put("donnees", donnees).toString()) }
+        assertEquals("Phrases confirmées puis effacées par la photo", emptyList<String>(), confirmees - textes(n).toSet())
+        assertEquals(1, app.access.blocksOf(app.repository.find(n.id)!!)!!.count { it.type == BlockType.IMAGE })
+    }
+
+    @Test
+    fun `ce qui est ecrit pendant l'envoi d'une photo dans une cellule reste dans la note`() {
+        val donnees = photo()
+        val n = note(Block(id = "p", text = "début"), Block(id = "t", type = BlockType.TABLE, table = TableData(rows = listOf(listOf("a", "b")))))
+        val confirmees = ecrirePendant(n) {
+            post("/api/image", JSONObject().put("id", n.id).put("bloc", "t").put("ligne", 0).put("colonne", 1).put("donnees", donnees).toString())
+        }
+        assertEquals("Phrases confirmées puis effacées par la photo", emptyList<String>(), confirmees - textes(n).toSet())
+        assertEquals(1, tableau(n.id).imagesAt(0, 1).size)
+    }
+
+    @Test
+    fun `une copie faite par la page garde ses images, chacune dans son propre fichier`() {
+        val n = note(Block(id = "t", type = BlockType.TABLE, table = TableData(rows = listOf(listOf("a", "b")), headerRow = false)))
+        val id = JSONObject(envoyer(n, 0, 1).second).getString("image")
+        val connue = tableau(n.id).imagesAt(0, 1).single()
+        assertEquals(200, post("/api/image", JSONObject().put("id", n.id).put("donnees", jpeg1x1).toString()).first)
+        val photo = app.access.blocksOf(app.repository.find(n.id)!!)!!.first { it.type == BlockType.IMAGE }
+        val perdue = Block(id = "perdue", type = BlockType.IMAGE, image = photo.image!!.copy(id = "fichier-absent"))
+        app.repository.updateItem(n.id) { it.copy(blocks = it.blocks + perdue) }
+        val table = TableData(rows = listOf(listOf("a", "b")), headerRow = false).ajouterImage(0, 1, connue.copy(key = "AAAA"))
+        val blocs = JSONArray(Json { encodeDefaults = true }.encodeToString(ListSerializer(Block.serializer()), listOf(Block(id = "t", type = BlockType.TABLE, table = table), photo, perdue)))
+        val (statut, corps) = post(
+            "/api/creer",
+            JSONObject().put("type", "note").put("titre", "Inventaire (copie du PC)").put("copieDe", n.id).put("blocs", blocs).toString()
+        )
+        assertEquals(200, statut)
+        val copie = JSONObject(corps).getString("id")
+        val cellule = tableau(copie).imagesAt(0, 1).single()
+        val images = app.access.blocksOf(app.repository.find(copie)!!)!!.mapNotNull { it.image }
+        assertTrue("Tourner la photo de la copie tournerait celle de l'original", images[0].id != photo.image!!.id)
+        assertTrue(cellule.id != id && cellule.key != connue.key && cellule.key != "AAAA")
+        assertArrayEquals(ImageStore.lire(app, connue), ImageStore.lire(app, cellule))
+        assertArrayEquals(ImageStore.lire(app, photo.image!!), ImageStore.lire(app, images[0]))
+        assertEquals("Une image déjà sans fichier n'empêche pas de copier le texte", "fichier-absent", images[1].id)
+        assertEquals(setOf(cellule.id, images[0].id, "fichier-absent"), app.repository.find(copie)!!.imageIds.toSet())
+        app.repository.delete(n.id)
+        assertNotNull(ImageStore.lireChiffre(app, cellule.id))
+        assertNotNull(ImageStore.lireChiffre(app, images[0].id))
+    }
+
+    /** La place manque à la seconde photo : pas de copie à moitié faite, pas de fichier oublié. */
+    @Test
+    fun `copie dont une image ne peut pas s'ecrire, aucun fichier ne reste`() {
+        val n = note(Block(id = "p", text = "texte"))
+        repeat(2) { assertEquals(200, post("/api/image", JSONObject().put("id", n.id).put("donnees", jpeg1x1).toString()).first) }
+        val blocs = app.access.blocksOf(app.repository.find(n.id)!!)!!
+        val fichiers = java.io.File(app.filesDir, "images").list()!!.toSet()
+        var essais = 0
+        assertNull(WebApi(app).avecImagesCopiees(blocs) { if (++essais == 1) ImageStore.dupliquer(app, it) else null })
+        assertEquals(2, essais)
+        assertEquals(fichiers, java.io.File(app.filesDir, "images").list()!!.toSet())
     }
 
     @Test

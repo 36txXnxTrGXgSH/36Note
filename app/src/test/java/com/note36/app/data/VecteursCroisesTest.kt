@@ -416,7 +416,7 @@ class VecteursCroisesTest {
     @Test
     fun `document et markdown - Exporter toNote36, noteToMarkdown, folderToMarkdown`() {
         val b = base()
-        val images = Exporter.imagesPour(app, b.items)
+        val images = Exporter.imagesPour(app, b.items).toMap()
         assertEquals(2, images.size)
         val texte = Exporter.toNote36(b.items, images)
         val document = repoJson.decodeFromString(Note36Document.serializer(), texte)

@@ -16,8 +16,10 @@ import com.note36.app.data.TextStyles
  */
 object HtmlImporter {
 
-    /** Tableau mis en attente lorsqu'un autre tableau s'ouvre à l'intérieur. */
-    private data class PendingTable(val rows: List<List<String>>, val cells: List<String>)
+    /** Tableau mis en attente lorsqu'un autre tableau s'ouvre à l'intérieur, et sa cellule en cours. */
+    private data class PendingTable(
+        val rows: List<List<String>>, val cells: List<String>, val inCell: Boolean, val text: String
+    )
 
     /** Balise repérée par le balayage : nom, fermante ou non, et bornes dans le document. */
     private data class Tag(val name: String, val closing: Boolean, val start: Int, val end: Int)
@@ -143,6 +145,8 @@ object HtmlImporter {
         val tableStack = ArrayDeque<PendingTable>()
         var inTable = false
         var inCell = false
+        // Le tableau en cours en contenait un autre : s'il est vide, il ne servait qu'à la mise en page.
+        var sertDeCadre = false
         var headingOpen = false
         // Menu « Styles » (1.27) : `<pre>` ouvert, paragraphe `lead`, balises de style ouvertes
         // (nom et marques à refermer).
@@ -199,7 +203,7 @@ object HtmlImporter {
         }
 
         fun emitTable() {
-            if (tableRows.isNotEmpty()) {
+            if (tableRows.isNotEmpty() && !(sertDeCadre && tableRows.all { row -> row.all { it.isBlank() } })) {
                 val width = tableRows.maxOf { it.size }.coerceAtLeast(1)
                 val normalized = tableRows.map { row -> row + List(width - row.size) { "" } }
                 // Les cellules perdent leurs marques ; leurs styles deviennent des portions.
@@ -305,15 +309,21 @@ object HtmlImporter {
                     if (previous != null) {
                         tableRows.addAll(previous.rows)
                         rowCells.addAll(previous.cells)
+                        // La cellule qui le contenait reprend, avec le texte déjà lu
+                        inCell = previous.inCell
+                        if (previous.inCell && previous.text.isNotBlank()) buffer.append(previous.text).append("\n")
                     }
+                    sertDeCadre = previous != null
                     inTable = previous != null
                 } else {
                     if (inTable) {
-                        tableStack.addLast(PendingTable(tableRows.toList(), rowCells.toList()))
+                        tableStack.addLast(PendingTable(tableRows.toList(), rowCells.toList(), inCell, takeBuffer()))
+                        inCell = false
                     } else {
                         flushParagraph()
                     }
                     inTable = true
+                    sertDeCadre = false
                     tableRows.clear()
                     rowCells.clear()
                 }

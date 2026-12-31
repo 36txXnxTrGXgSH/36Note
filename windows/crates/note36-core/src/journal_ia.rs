@@ -3,8 +3,10 @@
 //!
 //! `ia-journal.jsonl`, dans le dossier des données : une ligne JSON par écriture
 //! (`{id, horodatage, client, outil, cible, resume, avant, apres}`). `avant` et `apres` sont
-//! l'`Item` **tel que stocké** dans `36note.json` : une note protégée y est chiffrée, le journal
-//! n'en contient donc jamais le clair. Le journal est local : ni synchronisé, ni exporté.
+//! l'`Item` **tel que stocké** dans `36note.json` : une note protégée y est chiffrée. Protégée
+//! après coup, ses lignes d'avant la contiennent en clair : [`JournalIa::oublier_contenus`] en
+//! retire alors le texte (elles ne s'annulent plus). Le journal est local : ni synchronisé, ni
+//! exporté.
 //!
 //! - [`JournalIa::noter`] : ajout d'une ligne complète sous le verrou commun, puis `flush` et
 //!   `sync_data`.
@@ -22,7 +24,7 @@
 mod tests;
 
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -35,7 +37,10 @@ use serde_json::Value;
 use crate::coffres::{self, ErreurCoffre, Releve};
 use crate::corbeille::{ErreurCorbeille, Origine};
 use crate::dates::date_civile;
-use crate::magasin::{Changement, ErreurMagasin, Magasin, SuiteTransaction, avec_suite, maintenant_ms};
+use crate::empreinte::empreinte_texte;
+use crate::magasin::{
+    Changement, ErreurMagasin, Magasin, SuiteTransaction, avec_suite, ecrire_atomique, maintenant_ms,
+};
 use crate::modele::{ChampsInconnus, Item, nouvel_id};
 use crate::operations::Operations;
 
@@ -52,7 +57,17 @@ pub const CLIENT_APPLICATION: &str = "36Note";
 /// Outil inscrit pour une annulation.
 pub const OUTIL_ANNULER: &str = "annuler";
 
+#[cfg(test)]
+thread_local! {
+    /// Lignes décodées par [`JournalIa::oublier_contenus`].
+    pub(crate) static LIGNES_DECODEES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Champ ajouté à une ligne dont le texte a été retiré ([`JournalIa::oublier_contenus`]).
+pub const CONTENU_EFFACE: &str = "contenuEfface";
+
 const PREFIXE_ARCHIVE: &str = "ia-journal-";
+const FICHIER_NETTOYEES: &str = "ia-journal-nettoye.json";
 const SUFFIXE: &str = ".jsonl";
 
 /// Une ligne du journal.
@@ -247,10 +262,133 @@ impl<'a> JournalIa<'a> {
         Ok(lignes)
     }
 
+    /// Retire le texte des lignes, archives comprises, qui portent en clair l'un de ces éléments :
+    /// protégés ou supprimés pour de bon depuis. Elles restent au journal (date, client, titre,
+    /// résumé), marquées [`CONTENU_EFFACE`] : [`Operations::annuler`] les refuse, elles
+    /// remettraient une note vide. Chaque fichier est réécrit d'un bloc, ses autres lignes à
+    /// l'octet près, même illisibles.
+    pub fn oublier_contenus(&self, ids: &HashSet<String>) -> Result<(), ErreurMagasin> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let _garde = self.magasin.verrouiller()?;
+        self.oublier_sous_verrou(ids, &HashSet::new())
+    }
+
+    /// [`Self::oublier_contenus`] pour les notes protégées, refait à chaque lancement : une archive ne
+    /// change plus, elle n'est relue que si les notes protégées ne sont plus les mêmes, ou elle. Ce
+    /// qui a été nettoyé est retenu dans `ia-journal-nettoye.json` : une empreinte des identifiants,
+    /// le nom et la taille des archives.
+    pub(crate) fn oublier_proteges(&self, ids: &HashSet<String>) -> Result<(), ErreurMagasin> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let _garde = self.magasin.verrouiller()?;
+        let courant = self.chemin();
+        let mut tries: Vec<&str> = ids.iter().map(String::as_str).collect();
+        tries.sort_unstable();
+        let etat = || Nettoyees {
+            notes: empreinte_texte(&tries.join("\n")),
+            archives: (archives(&courant).iter())
+                .filter_map(|a| Some((a.file_name()?.to_str()?.to_owned(), a.metadata().ok()?.len())))
+                .collect(),
+        };
+        let memoire = courant.with_file_name(FICHIER_NETTOYEES);
+        let lues: Nettoyees = (fs::read(&memoire).ok())
+            .and_then(|octets| serde_json::from_slice(&octets).ok())
+            .unwrap_or_default();
+        let actuelles = etat();
+        let deja: HashSet<&String> = (actuelles.archives.iter())
+            .filter(|(nom, taille)| lues.notes == actuelles.notes && lues.archives.get(*nom) == Some(*taille))
+            .map(|(nom, _)| nom)
+            .collect();
+        self.oublier_sous_verrou(ids, &deja)?;
+        let nettoyees = etat();
+        if nettoyees != lues && !nettoyees.archives.is_empty() {
+            let octets = serde_json::to_vec(&nettoyees).map_err(ErreurMagasin::Serialisation)?;
+            ecrire_atomique(&memoire, &octets)?;
+        }
+        Ok(())
+    }
+
+    /// Le verrou étant tenu ; `deja` : noms des archives à ne pas relire.
+    fn oublier_sous_verrou(
+        &self,
+        ids: &HashSet<String>,
+        deja: &HashSet<&String>,
+    ) -> Result<(), ErreurMagasin> {
+        let en_clair = |cote: &&mut Item| !cote.blocks.is_empty() && ids.contains(&cote.id);
+        let courant = self.chemin();
+        let mut fichiers = archives(&courant);
+        fichiers.retain(|a| {
+            !deja
+                .iter()
+                .any(|nom| a.file_name().is_some_and(|n| n == nom.as_str()))
+        });
+        fichiers.push(courant);
+        for chemin in fichiers {
+            let octets = lire_brut(&chemin)?;
+            let mut nouveau = Vec::with_capacity(octets.len());
+            let mut change = false;
+            for brute in octets.split_inclusive(|&o| o == b'\n') {
+                let sans_bom = brute.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(brute);
+                let mut efface = false;
+                if cite_un_id(sans_bom, ids)
+                    && let Ok(mut ligne) = serde_json::from_slice::<Ligne>(sans_bom)
+                {
+                    #[cfg(test)]
+                    LIGNES_DECODEES.set(LIGNES_DECODEES.get() + 1);
+                    for cote in [&mut ligne.avant, &mut ligne.apres].into_iter().flatten() {
+                        if en_clair(&cote) {
+                            cote.blocks.clear();
+                            efface = true;
+                        }
+                    }
+                    if efface {
+                        ligne.extra.insert(CONTENU_EFFACE.to_owned(), Value::Bool(true));
+                        serde_json::to_writer(&mut nouveau, &ligne).map_err(ErreurMagasin::Serialisation)?;
+                        if brute.ends_with(b"\n") {
+                            nouveau.push(b'\n');
+                        }
+                        change = true;
+                    }
+                }
+                if !efface {
+                    nouveau.extend_from_slice(brute);
+                }
+            }
+            if change {
+                // Sans `noter_ecriture` : la fenêtre du journal doit se relire.
+                ecrire_atomique(&chemin, &nouveau)?;
+            }
+        }
+        Ok(())
+    }
+
     /// La ligne `id`.
     pub fn trouver(&self, id: &str) -> Result<Option<Ligne>, ErreurJournal> {
         Ok(self.toutes()?.into_iter().find(|l| l.id == id))
     }
+}
+
+/// Archives déjà nettoyées ([`JournalIa::oublier_proteges`]).
+#[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
+struct Nettoyees {
+    /// Empreinte des identifiants des notes protégées d'alors.
+    notes: String,
+    /// Taille de chaque archive, par nom.
+    archives: BTreeMap<String, u64>,
+}
+
+/// La ligne cite-t-elle, entre guillemets, l'un de ces identifiants ? Évite de décoder toutes les
+/// autres. Un identifiant que JSON écrit autrement (guillemet, barre oblique inverse, caractère de
+/// contrôle, jamais tiré par 36Note) fait tout décoder.
+fn cite_un_id(ligne: &[u8], ids: &HashSet<String>) -> bool {
+    let special = |c: char| c.is_control() || matches!(c, '"' | '\\');
+    if ids.iter().any(|id| id.contains(special)) {
+        return true;
+    }
+    (ligne.split(|&o| o == b'"')).any(|morceau| std::str::from_utf8(morceau).is_ok_and(|m| ids.contains(m)))
 }
 
 /// Ligne complète d'une écriture : id, horodatage, textes nettoyés.
@@ -485,6 +623,10 @@ impl Operations<'_> {
         let modifie = || ErreurJournal::ModifieDepuis {
             id: id_ligne.to_owned(),
         };
+        // Protégé ou supprimé pour de bon depuis : son texte n'est plus là pour être remis.
+        if ligne.extra.contains_key(CONTENU_EFFACE) {
+            return Err(modifie());
+        }
 
         // La ligne d'annulation, reconnue dans la transaction qui remet l'état : son « avant »
         // est l'« après » enregistré, son « après » l'état réellement écrit.
@@ -542,12 +684,14 @@ impl Operations<'_> {
                     })?;
                 }
                 (None, Some(apres)) => {
-                    self.supprimer_si(&apres.id, Origine::Application, &|actuel| egaux(actuel, apres))
-                        .map_err(|e| match e {
-                            ErreurCorbeille::Introuvable { .. } => modifie(),
-                            autre => autre.into(),
-                        })?
-                        .ok_or_else(modifie)?;
+                    self.supprimer_si(&apres.id, Origine::Application, &|partants| {
+                        partants.first().is_some_and(|actuel| egaux(actuel, apres))
+                    })
+                    .map_err(|e| match e {
+                        ErreurCorbeille::Introuvable { .. } => modifie(),
+                        autre => autre.into(),
+                    })?
+                    .ok_or_else(modifie)?;
                 }
                 (Some(avant), None) => {
                     let id_entree = ligne.id_entree_corbeille.as_deref().ok_or_else(modifie)?;

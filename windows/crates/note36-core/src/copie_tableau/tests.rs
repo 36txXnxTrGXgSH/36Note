@@ -65,6 +65,23 @@ fn texte_tabule_avec_guillemets_et_retours() {
     assert_eq!(depuis_texte("\t"), Some(vec![vec![String::new(), String::new()]]));
 }
 
+/// Un texte de quelques Ko peut décrire une grille de millions de cases (une seule ligne très
+/// large) : hors des bornes d'un tableau, elle n'est pas complétée, le collage est refusé.
+#[test]
+fn grille_demesuree_refusee_sans_etre_completee() {
+    let brut = format!("{}\n{}", "\t".repeat(1_000), "x\n".repeat(1_000));
+    let grille = depuis_texte(&brut).unwrap_or_default();
+    let cases: usize = grille.iter().map(Vec::len).sum();
+    assert_eq!(cases, 2_001, "les cases écrites, pas {}", 1_001 * 1_001);
+    let mut table = TableData::de_taille(2, 2, false);
+    let avant = table.clone();
+    assert_eq!(
+        coller(&mut table, 0, 0, &grille_sans_couleur(grille)),
+        Err(RefusCollage::TropLarge)
+    );
+    assert_eq!(table, avant);
+}
+
 #[test]
 fn html_avec_couleurs_et_gras() {
     let mut t = table(&[&["A", "B"], &["x<y", "deux\nlignes"]]);

@@ -10,6 +10,7 @@ use note36_core::fusion::{Fusion, PointBloquant};
 use note36_core::modele::{Block, Item};
 use note36_core::trousseau::Trousseau;
 use note36_sync::decision::{Action, Compteurs, TypeConflit};
+use note36_sync::groupes::Retenu;
 use note36_sync::synchro::{self, Analyse, Choix, SuppressionsMassives};
 
 /// Choix de l'utilisateur sur une carte.
@@ -126,13 +127,18 @@ pub struct Modele {
     /// Suppressions au-delà du seuil (D-035), à confirmer avant d'appliquer.
     pub suppressions_massives: Option<SuppressionsMassives>,
     pub suppressions_confirmees: bool,
+    /// Titre de chaque élément à supprimer, tel que le dernier état connu le donne.
+    titres_supprimes: BTreeMap<String, String>,
+    /// Dossiers protégés laissés de côté (mot de passe changé d'un seul côté), avec l'issue.
+    pub dossiers_retenus: Vec<String>,
     /// Autre appareil que celui du registre (réinstallation, autre téléphone, D-037).
     pub appareil_change: bool,
 }
 
 impl Modele {
     /// Construit le modèle d'une analyse. `local` : éléments du PC ; `accords` : date du dernier
-    /// accord par élément ; `bases` : ancêtre commun connu (registre) par élément.
+    /// accord par élément ; `bases` : ancêtre commun connu (registre) par élément en conflit ou
+    /// supprimé du PC.
     pub fn construire(
         analyse: &Analyse,
         local: &[Item],
@@ -165,6 +171,16 @@ impl Modele {
             .into_iter()
             .map(str::to_owned)
             .collect();
+        let suppressions_massives = synchro::suppressions_massives(analyse, &acceptes);
+        let titres_supprimes = suppressions_massives
+            .iter()
+            .flat_map(|s| s.locales.iter().chain(&s.distantes))
+            .filter_map(|id| {
+                let item = local.iter().find(|i| &i.id == id);
+                let item = item.or(analyse.distants.get(id)).or(bases.get(id))?;
+                Some((id.clone(), item.title.clone()))
+            })
+            .collect();
         Modele {
             nom_distant: nom_distant.to_owned(),
             portee: "Toute la base".into(),
@@ -172,7 +188,9 @@ impl Modele {
             compteurs: analyse.plan.compteurs(),
             cartes,
             choix: BTreeMap::new(),
-            suppressions_massives: synchro::suppressions_massives(analyse, &acceptes),
+            suppressions_massives,
+            titres_supprimes,
+            dossiers_retenus: (analyse.retenus.values()).filter_map(Retenu::message).collect(),
             suppressions_confirmees: false,
             appareil_change: analyse.appareil_change,
         }
@@ -181,6 +199,23 @@ impl Modele {
     /// En-tête « <portée> ↔ <distant> ».
     pub fn en_tete(&self) -> String {
         format!("{} ↔ {}", self.portee, self.nom_distant)
+    }
+
+    /// Liste des suppressions à confirmer, une ligne chacune : le titre dit ce qu'on perd,
+    /// l'identifiant seulement si plus rien ne le donne.
+    pub fn lignes_suppressions(&self) -> Vec<String> {
+        let Some(massives) = &self.suppressions_massives else {
+            return Vec::new();
+        };
+        let distant = self.nom_distant.to_lowercase();
+        let titre = |id: &String| match self.titres_supprimes.get(id) {
+            Some(titre) if titre.trim().is_empty() => "(sans titre)".to_owned(),
+            Some(titre) => titre.clone(),
+            None => id.clone(),
+        };
+        let ici = (massives.locales.iter()).map(|id| format!("• sur ce PC : {}", titre(id)));
+        let la_bas = (massives.distantes.iter()).map(|id| format!("• sur {distant} : {}", titre(id)));
+        ici.chain(la_bas).collect()
     }
 
     /// Choisit pour une carte ; un choix non permis (Fusionner bloqué) est ignoré.
@@ -333,7 +368,8 @@ pub struct Resume {
     pub copiees_vers_distant: usize,
     pub supprimees: usize,
     pub conflits_resolus: usize,
-    /// Refusés par l'autre côté (409) : identifiant et raison ; nouvelle analyse à proposer.
+    /// Non synchronisés (refusés par l'autre côté, trop volumineux…) : identifiant et raison ;
+    /// nouvelle analyse à proposer.
     pub refuses: Vec<(String, String)>,
     /// Suppressions retenues faute de confirmation (D-032/D-035).
     pub suppressions_retenues: usize,
@@ -361,11 +397,12 @@ impl Resume {
                 self.suppressions_retenues
             ));
         }
-        if !self.refuses.is_empty() {
-            lignes.push(format!(
-                "{} élément(s) modifié(s) entre-temps de l’autre côté : relancez l’analyse",
-                self.refuses.len()
-            ));
+        let mut raisons: BTreeMap<&str, usize> = BTreeMap::new();
+        for (_, raison) in &self.refuses {
+            *raisons.entry(raison).or_default() += 1;
+        }
+        for (raison, n) in raisons {
+            lignes.push(format!("{n} élément(s) non synchronisé(s) : {raison}"));
         }
         if self.modifies_depuis_analyse > 0 {
             lignes.push(format!(

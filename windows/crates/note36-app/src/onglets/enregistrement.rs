@@ -57,17 +57,13 @@ pub struct EnVol {
 }
 
 impl Contenu {
-    /// Remplace le texte par cette version (relue ou fusionnée), curseur gardé au plus près
-    /// (même ligne et même colonne, bornées) ; le document est de nouveau « enregistré ».
+    /// Remplace le texte par cette version (relue ou fusionnée), curseur, sélection et cellule en
+    /// saisie gardés sur leur texte ; le document est de nouveau « enregistré ».
     pub fn recharger(&mut self, version: VersionRapide) {
-        let edition = &mut self.redaction.edition;
-        let (curseur, ancre) = (edition.curseur, edition.ancre);
-        edition.doc = Document::depuis_blocs(version.affiches());
-        edition.curseur = edition.borner(curseur);
-        edition.ancre = ancre.map(|a| edition.borner(a));
-        edition.generation += 1;
-        self.generation_enregistree = edition.generation;
-        self.generation_vue = edition.generation;
+        self.redaction
+            .remplacer_document(Document::depuis_blocs(version.affiches()));
+        self.generation_enregistree = self.redaction.edition.generation;
+        self.generation_vue = self.generation_enregistree;
         self.modifie_le = version.modifie_le;
         self.origine = Some(version);
         self.conflit = None;
@@ -118,6 +114,12 @@ impl Contenu {
     /// Texte pas encore écrit (note verrouillée : jamais, elle ne se modifie pas).
     pub fn non_ecrit(&self) -> bool {
         !self.verrouille && !self.supprimee && (self.modifie() || self.en_vol.is_some())
+    }
+
+    /// Texte ou image encore en route : une image collée n'est dans la note qu'une fois son
+    /// fichier écrit. L'onglet ne se ferme pas et ne se reverrouille pas avant.
+    pub fn occupe(&self) -> bool {
+        self.non_ecrit() || (!self.verrouille && !self.supprimee && self.images.en_attente())
     }
 }
 
@@ -282,6 +284,7 @@ impl SessionRapide {
             affiches,
             origine,
             forcer,
+            protege: onglet.protege,
         });
         true
     }
@@ -391,6 +394,7 @@ impl SessionRapide {
         let Some(envoi) = contenu.en_vol.take() else {
             return;
         };
+        contenu.protection_perdue = false;
         let frappe_depuis = contenu.redaction.edition.generation != envoi.generation;
         let mut garder_ouvert = false;
         match issue {
@@ -444,11 +448,22 @@ impl SessionRapide {
                 self.echec_ecriture = Some(raison(&erreur));
                 garder_ouvert = true;
             }
+            IssueNote::ProtectionPerdue => {
+                contenu.echec = Some(maintenant);
+                contenu.protection_perdue = true;
+                garder_ouvert = true;
+            }
             IssueNote::Panique => {
                 contenu.echec = Some(maintenant);
                 self.echec_ecriture = Some(super::ecrivain::RAISON_PANIQUE.to_owned());
                 garder_ouvert = true;
             }
+        }
+        // Suppression demandée pendant l'écriture : elle n'attendait que cette réponse. Texte non
+        // écrit (conflit, échec) : la note reste, sinon il serait perdu.
+        let a_supprimer = std::mem::take(&mut contenu.a_supprimer);
+        if a_supprimer && garder_ouvert {
+            self.erreur = Some(NON_SUPPRIMEE.to_owned());
         }
         if garder_ouvert && contenu.fermeture {
             // Fermeture impossible sans perte : l'onglet reste, au premier plan.
@@ -458,14 +473,24 @@ impl SessionRapide {
         if self.onglets.tous().iter().all(|o| o.contenu.echec.is_none()) {
             self.echec_ecriture = None;
         }
+        if a_supprimer && !garder_ouvert {
+            self.supprimer_note(index);
+        }
     }
 
-    /// Ferme les onglets dont la fermeture était demandée et dont le texte est écrit.
+    /// Ferme les onglets dont la fermeture était demandée et dont le texte et les images sont
+    /// écrits.
     pub(super) fn fermer_les_onglets_ecrits(&mut self) {
         let mut i = 0;
         while i < self.onglets.len() {
+            let contenu = &mut self.onglets.tous_mut()[i].contenu;
+            if contenu.images.prendre_refus() && contenu.fermeture {
+                // Image refusée entre-temps : l'onglet reste, au premier plan, avec son message.
+                contenu.fermeture = false;
+                self.onglets.activer(i);
+            }
             let contenu = &self.onglets.tous()[i].contenu;
-            if contenu.fermeture && !contenu.non_ecrit() && !contenu.supprimee {
+            if contenu.fermeture && !contenu.occupe() && !contenu.supprimee {
                 self.retirer_onglet(i);
             } else {
                 i += 1;
@@ -501,6 +526,17 @@ impl SessionRapide {
             return;
         };
         let contenu = &self.onglets.tous()[index].contenu;
+        if contenu.protection_perdue && contenu.non_ecrit() {
+            let mut abandonner = false;
+            bandeau(ui, theme.erreur, |ui| {
+                ui.label(RichText::new(PROTECTION_PERDUE).color(theme.accent_texte));
+                abandonner = ui.button("Abandonner ce texte").clicked();
+            });
+            if abandonner {
+                self.retirer_onglet(index);
+            }
+            return;
+        }
         if contenu.conflit.is_none() {
             return;
         }
@@ -542,6 +578,13 @@ impl SessionRapide {
         }
     }
 }
+
+/// Suppression abandonnée : le texte non écrit serait perdu.
+pub(super) const NON_SUPPRIMEE: &str = "Note non supprimée : son dernier texte n’a pas pu être écrit.";
+
+/// Note protégée supprimée ailleurs, son texte n'est pas écrit.
+const PROTECTION_PERDUE: &str = "Cette note protégée a été supprimée ailleurs : la recréer ici \
+l’écrirait sans mot de passe. Restaurez-la depuis la corbeille, ou copiez son texte avant de l’abandonner.";
 
 /// Raison d'un échec d'écriture, en clair.
 fn raison(erreur: &ErreurOperation) -> String {

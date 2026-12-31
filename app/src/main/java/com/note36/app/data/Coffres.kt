@@ -13,7 +13,8 @@ import javax.crypto.SecretKey
  *    (`encrypted` présent, aucun bloc en clair) ;
  * 3. s'il n'y en a pas : ni `lockOwnerId`, ni contenu chiffré ;
  * 4. un `lock` retiré ou changé n'est admis que si tous les éléments qui le désignaient sont
- *    réécrits dans la même opération.
+ *    réécrits dans la même opération. Changé veut dire un autre mot de passe ([memeCle]) : un
+ *    simple réglage du verrou laisse le contenu lisible.
  *
  * En cas d'écart : un élément en clair entré dans un coffre **ouvert** est chiffré avec la clé de
  * ce coffre ; coffre **fermé**, ou écart qu'aucun chiffrement ne répare : **refus de toute
@@ -23,11 +24,19 @@ import javax.crypto.SecretKey
  * clé de son porteur, sinon refus — il deviendrait illisible pour toujours. Coffre fermé, la
  * vérification est impossible : il est admis tel quel.
  *
+ * Un coffre ouvert dont l'opération change le verrou compte comme fermé : sa clé est celle de
+ * l'ancien mot de passe. Elle refuserait à tort un contenu bien rechiffré, et ce qu'elle
+ * chiffrerait serait perdu.
+ *
  * Seuls les éléments que l'opération touche sont examinés — écrits, sous un dossier écrit ou
  * supprimé (avant ou après), ou désignant un porteur écrit ou supprimé : un défaut ancien que rien
  * ne touche ne bloque pas toute synchronisation à venir.
  */
 object Coffres {
+
+    /** Même mot de passe : même sel et même jeton de contrôle, donc même clé. Le reste est un réglage. */
+    fun memeCle(a: LockInfo?, b: LockInfo?): Boolean =
+        a != null && b != null && a.salt == b.salt && a.check == b.check
 
     sealed interface Verdict
 
@@ -54,7 +63,8 @@ object Coffres {
      * @param ecrits éléments écrits par l'opération (ajoutés ou remplacés).
      * @param avant état complet avant l'opération, par identifiant.
      * @param retires éléments supprimés par l'opération.
-     * @param cle clé d'un coffre ouvert pendant cette session, ou `null` s'il est fermé.
+     * @param cle clé d'un coffre ouvert pendant cette session, ou `null` s'il est fermé. Elle ne sert
+     *   que si l'opération laisse son verrou.
      * @param chiffrer chiffre une liste de blocs avec une clé (celui de `NoteAccess`).
      * @param dechiffrable le contenu chiffré se déchiffre-t-il avec cette clé (AES-GCM authentifié) ?
      */
@@ -71,13 +81,16 @@ object Coffres {
     ): Verdict {
         val parId = final.associateBy { it.id }
         val touches = ecrits + retires
+        fun cleValable(porteur: String): SecretKey? =
+            cle(porteur)?.takeIf { memeCle(avant[porteur]?.lock, parId[porteur]?.lock) }
 
-        // Règle 4 : un verrou retiré ou changé laisserait indéchiffrable ce qui le désignait.
+        // Règle 4 : un verrou retiré ou changé laisserait indéchiffrable ce qui le désignait. Un
+        // sous-dossier n'a rien de chiffré : le PC ne le renvoie pas pour un changement de mot de passe.
         for (id in touches) {
             val ancienVerrou = avant[id]?.lock ?: continue
-            if (parId[id]?.lock == ancienVerrou) continue
+            if (memeCle(parId[id]?.lock, ancienVerrou)) continue
             val oublies = avant.values
-                .filter { it.lockOwnerId == id && it.id != id && it.id !in touches }
+                .filter { it.lockOwnerId == id && it.id != id && it.id !in touches && it.encrypted != null }
                 .map { it.id }
             if (oublies.isNotEmpty()) {
                 return Refus(false, "Verrou retiré ou changé alors que des éléments le désignent encore", oublies, setOf(id))
@@ -105,7 +118,7 @@ object Coffres {
             if (conforme) {
                 // D-032 : un contenu écrit déjà chiffré doit l'être avec la clé de son porteur.
                 val charge = item.encrypted
-                val cleOuverte = cle(porteur)
+                val cleOuverte = cleValable(porteur)
                 if (item.id in ecrits && charge != null && cleOuverte != null && !dechiffrable(cleOuverte, charge)) {
                     return Refus(
                         false,
@@ -126,7 +139,7 @@ object Coffres {
         }
         if (aChiffrer.isEmpty()) return Conforme(final, emptySet())
 
-        val fermes = aChiffrer.filter { (_, porteur) -> cle(porteur) == null }
+        val fermes = aChiffrer.filter { (_, porteur) -> cleValable(porteur) == null }
         if (fermes.isNotEmpty()) {
             return Refus(
                 true,
@@ -137,7 +150,7 @@ object Coffres {
         }
         val remplaces = aChiffrer.associate { (item, porteur) ->
             val protege = if (item.isNote) {
-                item.copy(lockOwnerId = porteur, blocks = emptyList(), encrypted = chiffrer(cle(porteur)!!, item.blocks))
+                item.copy(lockOwnerId = porteur, blocks = emptyList(), encrypted = chiffrer(cleValable(porteur)!!, item.blocks))
             } else {
                 item.copy(lockOwnerId = porteur)
             }
