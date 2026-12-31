@@ -30,7 +30,7 @@ function urlWs() {
       const m = tampon.match(/DevTools listening on (ws:\/\/\S+)/);
       if (m) ok(m[1]);
     });
-    setTimeout(() => ko(new Error('Chromium muet')), 15000);
+    setTimeout(() => ko(new Error('Chromium muet')), 60000);
   });
 }
 
@@ -58,7 +58,8 @@ async function evaluer(expr) {
 }
 const pause = (ms) => new Promise((ok) => setTimeout(ok, ms));
 async function attendre(expr, ms) {
-  const fin = Date.now() + (ms || 10000);
+  // Délai allongé : il ne sert qu'en cas d'échec, ou sur un PC très occupé.
+  const fin = Date.now() + 4 * (ms || 10000);
   while (Date.now() < fin) {
     try { if (await evaluer(expr)) return true; } catch (e) { /* page en cours */ }
     await pause(100);

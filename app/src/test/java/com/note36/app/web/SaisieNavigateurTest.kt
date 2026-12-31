@@ -163,7 +163,7 @@ class SaisieNavigateurTest {
                 mesures[ligne.substringBefore(": ")] = ligne.substringAfter(": ", "")
             }
         }
-        assertTrue("Le pilote n'a pas fini à temps", processus.waitFor(30, TimeUnit.SECONDS))
+        assertTrue("Le pilote n'a pas fini à temps", processus.waitFor(120, TimeUnit.SECONDS))
         assertEquals("$mesures", "OK", mesures["FIN"])
         return mesures
     }

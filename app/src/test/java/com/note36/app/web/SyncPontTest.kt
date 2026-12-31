@@ -174,7 +174,58 @@ class SyncPontTest {
         assertEquals(400, get("/api/sync/image?id=..%2F36note").first)
     }
 
+    @Test
+    fun `l'etat annonce les images citees dont le fichier manque`() {
+        val la = com.note36.app.data.ImageRef(id = "photo-la", key = Crypto.b64(ByteArray(32)))
+        ImageStore.fichier(app, la.id).writeText("chiffré")
+        val note = creerNote("Album", "")
+        app.repository.updateItem(note.id) {
+            it.copy(blocks = listOf(Block(id = "i", type = BlockType.IMAGE, image = la)), imageIds = listOf(la.id, "photo-perdue"))
+        }
+        val absentes = lecteur.parseToJsonElement(get("/api/sync/etat").second).jsonObject
+            .getValue("imagesAbsentes").jsonArray.map { it.jsonPrimitive.content }
+        assertEquals(listOf("photo-perdue"), absentes)
+        // Le PC renvoie la note telle quelle avec sa photo : elle est posée.
+        val actuelle = app.repository.find(note.id)!!
+        val contenu = Crypto.b64(ByteArray(64))
+        val reponse = appliquer(ecrire(actuelle, Empreinte.de(actuelle), mapOf("photo-perdue" to contenu)))
+        assertEquals(200, statutDe(reponse, "images", "photo-perdue"))
+        assertEquals(contenu, ImageStore.lireChiffre(app, "photo-perdue"))
+        assertTrue(get("/api/sync/etat").second.contains("\"imagesAbsentes\":[]"))
+    }
+
     // ------------------------------------------------------------ écriture
+
+    /** Titre collé avant la 1.28, très long tableau importé : le PC doit pouvoir changer la note quand même. */
+    @Test
+    fun `une note nee trop grande ici se modifie depuis le PC, une nouvelle est refusee`() {
+        val table = com.note36.app.data.TableData(rows = listOf(List(WebApi.COLONNES_MAX + 1) { "x" }))
+        for (grande in listOf(
+            Item(id = "titre", title = "t".repeat(300)),
+            Item(id = "lignes", title = "un\ndeux"),
+            Item(id = "blocs", blocks = List(WebApi.BLOCS_MAX + 1) { Block(id = "b$it") }),
+            Item(id = "tableau", blocks = listOf(Block(id = "t", type = BlockType.TABLE, table = table))),
+        )) {
+            assertEquals(grande.id, 400, statutDe(appliquer(ecrire(grande, null)), "ecrits", grande.id))
+            app.repository.upsert(grande)
+            val epinglee = grande.copy(pinned = true, updatedAt = grande.updatedAt + 1)
+            assertEquals(grande.id, 200, statutDe(appliquer(ecrire(epinglee, Empreinte.de(grande))), "ecrits", grande.id))
+            assertTrue(app.repository.find(grande.id)!!.pinned)
+        }
+        // Deux bornes dépassées à la fois : corriger l'une ne bute pas sur l'autre.
+        val double = Item(id = "double", title = "t".repeat(300), blocks = List(WebApi.BLOCS_MAX + 1) { Block(id = "b$it") })
+        app.repository.upsert(double)
+        val raccourcie = double.copy(title = "court")
+        assertEquals(200, statutDe(appliquer(ecrire(raccourcie, Empreinte.de(double))), "ecrits", "double"))
+        assertEquals("court", app.repository.find("double")!!.title)
+        // La borne corrigée vaut de nouveau.
+        assertEquals(400, statutDe(appliquer(ecrire(double, Empreinte.de(raccourcie))), "ecrits", "double"))
+        // Mais elle ne dépasse pas une autre borne au passage, et reste soumise à ses règles.
+        val titre = app.repository.find("titre")!!
+        val pire = titre.copy(title = "court", blocks = List(WebApi.BLOCS_MAX + 1) { Block(id = "b$it") })
+        assertEquals(400, statutDe(appliquer(ecrire(pire, Empreinte.de(titre))), "ecrits", "titre"))
+        assertEquals(400, statutDe(appliquer(ecrire(titre.copy(parentId = "../x"), Empreinte.de(titre))), "ecrits", "titre"))
+    }
 
     @Test
     fun `creer puis modifier par empreinte, 409 si le telephone a change`() {

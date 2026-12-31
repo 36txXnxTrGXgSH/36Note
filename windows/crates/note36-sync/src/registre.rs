@@ -3,7 +3,7 @@
 //!
 //! ```text
 //! <données>/sync/sources.json              liste des sources [{id, type, nom, adresse|chemin, portee}]
-//! <données>/sync/<source>/registre.json    {format, elements: {id: {empreinte, accordLe}}}
+//! <données>/sync/<source>/registre.json    {format, elements: {id: {empreinte, accordLe}}, enRoute}
 //! <données>/sync/<source>/base/<id>.json   l'Item tel qu'au dernier accord (chiffré s'il est protégé)
 //! ```
 //!
@@ -16,6 +16,10 @@
 //!   atomiquement) ; une base qui ne correspond plus au registre (synchro interrompue entre les
 //!   deux) n'est jamais servie : [`lire_base`] vérifie son empreinte et rend `None`, la fusion se
 //!   fait alors sans ancêtre commun (conflit montré), jamais sur une base fausse.
+//! - Avant d'envoyer, [`noter_en_route`] note les versions qui partent : si la synchro est coupée
+//!   avant l'accord, la suivante ([`reprendre_en_route`]) reconnaît de l'autre côté ce qui vient de
+//!   ce PC, au lieu d'y voir le changement d'un autre.
+//! - Ce qui vient d'arriver est accordé avant l'envoi ([`accorder_recus`]) : une coupure n'y change rien.
 //! - Tout se fait sous le verrou commun du magasin ; les identifiants servent de noms de fichiers
 //!   ([`crate::mode_fichier::identifiant_valide`]).
 //! - Portée : toute la base (D-006) ; le champ `portee` est gardé pour l'avenir.
@@ -33,7 +37,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use note36_core::empreinte::empreinte;
-use note36_core::magasin::{ErreurMagasin, Magasin, ecrire_atomique};
+use note36_core::magasin::{ErreurMagasin, Magasin, ecrire_atomique, maintenant_ms};
 use note36_core::modele::Item;
 
 use crate::mode_fichier::identifiant_valide;
@@ -178,8 +182,23 @@ pub struct Registre {
     /// change (réinstallation, autre téléphone), ce registre ne vaut plus pour lui.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub appareil: Option<String>,
+    /// Empreintes envoyées ou reçues par une synchro dont l'accord n'est pas encore noté.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub en_route: BTreeMap<String, BTreeSet<String>>,
+    /// Notes de l'autre côté qu'un mot de passe ouvert ici n'a pas pu lire.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub illisibles: BTreeMap<String, Illisible>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+/// Version `empreinte` d'une note, que n'ouvre pas le verrou (sel `sel`) de son `dossier` : écrite sur
+/// un PC avec l'ancien mot de passe, pendant qu'il changeait sur un autre.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Illisible {
+    pub empreinte: String,
+    pub dossier: String,
+    pub sel: String,
 }
 
 impl Default for Registre {
@@ -188,6 +207,8 @@ impl Default for Registre {
             format: FORMAT_REGISTRE,
             elements: BTreeMap::new(),
             appareil: None,
+            en_route: BTreeMap::new(),
+            illisibles: BTreeMap::new(),
             extra: Map::new(),
         }
     }
@@ -475,6 +496,124 @@ pub fn enregistrer_accord(
     enregistrer_accord_partiel(magasin, source, accordes, &BTreeSet::new(), maintenant)
 }
 
+fn accord_suivant(precedent: Option<&Accord>, valeur: &str, maintenant: i64) -> Accord {
+    if let Some(precedent) = precedent.filter(|p| p.empreinte == valeur) {
+        return precedent.clone();
+    }
+    let mut avant = precedent.map_or_else(Vec::new, |p| {
+        let passes = p.avant.iter().chain([&p.empreinte]);
+        passes.filter(|e| *e != valeur).cloned().collect()
+    });
+    avant.drain(..avant.len().saturating_sub(ACCORDS_D_AVANT));
+    Accord {
+        empreinte: valeur.to_owned(),
+        accord_le: maintenant,
+        avant,
+        extra: Map::new(),
+    }
+}
+
+/// Note les versions (identifiant, empreinte) que l'autre côté va recevoir, ou vient de donner.
+/// À appeler avant d'envoyer ; [`enregistrer_accord_partiel`] les oublie.
+pub fn noter_en_route(
+    magasin: &Magasin,
+    source: &str,
+    versions: impl IntoIterator<Item = (String, String)>,
+) -> Resultat<()> {
+    let dossier = dossier_source(magasin, source)?;
+    let _garde = magasin.verrouiller()?;
+    let mut registre = lire_registre_sans_verrou(&dossier)?;
+    let mut nouvelle = false;
+    for (id, empreinte) in versions {
+        nouvelle |= registre.en_route.entry(id).or_default().insert(empreinte);
+    }
+    if nouvelle {
+        ecrire_json(&dossier.join(FICHIER_REGISTRE), &registre)?;
+    }
+    Ok(())
+}
+
+/// Accords des éléments `recus`, écrits ici tels que l'autre côté (`appareil`) les a : les deux côtés
+/// ont cette version, même si la synchro est coupée ensuite. Sans cela, l'autre côté revenu à la
+/// version d'avant (mot de passe mis, puis retiré) passerait pour inchangé, et le PC la lui rendrait.
+pub fn accorder_recus(
+    magasin: &Magasin,
+    source: &str,
+    appareil: Option<&str>,
+    recus: &[&Item],
+    maintenant: i64,
+) -> Resultat<()> {
+    if recus.is_empty() {
+        return Ok(());
+    }
+    let dossier = dossier_source(magasin, source)?;
+    let _garde = magasin.verrouiller()?;
+    let mut registre = lire_registre_sans_verrou(&dossier)?;
+    for item in recus {
+        let valeur = empreinte(item);
+        ecrire_base(&chemin_base(&dossier, &item.id)?, item, &valeur)?;
+        let accord = accord_suivant(registre.elements.get(&item.id), &valeur, maintenant);
+        registre.elements.insert(item.id.clone(), accord);
+    }
+    // Ces accords ne valent que pour lui (D-037).
+    registre.appareil = appareil.map(str::to_owned).or(registre.appareil);
+    ecrire_json(&dossier.join(FICHIER_REGISTRE), &registre)
+}
+
+/// Une base déjà juste n'est pas réécrite ; une note protégée n'y va jamais en clair.
+fn ecrire_base(chemin: &Path, item: &Item, valeur: &str) -> Resultat<()> {
+    if item.lock_owner_id.is_some() && !item.blocks.is_empty() {
+        return Err(ErreurRegistre::FormeEnClair(item.id.clone()));
+    }
+    match lire_json::<Item>(chemin) {
+        Ok(Some(base)) if base.id == item.id && empreinte(&base) == valeur => Ok(()),
+        _ => ecrire_json(chemin, item),
+    }
+}
+
+/// Remplace les notes de l'autre côté connues pour illisibles ([`Registre::illisibles`]).
+pub fn noter_illisibles(
+    magasin: &Magasin,
+    source: &str,
+    illisibles: BTreeMap<String, Illisible>,
+) -> Resultat<()> {
+    let dossier = dossier_source(magasin, source)?;
+    let _garde = magasin.verrouiller()?;
+    let mut registre = lire_registre_sans_verrou(&dossier)?;
+    if registre.illisibles != illisibles {
+        registre.illisibles = illisibles;
+        ecrire_json(&dossier.join(FICHIER_REGISTRE), &registre)?;
+    }
+    Ok(())
+}
+
+/// Registre de la source, après une synchro peut-être coupée : une version notée en route et
+/// présente de l'autre côté (`la_bas`, ses empreintes) est un accord, ce PC l'avait aussi. Elle
+/// reste notée jusqu'au prochain enregistrement : ses images, elles, ont pu ne pas partir.
+pub fn reprendre_en_route(
+    magasin: &Magasin,
+    source: &str,
+    la_bas: &BTreeMap<String, String>,
+) -> Resultat<Registre> {
+    let dossier = dossier_source(magasin, source)?;
+    let _garde = magasin.verrouiller()?;
+    let mut registre = lire_registre_sans_verrou(&dossier)?;
+    let arrivees: Vec<(String, String)> = (registre.en_route.iter())
+        .filter_map(|(id, versions)| Some((id, la_bas.get(id).filter(|e| versions.contains(*e))?)))
+        .filter(|(id, e)| registre.elements.get(*id).is_none_or(|a| &a.empreinte != *e))
+        .map(|(id, empreinte)| (id.clone(), empreinte.clone()))
+        .collect();
+    if arrivees.is_empty() {
+        return Ok(registre);
+    }
+    for (id, empreinte) in arrivees {
+        let accord = accord_suivant(registre.elements.get(&id), &empreinte, maintenant_ms());
+        registre.elements.insert(id, accord);
+    }
+    ecrire_json(&dossier.join(FICHIER_REGISTRE), &registre)?;
+    Ok(registre)
+}
+
 /// [`enregistrer_accord`], en gardant tels quels l'accord et la base des éléments `conserves`
 /// (conflits laissés à l'utilisateur, changements à passer en revue) : leur ancêtre commun
 /// reste celui du dernier accord. Un identifiant à la fois accordé et conservé est accordé.
@@ -501,32 +640,16 @@ pub fn enregistrer_accord_partiel(
 
     let mut nouveau = Registre {
         appareil: ancien.appareil.clone(),
+        en_route: ancien.en_route.clone(),
+        illisibles: ancien.illisibles.clone(),
         extra: ancien.extra.clone(),
         ..Registre::default()
     };
+    (nouveau.en_route).retain(|id, _| conserves.contains(id) && !chemins.contains_key(id.as_str()));
     for (id, (chemin, item)) in &chemins {
         let valeur = empreinte(item);
-        let accord = match ancien.elements.get(*id) {
-            Some(precedent) if precedent.empreinte == valeur => precedent.clone(),
-            precedent => {
-                let mut avant = precedent.map_or_else(Vec::new, |p| {
-                    let passes = p.avant.iter().chain([&p.empreinte]);
-                    passes.filter(|e| **e != valeur).cloned().collect()
-                });
-                avant.drain(..avant.len().saturating_sub(ACCORDS_D_AVANT));
-                Accord {
-                    empreinte: valeur.clone(),
-                    accord_le: maintenant,
-                    avant,
-                    extra: Map::new(),
-                }
-            }
-        };
-        // Une base déjà juste n'est pas réécrite.
-        let deja = matches!(lire_json::<Item>(chemin), Ok(Some(b)) if b.id == *id && empreinte(&b) == valeur);
-        if !deja {
-            ecrire_json(chemin, item)?;
-        }
+        let accord = accord_suivant(ancien.elements.get(*id), &valeur, maintenant);
+        ecrire_base(chemin, item, &valeur)?;
         nouveau.elements.insert((*id).to_owned(), accord);
     }
     for id in conserves {

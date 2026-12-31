@@ -176,11 +176,12 @@ impl VueComplete {
         issue: Result<Enregistrement, ErreurOperation>,
         maintenant: Instant,
     ) {
+        let actuel = self.identifiant_de(id);
         if let Some(ed) = self
             .editeur
             .iter_mut()
             .chain(self.quittees.iter_mut())
-            .find(|e| e.id() == id)
+            .find(|e| e.id() == id || e.id() == actuel)
         {
             ed.reponse(issue, maintenant);
         }
@@ -192,11 +193,12 @@ impl VueComplete {
         page: &str,
         issue: Result<note36_core::modele::ImageRef, crate::redaction::RefusImage>,
     ) {
+        let actuel = self.identifiant_de(page);
         if let Some(ed) = self
             .editeur
             .iter_mut()
             .chain(self.quittees.iter_mut())
-            .find(|e| e.id() == page)
+            .find(|e| e.id() == page || e.id() == actuel)
         {
             ed.image_faite(issue);
         }
@@ -392,7 +394,9 @@ impl VueComplete {
         };
         let reveil = std::sync::Arc::clone(&self.reveil);
         self.deverrouillage
-            .lancer(&self.trousseau, porteur, mot_de_passe, move || reveil());
+            .lancer(&self.magasin, &self.trousseau, porteur, mot_de_passe, move || {
+                reveil()
+            });
     }
 
     /// Le délai d'inactivité est-il dépassé, avec un coffre encore ouvert ?

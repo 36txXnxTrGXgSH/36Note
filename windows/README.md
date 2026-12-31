@@ -221,8 +221,12 @@ Aucun raccourci n'utilise Ctrl+Alt, qui est AltGr sur un clavier français.
 ## Synchronisation
 
 Toute la base se synchronise ; rien n'est décidé d'après les dates. Une note modifiée des deux
-côtés ouvre l'**écran des conflits** : fusionner paragraphe par paragraphe, garder la version du
+côtés ouvre l'**écran des conflits** : fusionner passage par passage, garder la version du
 téléphone, celle du PC, ou les deux. Une note protégée voyage toujours chiffrée.
+
+Deux notes créées chacune de leur côté avec le même nom, dans le même dossier, posent la même
+question au lieu d'être copiées en double ; deux dossiers du même nom ou deux notes identiques sont
+réunis d'office. Une version écartée reste dans la corbeille du PC.
 
 - **Avec le téléphone**, par le pont de 36Note Android : câble USB (`adb forward`, lancé sur un
   clic si `adb.exe` est trouvé), ou Wi-Fi / Bluetooth si le téléphone l'autorise (réglage

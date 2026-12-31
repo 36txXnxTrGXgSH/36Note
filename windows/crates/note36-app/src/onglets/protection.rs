@@ -40,7 +40,7 @@ impl SessionRapide {
         };
         let reveil = std::sync::Arc::clone(&self.reveil);
         self.deverrouillage
-            .lancer(&self.trousseau, porteur, mot_de_passe, move || {
+            .lancer(&self.magasin, &self.trousseau, porteur, mot_de_passe, move || {
                 if let Ok(reveil) = reveil.lock() {
                     reveil();
                 }

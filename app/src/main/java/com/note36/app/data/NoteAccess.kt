@@ -41,6 +41,10 @@ class NoteAccess(private val repo: NotesRepository) {
     /** Contenu déchiffré, par note. Évite de refaire le travail à chaque affichage. */
     private val decrypted = mutableMapOf<String, List<Block>>()
 
+    /**
+     * Changé seulement sous [verrou], avec [keys] : l'écran, le pont et la synchronisation ouvrent
+     * et ferment depuis des fils différents. Sinon, un élément refermé pourrait redevenir « ouvert ».
+     */
     private val _unlockedIds = MutableStateFlow<Set<String>>(emptySet())
 
     /** Ids actuellement déverrouillés, observable par le pont comme par l'interface. */
@@ -91,8 +95,10 @@ class NoteAccess(private val repo: NotesRepository) {
 
     /** Enregistre une clé ouverte pour la session en cours. */
     fun open(id: String, key: SecretKey) {
-        synchronized(verrou) { keys[id] = key }
-        _unlockedIds.value = _unlockedIds.value + id
+        synchronized(verrou) {
+            keys[id] = key
+            _unlockedIds.value += id
+        }
     }
 
     /** Mémorise un contenu en clair déjà connu (au moment où l'on pose un mot de passe). */
@@ -112,9 +118,9 @@ class NoteAccess(private val repo: NotesRepository) {
         synchronized(verrou) {
             keys.remove(id)
             owned.forEach { decrypted.remove(it) }
+            _unlockedIds.value -= id
         }
         CopieTableau.oublierLesProtegees()
-        _unlockedIds.value = _unlockedIds.value - id
     }
 
     /** Referme tout. Retourne false s'il n'y avait rien d'ouvert. */
@@ -125,9 +131,9 @@ class NoteAccess(private val repo: NotesRepository) {
         synchronized(verrou) {
             keys.clear()
             decrypted.clear()
+            _unlockedIds.value = emptySet()
         }
         CopieTableau.oublierLesProtegees()
-        _unlockedIds.value = emptySet()
         return true
     }
 
@@ -138,8 +144,8 @@ class NoteAccess(private val repo: NotesRepository) {
                 keys.remove(it)
                 decrypted.remove(it)
             }
+            _unlockedIds.value -= ids.toSet()
         }
-        _unlockedIds.value = _unlockedIds.value - ids.toSet()
     }
 
     /**
@@ -157,8 +163,8 @@ class NoteAccess(private val repo: NotesRepository) {
         synchronized(verrou) {
             keys.remove(id)
             alsoForgetContent.forEach { decrypted.remove(it) }
+            _unlockedIds.value -= id
         }
-        _unlockedIds.value = _unlockedIds.value - id
     }
 
     // ---------------------------------------------------------------- écriture

@@ -361,6 +361,11 @@ impl EditeurPage {
         &self.id
     }
 
+    /// La page a été réunie à son double (D-066) : même contenu, nouvel identifiant.
+    pub fn reunie(&mut self, id: String) {
+        self.id = id;
+    }
+
     /// Propriétaire des images de la page dans le cache [`Images`] : à libérer
     /// (`Images::liberer`) quand la page se ferme.
     pub fn proprietaire(&self) -> Proprietaire {

@@ -3,6 +3,7 @@ package com.note36.app.partage
 import com.note36.app.data.Block
 import com.note36.app.data.BlockType
 import com.note36.app.data.ImageRef
+import com.note36.app.data.debut
 
 /**
  * Ce qu'on reçoit d'une autre application, posé à la suite d'une note.
@@ -40,7 +41,7 @@ object Partage {
         val titre = sujetPropre
             ?: propre.lines().map { it.trim() }
                 .firstOrNull { it.isNotBlank() && premiereUrl(it) != it }
-                ?.take(120)
+                ?.debut(120)
             ?: premiereUrl(propre)?.let { hote(it) }
         return Contenu(titre, propre)
     }

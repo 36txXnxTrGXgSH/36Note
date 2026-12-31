@@ -581,6 +581,7 @@ impl SessionRapide {
     pub fn rouvrir_ferme(&mut self, magasin: &Magasin) {
         let Ok(base) = magasin.lire() else { return };
         while let Some(id) = self.fermes.pop() {
+            let id = magasin.identifiant_actuel(&id).unwrap_or(id);
             if base.iter().any(|i| i.id == id && i.est_note()) {
                 self.ouvrir_note(magasin, &id);
                 return;
@@ -622,6 +623,30 @@ impl SessionRapide {
         self.ecrivain.envoyer(Demande::Supprimer { id });
     }
 
+    /// Une note ou le dossier rapide réuni à son double par la synchronisation (D-066) : l'onglet
+    /// reste ouvert, sous le nouvel identifiant.
+    fn suivre_les_reunions(&mut self, magasin: &Magasin, base: &[Item]) {
+        let nouveau = |id: &str| {
+            (base.iter().all(|i| i.id != id))
+                .then(|| magasin.identifiant_actuel(id))
+                .flatten()
+        };
+        if let Some(id) = nouveau(&self.dossier) {
+            self.dossier = id;
+        }
+        for rang in 0..self.onglets.len() {
+            let Some(id) = nouveau(&self.onglets.tous()[rang].id) else {
+                continue;
+            };
+            // Son double est déjà ouvert : l'onglet se ferme comme celui d'une note disparue.
+            if self.onglets.tous().iter().all(|o| o.id != id) {
+                let onglet = &mut self.onglets.tous_mut()[rang];
+                self.images.liberer(proprietaire_images(&onglet.id));
+                onglet.id = id;
+            }
+        }
+    }
+
     /// Relit le magasin : liste ▾, onglets des notes disparues fermés, notes changées ailleurs
     /// relues si elles n'ont pas été modifiées ici. À appeler quand `36note.json` a changé.
     pub fn rafraichir(&mut self, magasin: &Magasin) {
@@ -630,6 +655,7 @@ impl SessionRapide {
         if !self.trousseau.fermer_perimes(&base).is_empty() {
             self.noter_verrouillage(magasin);
         }
+        self.suivre_les_reunions(magasin, &base);
         let mut liste: Vec<ResumeNote> = enfants_dans(&base, Some(&self.dossier))
             .into_iter()
             .filter(|i| i.est_note())

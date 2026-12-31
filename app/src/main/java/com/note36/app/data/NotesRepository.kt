@@ -3,6 +3,7 @@ package com.note36.app.data
 import android.content.Context
 import android.util.Log
 import java.io.File
+import java.io.OutputStream
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -15,7 +16,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.encodeToStream
 
 /**
  * Stockage local de 36Note.
@@ -113,19 +116,21 @@ class NotesRepository(context: Context, private val delaiReessaiMs: Long = 30_00
      * Écrit l'état **actuel**, lu une fois le tour venu : deux enregistrements rapprochés
      * n'arrivent pas toujours dans l'ordre, et l'ancien état ne doit pas passer après le nouveau.
      */
+    @OptIn(ExperimentalSerializationApi::class)
     private suspend fun writeNow(): Boolean = writeMutex.withLock {
         var tmp: File? = null
         try {
             val etat = _items.value
-            val payload = json.encodeToString(
-                Note36Document.serializer(),
-                Note36Document(exportedAt = System.currentTimeMillis(), items = etat)
-            )
+            val document = Note36Document(exportedAt = System.currentTimeMillis(), items = etat)
+            // Au fil de l'eau : tout le texte d'un coup remplirait la mémoire avec de très longues notes.
+            val ecrire = { sortie: OutputStream ->
+                json.encodeToStream(Note36Document.serializer(), document, sortie)
+            }
             tmp = File.createTempFile("36note", ".tmp", appContext.filesDir)
-            tmp.ecrireSurLeSupport(payload)
+            tmp.ecrireSurLeSupport(ecrire)
             if (file.exists()) file.copyTo(backupFile, overwrite = true)
             if (!tmp.renameTo(file)) {
-                file.ecrireSurLeSupport(payload)
+                file.ecrireSurLeSupport(ecrire)
                 tmp.delete()
             }
             // La copie de secours est l'état d'avant : ce qui vient d'être protégé s'y lit encore.

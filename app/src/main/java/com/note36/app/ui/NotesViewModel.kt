@@ -20,6 +20,8 @@ import com.note36.app.data.ItemType
 import com.note36.app.data.LockInfo
 import com.note36.app.data.SortMode
 import com.note36.app.data.ThemeMode
+import com.note36.app.data.debut
+import com.note36.app.data.titreBorne
 import com.note36.app.data.exchange.DocumentMerge
 import com.note36.app.data.exchange.Exporter
 import com.note36.app.data.exchange.HtmlSupport
@@ -385,6 +387,12 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
     fun protectionAuDessus(id: String): Item? = repo.find(inheritedOwner(repo.find(id)?.parentId))
 
     /**
+     * Le dossier dont [item] tient sa protection, s'il n'a pas la sienne. Retirer celle-ci mettrait en
+     * clair tout ce que ce dossier contient : cela ne se propose que sur le dossier lui-même.
+     */
+    fun protegePar(item: Item): Item? = item.lockOwnerId?.takeIf { it != item.id }?.let { repo.find(it) }
+
+    /**
      * Retire la protection : le contenu redevient lisible en clair, **sauf** dans un dossier
      * lui-même protégé, dont il prend alors la protection. `false`, sans rien changer, si ce
      * dossier est fermé ou si une des notes est illisible : la retirer effacerait son contenu.
@@ -465,7 +473,7 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         val item = Item(
             parentId = parentId,
             type = ItemType.FOLDER,
-            title = title.ifBlank { "Nouveau dossier" },
+            title = titreBorne(title).ifBlank { "Nouveau dossier" },
             colorIndex = colorIndex,
             createdAt = now,
             updatedAt = now,
@@ -487,7 +495,7 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         var item = Item(
             parentId = parentId,
             type = ItemType.NOTE,
-            title = title.ifBlank { "Nouvelle note" },
+            title = titreBorne(title).ifBlank { "Nouvelle note" },
             colorIndex = colorIndex,
             createdAt = now,
             updatedAt = now,
@@ -504,7 +512,7 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         return item.id
     }
 
-    fun rename(id: String, title: String) = repo.updateItem(id) { it.copy(title = title) }
+    fun rename(id: String, title: String) = repo.updateItem(id) { it.copy(title = titreBorne(title)) }
 
     fun setColor(id: String, colorIndex: Int) = repo.updateItem(id) { it.copy(colorIndex = colorIndex) }
 
@@ -791,7 +799,7 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
 
                 else -> block.text.trim().ifBlank { null }
             }
-        }?.replace("\n", " ")?.take(120).orEmpty()
+        }?.replace("\n", " ")?.debut(120).orEmpty()
     }
 
     /** Supprime toutes les notes et tous les dossiers. */
@@ -917,7 +925,7 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
             is ImportRouter.Outcome.Note -> {
                 val noteId = createNote(
                     parentId = destination,
-                    title = outcome.parsed.title ?: suggestedTitle ?: "Note importée"
+                    title = titreBorne(outcome.parsed.title ?: suggestedTitle ?: "Note importée")
                 )
                 if (noteId == null) {
                     0

@@ -420,11 +420,11 @@ fn conflit_sur_un_element_protege_signale() {
     );
     assert!(plan.decisions["s"].protege);
     assert_eq!(
-        fusion_proposee(
+        Versions::de(
             TypeConflit::ModifieDesDeuxCotes,
             Some(&base),
             &chiffree("a"),
-            &chiffree("b")
+            &chiffree("b"),
         ),
         None
     );
@@ -438,19 +438,18 @@ fn fusion_proposee_pour_une_note_en_clair() {
     pc.blocks[0].text = "ligne un modifiée\nligne deux".into();
     let mut tel = base.clone();
     tel.blocks[0].text = "ligne un\nligne deux modifiée".into();
-    let fusion = fusion_proposee(TypeConflit::ModifieDesDeuxCotes, Some(&base), &pc, &tel).unwrap();
+    let fusion = Versions::de(TypeConflit::ModifieDesDeuxCotes, Some(&base), &pc, &tel)
+        .unwrap()
+        .fusionner(&[]);
     assert!(fusion.est_complete());
     assert_eq!(fusion.blocs[0].text, "ligne un modifiée\nligne deux modifiée");
     // Suppression d'un côté, ou dossier : pas de fusion.
     assert_eq!(
-        fusion_proposee(TypeConflit::SupprimeIciModifieLaBas, Some(&base), &pc, &tel),
+        Versions::de(TypeConflit::SupprimeIciModifieLaBas, Some(&base), &pc, &tel),
         None
     );
     let d = dossier("n1", None);
-    assert_eq!(
-        fusion_proposee(TypeConflit::ModifieDesDeuxCotes, None, &d, &d),
-        None
-    );
+    assert_eq!(Versions::de(TypeConflit::ModifieDesDeuxCotes, None, &d, &d), None);
 }
 
 #[test]

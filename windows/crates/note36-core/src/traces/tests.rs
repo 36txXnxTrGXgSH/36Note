@@ -203,6 +203,54 @@ fn entrer_dans_un_coffre_efface_le_texte_reste_ailleurs() {
     assert!(!banc.fichiers_avec(AUTRE).is_empty());
 }
 
+/// Partie à la corbeille avec son dossier, revenue par la synchronisation, puis protégée : l'ancienne
+/// version quitte l'entrée du dossier, chiffrée. Le dossier et elle se restaurent toujours.
+#[test]
+fn version_supprimee_avec_son_dossier_chiffree_a_son_tour() {
+    let banc = Banc::nouveau();
+    let dossier = Item {
+        id: "d".into(),
+        genre: ItemType::Folder,
+        ..Item::default()
+    };
+    let ranger = |ids: &[&str]| {
+        banc.magasin
+            .modifier(|base| {
+                base.retain(|i| i.id != "d");
+                base.push(dossier.clone());
+                for item in base.iter_mut().filter(|i| ids.contains(&i.id.as_str())) {
+                    item.parent_id = Some("d".into());
+                }
+                Ok::<_, ErreurMagasin>(())
+            })
+            .unwrap();
+    };
+    ranger(&["n", "m"]);
+    banc.ops().supprimer("d", Origine::Application).unwrap();
+    banc.magasin
+        .modifier(|base| {
+            base.push(note("n", SECRET));
+            Ok::<_, ErreurMagasin>(())
+        })
+        .unwrap();
+    ranger(&["n"]);
+    let (verrou, cle) = verrou();
+    banc.ops().proteger_avec("d", verrou, cle).unwrap();
+
+    assert_eq!(banc.fichiers_avec(SECRET), Vec::<PathBuf>::new());
+    let entrees = banc.ops().lister_corbeille().unwrap();
+    assert_eq!(entrees.len(), 2);
+    for entree in entrees {
+        banc.ops().restaurer(&entree.id_entree).unwrap();
+    }
+    let base = banc.magasin.lire().unwrap();
+    let textes: Vec<String> = (base.iter().filter(|i| i.est_note()))
+        .map(|i| banc.trousseau.blocs_de(i).unwrap()[0].text.clone())
+        .collect();
+    assert_eq!(textes.iter().filter(|t| *t == SECRET).count(), 2);
+    assert_eq!(textes.iter().filter(|t| *t == AUTRE).count(), 1);
+}
+
 /// Protection posée puis retirée : la note redevient telle que la ligne la décrit, mais le texte
 /// d'avant n'est plus là ; l'annuler viderait la note.
 #[test]
@@ -293,12 +341,12 @@ fn journal_deja_nettoye_ni_relu_ni_decode() {
     let decodees = || crate::journal_ia::LIGNES_DECODEES.take();
     banc.coffre_ouvert();
     banc.ops().deplacer("n", Some("coffre")).unwrap();
-    effacer(&banc.magasin).unwrap();
+    effacer(&banc.magasin, &banc.trousseau).unwrap();
     assert!(banc.fichiers_avec(SECRET).is_empty());
     decodees();
 
     // La ligne de « n » du journal courant, et elle seule : pas celle de « m », ni l'archive.
-    effacer(&banc.magasin).unwrap();
+    effacer(&banc.magasin, &banc.trousseau).unwrap();
     assert_eq!(decodees(), 1);
 
     // Archive changée : relue.
@@ -312,15 +360,15 @@ fn journal_deja_nettoye_ni_relu_ni_decode() {
     .unwrap();
     ligne["apres"]["blocks"] = serde_json::json!([{"id": "b", "text": SECRET}]);
     fs::write(banc.archive(), format!("{ligne}\n")).unwrap();
-    effacer(&banc.magasin).unwrap();
+    effacer(&banc.magasin, &banc.trousseau).unwrap();
     assert!(banc.fichiers_avec(SECRET).is_empty());
 
     // Autre note protégée : tout est relu.
     let archive = banc.dossier.chemin().join("ia-journal-20260102-030406.jsonl");
     fs::write(&archive, format!("{ligne}\n").replace("\"n\"", "\"m\"")).unwrap();
-    effacer(&banc.magasin).unwrap();
+    effacer(&banc.magasin, &banc.trousseau).unwrap();
     assert_eq!(banc.fichiers_avec(SECRET), [archive]);
     banc.ops().deplacer("m", Some("coffre")).unwrap();
-    effacer(&banc.magasin).unwrap();
+    effacer(&banc.magasin, &banc.trousseau).unwrap();
     assert!(banc.fichiers_avec(SECRET).is_empty() && banc.fichiers_avec(AUTRE).is_empty());
 }

@@ -14,8 +14,10 @@ import com.note36.app.data.NotesRepository
 import com.note36.app.data.PageWord
 import com.note36.app.data.StyleSpan
 import com.note36.app.data.Suppressions
+import com.note36.app.data.TITRE_MAX
 import com.note36.app.data.TableData
 import com.note36.app.data.TextStyles
+import com.note36.app.data.debut
 import com.note36.app.data.idsDesImages
 import com.note36.app.data.exchange.Exporter
 import com.note36.app.ui.theme.Palette
@@ -1476,7 +1478,7 @@ class WebApi(context: Context) {
      * en-tête HTTP. Les caractères de contrôle en sont retirés ici, une fois pour toutes.
      */
     private fun nettoyerTitre(brut: String): String =
-        brut.filter { it >= ' ' || it == '\t' }.trim().take(TITRE_MAX)
+        brut.filter { it >= ' ' || it == '\t' }.trim().debut(TITRE_MAX)
 
     /** Bornes de ce qui vient du réseau ; reprises par [SyncApi]. */
     internal companion object {
@@ -1488,7 +1490,6 @@ class WebApi(context: Context) {
         const val COLONNES_MAX = 100
         const val CELLULE_MAX = 10_000
         const val TOTAL_MAX = 2_000_000
-        const val TITRE_MAX = 200
         const val CELLULES_STYLE_MAX = 20_000
         /** Images d'une même cellule (1.27, D-064). */
         const val IMAGES_PAR_CELLULE_MAX = 50

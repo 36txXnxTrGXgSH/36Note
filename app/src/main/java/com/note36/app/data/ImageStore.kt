@@ -75,6 +75,10 @@ object ImageStore {
         return File(dossier(context), "$id.img")
     }
 
+    /** Identifiants des images dont ce téléphone a le fichier. */
+    fun presentes(context: Context): Set<String> =
+        dossier(context).list().orEmpty().filter { it.endsWith(".img") }.mapTo(HashSet()) { it.removeSuffix(".img") }
+
     fun existe(context: Context, id: String): Boolean = runCatching { fichier(context, id).exists() }.getOrDefault(false)
 
     /**

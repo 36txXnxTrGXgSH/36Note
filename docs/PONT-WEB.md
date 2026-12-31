@@ -579,7 +579,7 @@ Rust), jamais par date.
 
 | Adresse | Réponse |
 |---|---|
-| `GET /api/sync/etat` | `{api: 1, appareil, version, nombre, empreinteListe, elements: [{id, empreinte, modifie}], suppressions: [{id, supprimeLe, origine}]}` — aucun titre, aucun contenu. `appareil` : UUID tiré une fois (`Settings.identifiantAppareil`). `nombre` et `empreinteListe` (décision D-032) : nombre d'éléments et SHA-256 de `<id>:<empreinte>\n` par identifiant croissant (`Empreinte.deListe`, même calcul que `synchro::empreinte_liste` côté Windows) ; le PC n'applique rien, et surtout aucune suppression, si la liste reçue ne leur correspond pas. |
+| `GET /api/sync/etat` | `{api: 1, appareil, version, nombre, empreinteListe, elements: [{id, empreinte, modifie}], imagesAbsentes: [id], suppressions: [{id, supprimeLe, origine}]}` — aucun titre, aucun contenu. `imagesAbsentes` (1.28) : images citées par une note et dont le fichier manque ici ; le PC renvoie la note telle quelle avec elles. `appareil` : UUID tiré une fois (`Settings.identifiantAppareil`). `nombre` et `empreinteListe` (décision D-032) : nombre d'éléments et SHA-256 de `<id>:<empreinte>\n` par identifiant croissant (`Empreinte.deListe`, même calcul que `synchro::empreinte_liste` côté Windows) ; le PC n'applique rien, et surtout aucune suppression, si la liste reçue ne leur correspond pas. |
 | `POST /api/sync/lire {ids}` | `{elements: [Item tel que stocké], absents: [ids]}` ; 500 identifiants au plus. Une note protégée part **chiffrée** (`encrypted`, `blocks` vide), même coffre ouvert. |
 | `GET /api/sync/image?id=` | le fichier `.img` tel quel (texte base64 chiffré) ; 404 s'il manque. |
 | `POST /api/sync/appliquer` | voir ci-dessous. |
@@ -595,7 +595,8 @@ corps ; 4 Mo sinon) et rend `{ecrits, supprimes, images}`, chacun
   ou à la fois écrit et supprimé, suppression sans empreinte attendue.
 - Un élément illisible par le sérialiseur du modèle, ou hors des bornes de `WebApi` (titre,
   blocs, tableaux), ou **protégé mais envoyé en clair** (`lockOwnerId` avec des `blocks`) : 400
-  pour lui seul.
+  pour lui seul. Une borne que l'élément dépasse **déjà** sur le téléphone ne compte pas : né trop
+  grand ici, il doit pouvoir être modifié depuis le PC (`SyncApi.horsBornes`).
 - Le chiffrement en attente est écrit d'abord (`NoteAccess.flushPendingEncrypt`), puis tout est
   décidé **sous le verrou d'écriture** du dépôt (`NotesRepository.appliquerSynchro`) et appliqué en
   **une** mutation :

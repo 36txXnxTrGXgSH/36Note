@@ -11,6 +11,8 @@ import com.note36.app.data.idsDesImages
 import com.note36.app.data.Item
 import com.note36.app.data.NoteAccess
 import com.note36.app.data.NotesRepository
+import com.note36.app.data.TITRE_MAX
+import com.note36.app.data.TableData
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -83,6 +85,8 @@ class SyncApi(context: Context) {
         nettoyerImages()
         val items = repo.items.value
         val empreintes = items.associate { it.id to Empreinte.de(it) }
+        val presentes = ImageStore.presentes(contexte)
+        val absentes = items.flatMap { imagesDe(it) }.filterTo(LinkedHashSet()) { it !in presentes }
         val corps = buildJsonObject {
             put("api", VERSION_API)
             put("appareil", settings.identifiantAppareil())
@@ -99,6 +103,8 @@ class SyncApi(context: Context) {
                     }
                 }
             }
+            // Une note pareille des deux côtés peut avoir perdu une photo ici : le PC la renvoie.
+            putJsonArray("imagesAbsentes") { absentes.forEach { add(JsonPrimitive(it)) } }
             putJsonArray("suppressions") {
                 repo.suppressions.tous().forEach { avis ->
                     addJsonObject {
@@ -170,7 +176,12 @@ class SyncApi(context: Context) {
             if (!ID.matches(item.id)) return HttpResponse.erreur(400, "Identifiant invalide")
             if (item.id in ordreEcrits) return HttpResponse.erreur(400, "Élément ${item.id} présent deux fois")
             ordreEcrits += item.id
-            val defaut = defaut(item)
+            // Née hors bornes sur ce téléphone (très long tableau importé, titre collé d'avant la 1.28),
+            // une note y est déjà : la refuser au retour bloquerait tous ses changements, sans fin.
+            val defaut = defaut(item) ?: horsBornes(item).let { exces ->
+                if (exces.isEmpty()) null
+                else (exces - repo.find(item.id)?.let(::horsBornes).orEmpty()).firstOrNull()
+            }
             if (defaut != null) {
                 resultats[item.id] = Resultat(item.id, 400, defaut)
             } else {
@@ -266,7 +277,7 @@ class SyncApi(context: Context) {
     /** 507 : le PC n'enregistre aucun accord et recommencera ; le dépôt réessaie de son côté. */
     private fun telephonePlein() = HttpResponse.erreur(
         507,
-        "Le téléphone n'a plus de place pour enregistrer ses notes : libérez-en, puis synchronisez à nouveau"
+        "Le téléphone n'a pas pu enregistrer ses notes : libérez de la place s'il est plein, puis synchronisez à nouveau"
     )
 
     private data class Calcul(
@@ -516,27 +527,13 @@ class SyncApi(context: Context) {
         false
     }
 
-    /** Ce qui interdit d'écrire cet élément (bornes du pont), ou `null`. */
+    /** Ce qui interdit d'écrire cet élément, ou `null`. */
     private fun defaut(item: Item): String? {
         val ids = listOfNotNull(item.parentId, item.lockOwnerId) + item.imageIds +
             item.blocks.map { it.id } + idsDesImages(item.blocks)
         return when {
             ids.any { !ID.matches(it) } -> "Identifiant invalide"
             item.parentId == item.id -> "Élément parent de lui-même"
-            item.title.length > WebApi.TITRE_MAX || item.title.any { it < ' ' && it != '\t' } -> "Titre invalide"
-            item.blocks.size > WebApi.BLOCS_MAX -> "Trop de blocs"
-            item.blocks.any { it.text.length > WebApi.TEXTE_MAX } -> "Bloc trop long"
-            item.blocks.sumOf { it.text.length } > WebApi.TOTAL_MAX -> "Note trop longue"
-            item.blocks.any { bloc ->
-                val table = bloc.table
-                table != null && (table.rows.size > WebApi.LIGNES_MAX ||
-                    table.rows.any { it.size > WebApi.COLONNES_MAX || it.any { c -> c.length > WebApi.CELLULE_MAX } } ||
-                    table.cellSpans.size > WebApi.CELLULES_STYLE_MAX ||
-                    table.cellImages.size > WebApi.CELLULES_STYLE_MAX)
-            } -> "Tableau trop grand"
-            idsDesImages(item.blocks).size > WebApi.BLOCS_MAX -> "Trop d'images"
-            item.imageIds.size > WebApi.BLOCS_MAX -> "Trop d'images"
-            (item.encrypted?.length ?: 0) > WebApi.TOTAL_MAX * 4 -> "Contenu chiffré trop long"
             // Un élément protégé voyage chiffré (D-004) : du texte en clair dans une note protégée
             // contournerait le coffre.
             item.lockOwnerId != null && item.blocks.isNotEmpty() -> "Élément protégé envoyé en clair"
@@ -544,6 +541,24 @@ class SyncApi(context: Context) {
             else -> null
         }
     }
+
+    /** Tout ce qu'une note a de trop grand pour le pont ; vide si elle tient dans ses bornes. */
+    private fun horsBornes(item: Item): Set<String> = buildSet {
+        val blocs = item.blocks
+        if (item.title.length > TITRE_MAX || item.title.any { it < ' ' && it != '\t' }) add("Titre invalide")
+        if (blocs.size > WebApi.BLOCS_MAX) add("Trop de blocs")
+        if (blocs.any { it.text.length > WebApi.TEXTE_MAX }) add("Bloc trop long")
+        if (blocs.sumOf { it.text.length } > WebApi.TOTAL_MAX) add("Note trop longue")
+        if (blocs.any { it.table?.let(::tableauTropGrand) == true }) add("Tableau trop grand")
+        if (maxOf(idsDesImages(blocs).size, item.imageIds.size) > WebApi.BLOCS_MAX) add("Trop d'images")
+        if ((item.encrypted?.length ?: 0) > WebApi.TOTAL_MAX * 4) add("Contenu chiffré trop long")
+    }
+
+    private fun tableauTropGrand(table: TableData): Boolean =
+        table.rows.size > WebApi.LIGNES_MAX ||
+            table.rows.any { it.size > WebApi.COLONNES_MAX || it.any { c -> c.length > WebApi.CELLULE_MAX } } ||
+            table.cellSpans.size > WebApi.CELLULES_STYLE_MAX ||
+            table.cellImages.size > WebApi.CELLULES_STYLE_MAX
 
     // ---------------------------------------------------------------- outils
 

@@ -6,6 +6,9 @@
 //! synchronisation. [`effacer`] les retire. À appeler **après** la transaction qui protège, hors
 //! du verrou.
 //!
+//! La corbeille garde aussi, depuis D-066, d'anciennes versions de notes toujours là : celles-ci ne
+//! sont pas retirées mais chiffrées à leur tour ([`proteger_corbeille`]).
+//!
 //! Le nettoyage regarde toutes les notes protégées, pas seulement celles qui viennent de l'être :
 //! ce qu'un fichier tenu par un autre programme a empêché d'effacer l'est la fois suivante.
 
@@ -15,16 +18,18 @@ mod tests;
 use std::collections::HashSet;
 use std::fs;
 
+use crate::corbeille::{Corbeille, Entree};
 use crate::journal_ia::JournalIa;
 use crate::magasin::{ErreurMagasin, Magasin};
-use crate::modele::Item;
+use crate::modele::{Item, nouvel_id};
+use crate::trousseau::Trousseau;
 
 /// Retire le texte en clair des notes aujourd'hui protégées : du journal de l'IA et de ses
 /// archives, de la copie de secours (remplacée par l'état protégé) et des bases de synchronisation
 /// (`sync/<source>/base/<id>.json` ; la synchronisation suivante se passe d'ancêtre commun).
 ///
 /// ⚠️ Pas depuis une transaction en cours (pas de réentrance du verrou).
-pub fn effacer(magasin: &Magasin) -> Result<(), ErreurMagasin> {
+pub fn effacer(magasin: &Magasin, trousseau: &Trousseau) -> Result<(), ErreurMagasin> {
     let proteges: HashSet<String> = magasin
         .lire()?
         .iter()
@@ -35,6 +40,7 @@ pub fn effacer(magasin: &Magasin) -> Result<(), ErreurMagasin> {
         return Ok(());
     }
     JournalIa::new(magasin).oublier_proteges(&proteges)?;
+    proteger_corbeille(magasin, trousseau)?;
     let en_clair = |item: &Item| proteges.contains(&item.id) && !item.blocks.is_empty();
     magasin.rafraichir_secours_si(&en_clair)?;
 
@@ -54,10 +60,61 @@ pub fn effacer(magasin: &Magasin) -> Result<(), ErreurMagasin> {
     Ok(())
 }
 
+/// Chiffre dans la corbeille les versions écartées en clair d'une note aujourd'hui protégée, avec la
+/// clé de son dossier. Dossier fermé : elles attendent, à refaire à son ouverture.
+///
+/// Une note supprimée avec son dossier, puis revenue, a sa propre entrée : le dossier de l'entrée n'a
+/// pas ce mot de passe, elle n'y serait plus lisible.
+pub fn proteger_corbeille(magasin: &Magasin, trousseau: &Trousseau) -> Result<(), ErreurMagasin> {
+    let base = magasin.lire()?;
+    let chiffree = |ancienne: &Item| -> Option<Item> {
+        let note = (base.iter()).find(|i| i.id == ancienne.id && i.encrypted.is_some())?;
+        let en_clair = ancienne.encrypted.is_none() && !ancienne.blocks.is_empty();
+        en_clair.then(|| trousseau.proteger_comme(note, ancienne))?
+    };
+    let corbeille = magasin.lire_fichier::<Corbeille>()?.valeur;
+    if (corbeille.entrees.iter().flat_map(|e| &e.items)).all(|i| chiffree(i).is_none()) {
+        return Ok(());
+    }
+    let verrou = |item: &Item| {
+        let porteur = item.lock_owner_id.as_ref().filter(|p| **p != item.id)?;
+        base.iter().find(|i| &i.id == porteur)?.lock.clone()
+    };
+    magasin.modifier_fichier(|corbeille: &mut Corbeille| {
+        let mut sorties = Vec::new();
+        for entree in &mut corbeille.entrees {
+            if let [seule] = entree.items.as_mut_slice() {
+                if let Some(item) = chiffree(seule) {
+                    entree.verrou_porteur = verrou(&item);
+                    *seule = item;
+                }
+                continue;
+            }
+            for item in std::mem::take(&mut entree.items) {
+                match chiffree(&item) {
+                    Some(item) => sorties.push(Entree {
+                        id_entree: nouvel_id(),
+                        racine: item.id.clone(),
+                        parent_id_origine: item.parent_id.clone(),
+                        verrou_porteur: verrou(&item),
+                        items: vec![item],
+                        restauration: None,
+                        ..entree.clone()
+                    }),
+                    None => entree.items.push(item),
+                }
+            }
+        }
+        corbeille.entrees.extend(sorties);
+        Ok::<_, ErreurMagasin>(())
+    })?;
+    Ok(())
+}
+
 /// [`effacer`] à la suite d'une protection déjà écrite : un échec ne la remet pas en cause (la
 /// note **est** protégée), il est signalé et le nettoyage reprendra à la protection suivante.
-pub fn effacer_ou_signaler(magasin: &Magasin) {
-    if let Err(erreur) = effacer(magasin) {
+pub fn effacer_ou_signaler(magasin: &Magasin, trousseau: &Trousseau) {
+    if let Err(erreur) = effacer(magasin, trousseau) {
         signaler(&erreur);
     }
 }

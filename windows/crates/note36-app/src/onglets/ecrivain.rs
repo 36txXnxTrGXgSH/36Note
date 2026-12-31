@@ -110,7 +110,7 @@ pub enum Demande {
     Image(DemandeImage),
     /// Panique provoquée (tests de FR-106).
     #[cfg(test)]
-    Paniquer { jeton: u64, id: String },
+    Paniquer { jeton: u64 },
 }
 
 /// Un réglage de `config.json` modifiable depuis les Paramètres (FR-045).
@@ -148,15 +148,13 @@ pub const RAISON_PANIQUE: &str = "erreur interne pendant l’écriture";
 fn reponse_de_panique(demande: &Demande) -> Reponse {
     let echec = || Err(RAISON_PANIQUE.to_owned());
     match demande {
-        Demande::Note { jeton, id, .. } => Reponse::Note {
+        Demande::Note { jeton, .. } => Reponse::Note {
             jeton: *jeton,
-            id: id.clone(),
             issue: IssueNote::Panique,
         },
         #[cfg(test)]
-        Demande::Paniquer { jeton, id } => Reponse::Note {
+        Demande::Paniquer { jeton } => Reponse::Note {
             jeton: *jeton,
-            id: id.clone(),
             issue: IssueNote::Panique,
         },
         Demande::Onglets { ids, actif } => Reponse::Onglets {
@@ -233,8 +231,6 @@ pub fn executer_sans_panique(magasin: &Magasin, trousseau: &Trousseau, demande: 
 pub enum Reponse {
     Note {
         jeton: u64,
-        /// Id de la note au moment de la demande.
-        id: String,
         issue: IssueNote,
     },
     Onglets {
@@ -346,7 +342,7 @@ pub fn executer(magasin: &Magasin, trousseau: &Trousseau, demande: Demande) -> R
                 },
                 Err(e) => IssueNote::Erreur(e),
             };
-            Reponse::Note { jeton, id, issue }
+            Reponse::Note { jeton, issue }
         }
         Demande::Onglets { ids, actif } => {
             let issue = magasin

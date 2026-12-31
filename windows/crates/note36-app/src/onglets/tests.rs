@@ -1106,10 +1106,7 @@ fn une_panique_libere_la_note_et_le_fil_continue() {
         generation: contenu.redaction.edition.generation,
         affiches: contenu.redaction.edition.doc.vers_blocs(),
     });
-    s.ecrivain.envoyer(super::ecrivain::Demande::Paniquer {
-        jeton,
-        id: id.clone(),
-    });
+    s.ecrivain.envoyer(super::ecrivain::Demande::Paniquer { jeton });
     attendre(&mut s, &m);
     let contenu = &s.onglets.actif().unwrap().contenu;
     assert!(contenu.en_vol.is_none(), "la note n'est plus « en vol »");

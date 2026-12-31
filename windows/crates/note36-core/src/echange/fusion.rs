@@ -31,9 +31,10 @@ use std::path::Path;
 
 use super::{ErreurEchange, ImagesInstallees, lire_document};
 use crate::coffres::{self, ErreurCoffre, Releve, porteur_de};
+use crate::doublons::memes_blocs;
 use crate::images;
 use crate::magasin::{ErreurMagasin, Magasin, maintenant_ms};
-use crate::modele::{Block, Item, Note36Document, nouvel_id};
+use crate::modele::{Item, Note36Document, nouvel_id};
 use crate::suppressions;
 use crate::trousseau::Trousseau;
 
@@ -132,18 +133,8 @@ fn cle_de(parent: Option<&str>, item: &Item) -> CleChemin {
     )
 }
 
-/// Même contenu, identifiants des blocs mis à part (ils ne se voient pas).
 fn meme_contenu(a: &Item, b: &Item) -> bool {
-    let sans_id = |bloc: &Block| Block {
-        id: String::new(),
-        ..bloc.clone()
-    };
-    a.encrypted == b.encrypted
-        && a.blocks.len() == b.blocks.len()
-        && a.blocks
-            .iter()
-            .zip(&b.blocks)
-            .all(|(x, y)| sans_id(x) == sans_id(y))
+    a.encrypted == b.encrypted && memes_blocs(&a.blocks, &b.blocks)
 }
 
 /// Une échéance venue du fichier n'est reprise que si elle est encore à venir (`futureExpiry`) :
@@ -711,7 +702,7 @@ pub fn importer_sauvegarde(
             trousseau.oublier_contenu(resultat.remplaces.keys().chain(&bilan.chiffres));
             trousseau.oublier(&bilan.verrous_changes);
             if !bilan.chiffres.is_empty() {
-                crate::traces::effacer_ou_signaler(magasin);
+                crate::traces::effacer_ou_signaler(magasin, trousseau);
             }
             Ok(Issue::Appliquee {
                 changements: resultat.nombre_de_changements(),

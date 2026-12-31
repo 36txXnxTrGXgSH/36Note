@@ -25,7 +25,7 @@ impl Banc {
     }
 
     /// Fait `changement` sur le téléphone.
-    fn sur_le_telephone(&self, changement: impl FnOnce(&Banc)) {
+    pub(super) fn sur_le_telephone(&self, changement: impl FnOnce(&Banc)) {
         let autre = self.autre_cote();
         changement(&autre);
         self.telephone_devient(&autre);
@@ -37,7 +37,7 @@ impl Banc {
     }
 
     /// Synchronise, suppressions confirmées ; `pendant` se passe entre l'analyse et l'écriture.
-    fn synchroniser_avec(&self, pendant: impl FnOnce()) -> (Analyse, Rapport) {
+    pub(super) fn synchroniser_avec(&self, pendant: impl FnOnce()) -> (Analyse, Rapport) {
         let mut distant = DistantTelephone::new(&self.client);
         let analyse = analyser(&self.magasin, &self.source, &mut distant).unwrap();
         pendant();
@@ -49,7 +49,7 @@ impl Banc {
     }
 
     /// Tranche un conflit ; rien ne doit être refusé.
-    fn trancher(&self, analyse: &Analyse, id: &str, choix: Choix) {
+    pub(super) fn trancher(&self, analyse: &Analyse, id: &str, choix: Choix) {
         let mut distant = DistantTelephone::new(&self.client);
         let (magasin, trousseau) = (&self.magasin, &self.trousseau);
         let rapport = resoudre_conflit(magasin, trousseau, analyse, id, choix, &mut distant, 2_000).unwrap();
@@ -60,14 +60,14 @@ impl Banc {
         self.modifier(id, |i| i.title = titre.to_owned());
     }
 
-    fn modifier(&self, id: &str, changer: impl FnOnce(&mut Item)) {
+    pub(super) fn modifier(&self, id: &str, changer: impl FnOnce(&mut Item)) {
         let mut item = self.local(id);
         changer(&mut item);
         self.poser(vec![item]);
     }
 
     /// Réécrit une note protégée dont le dossier est ouvert.
-    fn reecrire(&self, id: &str, texte: &str) {
+    pub(super) fn reecrire(&self, id: &str, texte: &str) {
         let item = self.local(id);
         let blocs = note(id, texte).blocks;
         self.poser(vec![self.trousseau.preparer_ecriture(&item, blocs).unwrap()]);
@@ -77,7 +77,7 @@ impl Banc {
         self.ops().supprimer(id, Origine::Application).unwrap();
     }
 
-    fn creer(&self, parent: &str, titre: &str, texte: &str) -> String {
+    pub(super) fn creer(&self, parent: &str, titre: &str, texte: &str) -> String {
         let blocs = note("x", texte).blocks;
         self.ops().creer_note(Some(parent), titre, 0, blocs).unwrap()
     }
@@ -88,7 +88,7 @@ fn carte(items: &[Item]) -> BTreeMap<String, Item> {
 }
 
 /// `banc_avec_coffre`, avec un sous-dossier « s » (note « e5 ») dans « c ».
-fn banc_avec_sous_dossier() -> Banc {
+pub(super) fn banc_avec_sous_dossier() -> Banc {
     let banc = Banc::nouveau();
     let dans = |parent: &str, item: Item| Item {
         parent_id: Some(parent.into()),
@@ -111,7 +111,7 @@ fn banc_avec_sous_dossier() -> Banc {
 }
 
 /// Les deux côtés identiques, plus rien à faire, accord enregistré.
-fn verifier_a_jour(banc: &Banc) {
+pub(super) fn verifier_a_jour(banc: &Banc) {
     let (analyse, rapport) = banc.synchroniser();
     assert_eq!(analyse.plan.compteurs(), Default::default());
     assert!(
@@ -123,6 +123,54 @@ fn verifier_a_jour(banc: &Banc) {
     };
     let ici = carte(&banc.magasin.lire().unwrap());
     assert_eq!(empreintes(&ici), empreintes(&banc.tel().items));
+}
+
+/// Modifiées ou supprimées ici pendant une synchronisation qui n'avait rien à y faire : la suivante
+/// envoie ces changements, sans demander si la note a été « créée des deux côtés ».
+#[test]
+fn changement_pendant_une_synchro_sans_rien_a_faire() {
+    let banc = banc_avec_sous_dossier();
+    banc.synchroniser_avec(|| {
+        banc.renommer("c", "Autre nom");
+        banc.renommer("l", "Autre titre");
+        banc.supprimer("e0");
+    });
+    let (analyse, rapport) = banc.synchroniser_avec(|| {});
+    assert_eq!(analyse.plan.compteurs().conflits, 0, "{:?}", analyse.plan);
+    assert!(rapport.refuses.is_empty(), "{:?}", rapport.refuses);
+    assert_eq!(banc.tel().items["c"].title, "Autre nom");
+    assert!(!banc.tel().items.contains_key("e0"));
+    verifier_a_jour(&banc);
+}
+
+/// Dossier protégé supprimé ici, une de ses notes modifiée sur le téléphone ; la suppression est
+/// gardée. La version du téléphone va dans la corbeille avec son dossier : seule, plus aucun mot de
+/// passe ne l'ouvrirait.
+#[test]
+fn version_ecartee_dont_le_dossier_protege_n_est_plus_ici() {
+    let banc = banc_avec_sous_dossier();
+    banc.sur_le_telephone(|tel| {
+        tel.ops().ouvrir("c", MDP).unwrap();
+        tel.reecrire("e0", "écrit sur le téléphone");
+    });
+    banc.supprimer("c");
+    let avant = banc.ops().lister_corbeille().unwrap().len();
+    let (analyse, _) = banc.synchroniser_avec(|| {});
+    banc.trancher(&analyse, "e0", Choix::GarderPc);
+    banc.synchroniser_avec(|| {});
+    verifier_a_jour(&banc);
+    assert_eq!(banc.ids(), ["l"]);
+
+    let corbeille = banc.ops().lister_corbeille().unwrap();
+    assert_eq!(corbeille.len(), avant + 1);
+    let entree = corbeille.iter().max_by_key(|e| e.supprime_le).unwrap();
+    let revenus = banc.ops().restaurer(&entree.id_entree).unwrap();
+    assert_eq!(revenus.len(), 2, "le dossier et la note");
+    let dossier = revenus.iter().find(|id| banc.local(id).est_dossier()).unwrap();
+    let note = revenus.iter().find(|id| banc.local(id).est_note()).unwrap();
+    banc.ops().ouvrir(dossier, MDP).unwrap();
+    let blocs = banc.trousseau.blocs_de(&banc.local(note)).unwrap();
+    assert_eq!(blocs[0].text, "écrit sur le téléphone");
 }
 
 // ------------------------------ mot de passe changé, dossier avec un sous-dossier
@@ -255,6 +303,296 @@ fn mot_de_passe_change_ici_pendant_la_synchro() {
     assert!(rapport.refuses.contains_key("c"), "{:?}", rapport.refuses);
     assert_eq!(tout_lisible(banc.magasin.lire().unwrap().iter(), NOUVEAU_MDP), 6);
     assert_eq!(tout_lisible(banc.tel().items.values(), MDP), 7);
+}
+
+/// Mot de passe changé sur le téléphone entre l'analyse et l'envoi, puis dossier refermé : la note ajoutée
+/// ici, chiffrée avec l'ancien, n'y entre pas. Le téléphone ne pourrait pas s'en apercevoir seul, et plus
+/// aucun mot de passe ne l'ouvrirait.
+#[test]
+fn mot_de_passe_change_la_bas_pendant_l_envoi_d_une_note() {
+    let banc = banc_avec_sous_dossier();
+    let ajoutee = banc.creer("c", "Ajoutée", "ajoutée ici");
+    banc.poser(vec![note("l", "libre, modifiée")]);
+    let changer = || banc.sur_le_telephone(|t| changer(t, "c", MDP, NOUVEAU_MDP));
+    let (_, rapport) = banc.synchroniser_avec(changer);
+    assert_eq!(tout_lisible(banc.tel().items.values(), NOUVEAU_MDP), 6);
+    assert!(rapport.refuses.contains_key(&ajoutee) && !rapport.refuses.contains_key("c"));
+    assert_eq!(textes(&banc.tel().items["l"]), ["libre, modifiée"]);
+
+    banc.ops().retirer_protection("c").unwrap();
+    banc.sur_le_telephone(|t| {
+        t.ouvrir_coffre(NOUVEAU_MDP);
+        retirer(t, "c");
+    });
+    for _ in 0..2 {
+        banc.synchroniser();
+    }
+    verifier_a_jour(&banc);
+    assert_eq!(textes(&banc.tel().items[&ajoutee]), ["ajoutée ici"]);
+}
+
+/// Le même changement, juste après la dernière lecture : le téléphone le voit au dossier témoin joint à la
+/// note, et la refuse. Le témoin lui-même n'est jamais écrit.
+#[test]
+fn dossier_temoin_refuse_la_note_a_l_ancien_mot_de_passe() {
+    let banc = banc_avec_sous_dossier();
+    banc.tel().a_jour = true;
+    let ajoutee = banc.creer("c", "Ajoutée", "ajoutée ici");
+    let mut envoi = Envoi::default();
+    envoi.ecrire.push((banc.local(&ajoutee), None));
+    banc.sur_le_telephone(|t| changer(t, "c", MDP, NOUVEAU_MDP));
+    let avant = banc.tel().items.clone();
+    envoi
+        .temoins
+        .push((banc.local("c"), Some(empreinte(&avant["c"]))));
+    let retour = DistantTelephone::new(&banc.client).appliquer(&envoi).unwrap();
+    assert_eq!(retour.refuses.keys().collect::<Vec<_>>(), [&ajoutee]);
+    assert_eq!(banc.tel().items, avant);
+}
+
+/// Dossier rangé dans un dossier protégé d'un côté, renommé de l'autre, et sa note changée des deux :
+/// garder chacun son côté est impossible. Le message dit par quoi commencer, et le suivre suffit.
+#[test]
+fn dossier_range_dans_un_dossier_protege_d_un_seul_cote() {
+    for range_ici in [false, true] {
+        let banc = Banc::nouveau();
+        let dedans = Item {
+            parent_id: Some("d".into()),
+            ..note("n", "secret")
+        };
+        banc.poser(vec![
+            dossier_invente("d"),
+            dedans,
+            dossier_invente("c"),
+            note("l", "libre"),
+        ]);
+        banc.ops().proteger("c", MDP, false).unwrap();
+        banc.synchroniser();
+        let ranger = |b: &Banc, texte| {
+            b.ouvrir_coffre(MDP);
+            deplacer(b, "d", Some("c"));
+            b.reecrire("n", texte);
+        };
+        let renommer = |b: &Banc, texte| {
+            b.renommer("d", "Renommé");
+            b.reecrire("n", texte);
+        };
+        if range_ici {
+            ranger(&banc, "écrite ici");
+            banc.sur_le_telephone(|t| renommer(t, "écrite là-bas"));
+        } else {
+            renommer(&banc, "écrite ici");
+            banc.sur_le_telephone(|t| ranger(t, "écrite là-bas"));
+        }
+        banc.ouvrir_coffre(MDP);
+        let analyse = banc.analyser();
+        let refus = |id, choix| {
+            let mut distant = DistantTelephone::new(&banc.client);
+            let (magasin, trousseau) = (&banc.magasin, &banc.trousseau);
+            let rapport = resoudre_conflit(magasin, trousseau, &analyse, id, choix, &mut distant, 1);
+            rapport.unwrap().refuses[id].clone()
+        };
+        if range_ici {
+            for (id, choix) in [
+                ("d", Choix::GarderPc),
+                ("d", Choix::GarderDistant),
+                ("n", Choix::GarderPc),
+            ] {
+                assert!(refus(id, choix).contains("sortez-le de ce dossier protégé"));
+            }
+            deplacer(&banc, "d", None);
+        } else {
+            assert!(refus("d", Choix::GarderPc).contains("gardez d'abord, pour ce dossier"));
+            assert!(refus("n", Choix::GarderDistant).contains("gardez d'abord, pour ce dossier"));
+            banc.trancher(&analyse, "d", Choix::GarderDistant);
+        }
+        let analyse = banc.synchroniser().0;
+        for (id, decision) in &analyse.plan.decisions {
+            if matches!(decision.action, Action::Conflit(_)) {
+                banc.trancher(&analyse, id, Choix::GarderPc);
+            }
+        }
+        banc.synchroniser();
+        verifier_a_jour(&banc);
+        let base = banc.magasin.lire().unwrap();
+        let n = base.iter().find(|i| i.id == "n").unwrap();
+        assert_eq!(banc.trousseau.blocs_de(n).unwrap()[0].text, "écrite ici");
+    }
+}
+
+/// Le téléphone, et ce que l'utilisateur fait ici pendant qu'une image arrive.
+struct PendantUneImage<'a, F: FnMut()>(DistantTelephone<'a>, F);
+
+impl<F: FnMut()> Distant for PendantUneImage<'_, F> {
+    fn etat(&mut self) -> Resultat<EtatDistant> {
+        self.0.etat()
+    }
+    fn lire(&mut self, ids: &[String]) -> Resultat<Vec<Item>> {
+        self.0.lire(ids)
+    }
+    fn lire_image(&mut self, id: &str) -> Resultat<Option<String>> {
+        (self.1)();
+        self.0.lire_image(id)
+    }
+    fn appliquer(&mut self, envoi: &Envoi) -> Resultat<Retour> {
+        self.0.appliquer(envoi)
+    }
+}
+
+/// Mot de passe changé ici pendant qu'une photo arrive : rien n'est écrit, et ce n'est pas une erreur ;
+/// la synchronisation suivante fait tout.
+#[test]
+fn mot_de_passe_change_ici_pendant_la_reception_d_une_image() {
+    let banc = banc_avec_sous_dossier();
+    let photo = Item {
+        image_ids: vec!["img-1".into()],
+        ..note("photo", "avec une photo")
+    };
+    banc.tel()
+        .images
+        .insert("img-1".into(), "Q2hpZmZyZURlTCdpbWFnZUludmVudGVl".into());
+    banc.tel().items.insert("photo".into(), photo);
+    let analyse = analyser(
+        &banc.magasin,
+        &banc.source,
+        &mut DistantTelephone::new(&banc.client),
+    )
+    .unwrap();
+    let mut fois = 0;
+    let changer = || {
+        fois += 1;
+        if fois == 1 {
+            banc.ops().changer_mot_de_passe("c", MDP, NOUVEAU_MDP).unwrap();
+        }
+    };
+    let mut distant = PendantUneImage(DistantTelephone::new(&banc.client), changer);
+    let acceptes = BTreeSet::from(["photo".to_owned()]);
+    let (magasin, trousseau) = (&banc.magasin, &banc.trousseau);
+    let rapport = appliquer(magasin, trousseau, &analyse, &acceptes, true, &mut distant, 1).unwrap();
+    assert!(rapport.modifies_depuis_analyse.contains("c") && rapport.appliques.is_empty());
+    assert!(!banc.ids().contains(&"photo".to_owned()));
+    assert!(banc.synchroniser().1.refuses.is_empty());
+    verifier_a_jour(&banc);
+    assert_eq!(tout_lisible(banc.magasin.lire().unwrap().iter(), NOUVEAU_MDP), 6);
+}
+
+/// Mot de passe mis sur le téléphone, et note créée ici dans ce dossier pendant qu'une photo arrive : il
+/// n'est pas ouvert ici, elle ne peut pas y être chiffrée. Rien n'est écrit, et ce n'est pas une erreur ;
+/// la synchronisation suivante dit quoi faire.
+#[test]
+fn note_creee_ici_dans_un_dossier_qui_arrive_protege() {
+    let banc = Banc::nouveau();
+    let dedans = Item {
+        parent_id: Some("c".into()),
+        ..note("n", "secret")
+    };
+    banc.poser(vec![dossier_invente("c"), dedans, note("l", "libre")]);
+    banc.synchroniser();
+    let photo = Item {
+        image_ids: vec!["img-1".into()],
+        ..note("l", "libre, avec une photo")
+    };
+    banc.tel()
+        .images
+        .insert("img-1".into(), "Q2hpZmZyZURlTCdpbWFnZUludmVudGVl".into());
+    banc.sur_le_telephone(|t| {
+        t.ops().proteger("c", MDP, false).unwrap();
+        t.poser(vec![photo]);
+    });
+    banc.trousseau.tout_fermer();
+    let mut creee = String::new();
+    let analyse = banc.analyser();
+    let acceptes: BTreeSet<String> = ["c", "n", "l"].map(str::to_owned).into();
+    let rapport = {
+        let creer = || creee = banc.creer("c", "Créée", "créée ici");
+        let mut distant = PendantUneImage(DistantTelephone::new(&banc.client), creer);
+        let (magasin, trousseau) = (&banc.magasin, &banc.trousseau);
+        appliquer(magasin, trousseau, &analyse, &acceptes, true, &mut distant, 1).unwrap()
+    };
+    assert!(rapport.modifies_depuis_analyse.contains(&creee) && rapport.appliques.is_empty());
+
+    let refuses = banc.synchroniser().1.refuses;
+    assert!(
+        refuses["c"].contains("Retirez son mot de passe partout"),
+        "{refuses:?}"
+    );
+    assert_eq!(textes(&banc.local("l")), ["libre, avec une photo"]);
+    banc.sur_le_telephone(|t| {
+        t.ouvrir_coffre(MDP);
+        retirer(t, "c");
+    });
+    banc.synchroniser();
+    verifier_a_jour(&banc);
+    assert_eq!(textes(&banc.tel().items[&creee]), ["créée ici"]);
+}
+
+/// Note rangée dans un dossier sur le téléphone, dossier supprimé ici avant ou pendant la réception : elle ne
+/// va pas dans un dossier qui n'est plus là, où personne ne la verrait. Elle attend où elle est.
+#[test]
+fn note_rangee_la_bas_dans_un_dossier_supprime_ici_entre_temps() {
+    for pendant in [false, true] {
+        let banc = Banc::nouveau();
+        banc.poser(vec![dossier_invente("d"), note("n", "à la racine")]);
+        banc.synchroniser();
+        banc.tel()
+            .images
+            .insert("img-1".into(), "Q2hpZmZyZURlTCdpbWFnZUludmVudGVl".into());
+        let sous_dossier = Item {
+            parent_id: Some("d".into()),
+            ..dossier_invente("s")
+        };
+        let rangee = Item {
+            parent_id: Some("s".into()),
+            image_ids: vec!["img-1".into()],
+            ..note("n", "rangée, avec une photo")
+        };
+        banc.sur_le_telephone(|t| t.poser(vec![sous_dossier, rangee]));
+        let analyse = banc.analyser();
+        let acceptes: BTreeSet<String> = ["s", "n"].map(str::to_owned).into();
+        let mut present = true;
+        let mut supprimer = || {
+            if std::mem::take(&mut present) {
+                let operations = Operations::new(&banc.magasin, &banc.trousseau);
+                operations.supprimer("d", Origine::Application).unwrap();
+            }
+        };
+        if !pendant {
+            supprimer();
+        }
+        let mut distant = PendantUneImage(DistantTelephone::new(&banc.client), supprimer);
+        let (magasin, trousseau) = (&banc.magasin, &banc.trousseau);
+        appliquer(magasin, trousseau, &analyse, &acceptes, true, &mut distant, 1).unwrap();
+        let base = banc.magasin.lire().unwrap();
+        assert_eq!(base.len(), 1, "pendant {pendant} : {base:?}");
+        assert_eq!(textes(&banc.local("n")), ["à la racine"]);
+
+        banc.synchroniser();
+        assert_eq!(textes(&banc.local("n")), ["rangée, avec une photo"]);
+        let base = banc.magasin.lire().unwrap();
+        for item in base.iter() {
+            let parent = item.parent_id.as_ref();
+            assert!(parent.is_none_or(|p| base.iter().any(|i| &i.id == p)), "{base:?}");
+        }
+    }
+}
+
+/// Dossier protégé supprimé sur le téléphone, note ajoutée dedans ici : il attend en entier, le message
+/// nomme ce dossier, et le suivre suffit.
+#[test]
+fn note_ajoutee_dans_un_dossier_protege_supprime_la_bas() {
+    let banc = banc_avec_sous_dossier();
+    let avant = banc.ids().len();
+    let nouveau = banc.ops().creer_dossier(Some("c"), "Nouveau", 0).unwrap();
+    let ajoutee = banc.creer(&nouveau, "Ajoutée", "ajoutée ici");
+    banc.sur_le_telephone(|t| t.supprimer("c"));
+    for _ in 0..2 {
+        let refuses = banc.synchroniser().1.refuses;
+        assert_eq!(refuses.keys().collect::<Vec<_>>(), ["c"], "{refuses:?}");
+        assert_eq!(banc.ids().len(), avant + 2);
+    }
+    banc.ops().retirer_protection("c").unwrap();
+    assert!(banc.synchroniser().1.refuses.is_empty());
+    assert!(banc.ids().contains(&ajoutee) && banc.tel().items.contains_key(&ajoutee));
 }
 
 /// Une note qui a son propre mot de passe, supprimée sur le téléphone : son verrou part avec elle,
@@ -787,7 +1125,7 @@ fn essayer_les_paires(choisie: impl Fn(usize, usize, bool) -> bool) {
     let suivante = std::sync::atomic::AtomicUsize::new(0);
     let issues = Mutex::new(Vec::new());
     std::thread::scope(|fils| {
-        for _ in 0..6 {
+        for _ in 0..longues_suites::reglage("NOTE36_FILS", 6) {
             fils.spawn(|| {
                 // Un `Banc` par fil : le départ n'est lu que par son magasin.
                 while let Some(&(a, b, ouvert, a_jour)) =
@@ -821,4 +1159,158 @@ fn essayer_les_paires(choisie: impl Fn(usize, usize, bool) -> bool) {
         issues.len(),
         echecs.join("\n")
     );
+}
+
+/// Dossier protégé ici, pas encore sur le téléphone, qui vient d'y ranger une note en conflit : son
+/// refus, écrit pour un développeur, ne se montre pas tel quel.
+#[test]
+fn refus_de_la_regle_des_dossiers_dit_en_clair() {
+    let banc = Banc::nouveau();
+    banc.poser(vec![dossier_invente("c"), note("n", "départ")]);
+    banc.synchroniser();
+    banc.ops().proteger("c", MDP, false).unwrap();
+    banc.poser(vec![note("n", "changée ici")]);
+    banc.tel().items.insert(
+        "n".into(),
+        Item {
+            parent_id: Some("c".into()),
+            ..note("n", "rangée au téléphone")
+        },
+    );
+    let (analyse, _) = banc.essayer().expect("rien ne bloque la synchro");
+    let (magasin, trousseau) = (&banc.magasin, &banc.trousseau);
+    let mut distant = DistantTelephone::new(&banc.client);
+    let choix = Choix::GarderDistant;
+    let rapport = resoudre_conflit(magasin, trousseau, &analyse, "n", choix, &mut distant, 2_000).unwrap();
+    let refus = &rapport.refuses["n"];
+    assert!(refus.contains("synchronisez à nouveau"), "{refus}");
+    assert!(
+        !refus.contains("Opération refusée") && !refus.contains("(n)"),
+        "{refus}"
+    );
+}
+
+/// Dossier protégé renommé des deux côtés, et une de ses notes changée des deux côtés : les deux choix
+/// partent d'une seule comparaison, le dossier d'abord. Son nom changé par ce PC ne refuse pas la note.
+#[test]
+fn choix_sur_un_dossier_protege_puis_sur_sa_note() {
+    let banc = banc_avec_coffre();
+    banc.renommer("c", "Ici");
+    banc.ouvrir_coffre(MDP);
+    banc.reecrire("e1", "secret 1, ici");
+    banc.sur_le_telephone(|t| {
+        t.renommer("c", "Là-bas");
+        t.ouvrir_coffre(MDP);
+        t.reecrire("e1", "secret 1, là-bas");
+    });
+    let analyse = banc.analyser();
+    banc.trancher(&analyse, "c", Choix::GarderPc);
+    banc.trancher(&analyse, "e1", Choix::GarderPc);
+    assert_eq!(banc.tel().items["c"].title, "Ici");
+    verifier_a_jour(&banc);
+}
+
+/// Mot de passe mis puis retiré sur le téléphone, le PC l'ayant reçu entre les deux par une synchro
+/// coupée avant la fin. Le téléphone est revenu à la version du dernier accord noté : pris pour
+/// inchangé, il recevait de nouveau le mot de passe.
+#[test]
+fn mot_de_passe_retire_sur_le_telephone_apres_une_synchro_coupee() {
+    let banc = Banc::nouveau();
+    let secret = Item {
+        parent_id: Some("c".into()),
+        ..note("n", "secret")
+    };
+    banc.poser(vec![dossier_invente("c"), secret]);
+    banc.synchroniser();
+    banc.sur_le_telephone(|t| t.ops().proteger("c", MDP, false).unwrap());
+    banc.poser(vec![note("x", "à envoyer")]);
+    let faits = banc.tel().appliques;
+    banc.tel().coupe_apres = Some(faits);
+    assert!(banc.essayer().is_err());
+    assert!(banc.local("c").lock.is_some(), "reçu avant la coupure");
+    banc.sur_le_telephone(|t| {
+        t.ouvrir_coffre(MDP);
+        retirer(t, "c");
+    });
+
+    assert!(banc.synchroniser().1.refuses.is_empty());
+    assert!(banc.local("c").lock.is_none() && banc.tel().items["c"].lock.is_none());
+    assert_eq!(textes(&banc.local("n")), ["secret"]);
+    verifier_a_jour(&banc);
+}
+
+/// Ce qui est arrivé avant la coupure compte comme après une synchro finie, quoi que chaque côté en
+/// fasse ensuite : mêmes copies, mêmes questions, même version commune pour comparer, mêmes photos.
+#[test]
+fn recu_avant_la_coupure_comme_apres_une_synchro_finie() {
+    let la_bas = ["rien", "reecrite", "supprimee", "remise"];
+    let ici = ["rien", "reecrite", "supprimee"];
+    let ids = || (la_bas.iter()).flat_map(|t| ici.iter().map(move |p| (format!("{t}-{p}"), *t, *p)));
+    let version = |id: &str, texte: &str, date: i64, photo: bool| Item {
+        updated_at: date,
+        image_ids: (photo.then(|| format!("img-{id}"))).into_iter().collect(),
+        ..note(id, texte)
+    };
+    let issue = |coupee: bool| {
+        let banc = Banc::nouveau();
+        banc.poser(ids().map(|(id, ..)| version(&id, "un", 1, false)).collect());
+        banc.synchroniser();
+        for (id, ..) in ids() {
+            let mut tel = banc.tel();
+            tel.items.insert(id.clone(), version(&id, "deux", 2, true));
+            tel.images.insert(format!("img-{id}"), "A".repeat(20));
+        }
+        banc.poser(vec![note("x", "à envoyer")]);
+        let faits = banc.tel().appliques;
+        banc.tel().coupe_apres = coupee.then_some(faits);
+        assert_eq!(banc.essayer().is_err(), coupee);
+        for (id, la_bas, ici) in ids() {
+            match la_bas {
+                "reecrite" => drop(
+                    banc.tel()
+                        .items
+                        .insert(id.clone(), version(&id, "là-bas", 3, true)),
+                ),
+                "supprimee" => drop(banc.tel().items.remove(&id)),
+                "remise" => drop(banc.tel().items.insert(id.clone(), version(&id, "un", 1, false))),
+                _ => {}
+            }
+            match ici {
+                "reecrite" => banc.poser(vec![version(&id, "ici", 4, true)]),
+                "supprimee" => banc.supprimer(&id),
+                _ => {}
+            }
+        }
+        let (analyse, rapport) = banc.essayer().unwrap();
+        assert!(rapport.refuses.is_empty() && rapport.registre_mis_a_jour);
+        let actions: BTreeMap<String, Action> = (ids().map(|(id, ..)| id))
+            .map(|id| (id.clone(), analyse.plan.action(&id)))
+            .collect();
+        let accords = lire_registre(&banc.magasin, &banc.source).unwrap().elements;
+        let accords: BTreeMap<String, String> =
+            accords.into_iter().map(|(id, a)| (id, a.empreinte)).collect();
+        let bases: BTreeSet<String> = accords.keys().cloned().collect();
+        let bases = crate::registre::lire_bases(&banc.magasin, &banc.source, &bases).unwrap();
+        let notes = carte(&banc.magasin.lire().unwrap());
+        let racine = banc.magasin.emplacement().racine().to_path_buf();
+        let photos = note36_core::images::presentes(&racine).unwrap();
+        let tel = banc.tel();
+        (
+            actions,
+            accords,
+            bases,
+            notes,
+            photos,
+            tel.items.clone(),
+            tel.images.clone(),
+        )
+    };
+    let coupee = issue(true);
+    assert_eq!(coupee, issue(false));
+    let action = |id: &str| coupee.0[id];
+    let conflit = |id: &str| matches!(action(id), Action::Conflit(_));
+    assert_eq!(action("reecrite-rien"), Action::CopierVersLocal);
+    assert_eq!(action("remise-rien"), Action::CopierVersLocal);
+    assert!(conflit("reecrite-reecrite") && conflit("remise-reecrite") && conflit("supprimee-reecrite"));
+    assert_eq!(textes(&coupee.2["reecrite-reecrite"]), ["deux"]);
 }

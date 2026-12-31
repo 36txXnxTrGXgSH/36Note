@@ -11,6 +11,10 @@ fun messageSansProtection(dessus: Item?): String =
     if (dessus == null) "Le contenu sera de nouveau enregistré en clair sur l'appareil."
     else "Le contenu restera protégé par le dossier « ${dessus.title.ifBlank { "Sans titre" }} » qui le contient."
 
+/** Où retirer la protection d'un élément qui tient la sienne de [dossier]. */
+fun messageProtegePar(dossier: Item): String =
+    "Protégé par le dossier « ${dossier.title.ifBlank { "Sans titre" }} » : la protection se retire depuis ce dossier"
+
 /** Enchaînements liés à la biométrie (activation puis déverrouillage). */
 object LockFlow {
 

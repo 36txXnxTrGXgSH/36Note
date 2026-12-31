@@ -310,7 +310,7 @@ sinon 403, avant le contrôle du jeton.
 
 | Adresse | Rôle |
 |---|---|
-| `GET /api/sync/etat` | `{api, appareil, version, nombre, empreinteListe, elements, suppressions}`, sans titre ni contenu |
+| `GET /api/sync/etat` | `{api, appareil, version, nombre, empreinteListe, elements, imagesAbsentes, suppressions}`, sans titre ni contenu |
 | `POST /api/sync/lire {ids}` | éléments tels que stockés (une note protégée part chiffrée) |
 | `GET /api/sync/image?id=` | fichier d'image tel quel (chiffré) |
 | `POST /api/sync/appliquer` | écritures et suppressions conditionnées par empreinte, en une mutation |

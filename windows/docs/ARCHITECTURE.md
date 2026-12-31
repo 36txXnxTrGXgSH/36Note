@@ -1646,7 +1646,7 @@ Protection par mot de passe : `setLock`, `removeLock`, `moveItem`, `unlock`, `re
   `elements/<id>.36e` (JSON de l'`Item`, champs inconnus compris ; une note protégée y garde sa
   forme chiffrée, chiffrée une seconde fois) ; `images/<id>.36i` (contenu du `.img`, déjà
   chiffré) ; `suppressions/<appareil>.36e` (`AvisDeSuppression` : `format`, `avis[{id,
-  supprimeLe}]`) ; `appareils/<appareil>.36e` (`RegistreAppareil` : `format`, `nom`,
+  supprimeLe, empreinte?}]` ; `empreinte` = version supprimée) ; `appareils/<appareil>.36e` (`RegistreAppareil` : `format`, `nom`,
   `derniereSynchro`, `empreintes` par id). Tous gardent leurs champs inconnus.
 - Clé = PBKDF2-HMAC-SHA256 de la phrase (primitives de `note36_core::chiffrement`) ; chaque
   `.36e`/`.36i` = charge AES-256-GCM base64. Les noms de fichiers sont des identifiants seuls
@@ -2164,9 +2164,22 @@ Protection par mot de passe : `setLock`, `removeLock`, `moveItem`, `unlock`, `re
     changé d'un côté et contenu de l'autre (le retirer des deux côtés, synchroniser, le remettre),
     dossier fermé où une note entre, ou dont elle sort (l'ouvrir), dossier supprimé d'un côté (le supprimer
     aussi, ou retirer son mot de passe). Le reste se synchronise.
+  - Mot de passe changé d'un côté et contenu de l'autre : les sous-dossiers modifiés attendent aussi
+    (`Cotes::sous_dossiers`), sinon ils auraient changé des deux côtés une fois le mot de passe retiré.
+    Ceux qu'on sort du dossier passent.
+  - `Registre::illisibles` (`Illisible{empreinte, dossier, sel}`) : notes de l'autre côté que le mot de
+    passe de leur dossier, ouvert ici, n'ouvre pas (écrites sur un PC avec l'ancien pendant qu'il
+    changeait ailleurs). Chacune attend seule et n'empêche ni le reste, ni de retirer ce mot de passe.
+    Oubliée dès que sa version, ou le mot de passe, change.
+  - `Envoi::temoins` : dossiers protégés des notes chiffrées qui partent, joints sans être écrits. Si leur
+    mot de passe a changé de l'autre côté depuis l'analyse, ces notes sont refusées : elles y seraient
+    illisibles pour toujours. Un dossier seulement renommé ne refuse rien.
+  - Un sous-dossier n'a pas de contenu : recevoir ou perdre le mot de passe de son dossier n'est pas
+    compté comme un changement (`inchanges_sauf_protection`).
   - Un conflit sur une note qu'un côté n'a plus reste au choix de l'utilisateur : elle n'y laisse
     rien à l'ancien mot de passe. `resoudre_conflit` ramène avec elle ses dossiers disparus, et
-    refuse une version chiffrée si le verrou de son dossier diffère des deux côtés.
+    refuse une version chiffrée si le verrou de son dossier diffère des deux côtés, ou si plus aucun
+    dossier connu ne l'ouvre (`dossier_qui_ouvre`) : écartée, elle serait perdue.
   - Un dossier dont le verrou change de l'autre côté part avec tout ce qui en dépend et tout ce qui y
     est rangé (`Envoi::groupes`), ou pas du tout. Le téléphone (`Distant::sous_dossiers_exiges`)
     refuse un nouveau verrou sans les sous-dossiers qu'il protège : inchangés, leur date avance
@@ -2208,9 +2221,19 @@ Protection par mot de passe : `setLock`, `removeLock`, `moveItem`, `unlock`, `re
   ce qu'un autre y a changé depuis `etat`, sauf pour les éléments que cette synchro écrit ; rien
   n'est réécrit si rien ne change. Un manifeste renommé par le service cloud
   (`DossierSync::manifestes_renommes`) sert à reconnaître les changements de son auteur (l'autre
-  appareil, ou ce PC), puis va dans `conflits/`. Un élément manquant n'est une suppression que si un
+  appareil, ou ce PC) ; coupé avant la fin, son état `precedent` compte aussi. Il va dans `conflits/`
+  quand tout ce qu'il décrit est arrivé : le service peut le livrer avant les notes. Un élément manquant n'est une suppression que si un
   manifeste renommé ne l'a plus **et** qu'un avis de suppression est publié ; sinon la synchro
   s'arrête.
+- Un avis dit la version supprimée (`AvisSuppression::empreinte`, absente avant la 0.1.8). Une liste qui
+  cite encore cette version, livrée avant le retrait, est alors expliquée ; une autre version de la même
+  note a été écrite depuis, et n'attend aucun retrait.
+- Une nouvelle note livrée avant son dossier attend (`ListeIncomplete`), un jour au plus
+  (`ATTENTE_D_UN_DOSSIER`) ; ensuite elle va à la racine.
+- Les avis de suppression sont publiés **avant** de retirer les fichiers : une synchro coupée entre les
+  deux laisserait une absence que rien n'explique, et plus aucun PC ne se synchroniserait.
+- `EtatDistant::images_absentes` : images citées sans fichier dans `images/`, renvoyées par le PC qui
+  les a (D-067).
 - Un fichier d'avis illisible, ou recopié sous un autre nom, est ignoré.
 - `ouvrir_si_branche(racine, phrase) -> Option<DossierSync>` (`None` = « Non branchée ») ;
   `synchroniser_dossier(magasin, trousseau, source, Option<&DossierSync>, cache, copier, maintenant)
@@ -2266,10 +2289,11 @@ Protection par mot de passe : `setLock`, `removeLock`, `moveItem`, `unlock`, `re
     `entrees_max` / `corps_max` sont réglables pour les tests. Un statut autre que 200 pour un
     élément (ou une image) est un refus : le registre n'est pas mis à jour et une nouvelle
     analyse est à proposer.
-  - `etat` rend l'`appareil` du téléphone au moteur (registre, D-037).
+  - `etat` rend l'`appareil` du téléphone au moteur (registre, D-037), et `images_absentes` : les
+    images que le téléphone cite sans en avoir le fichier (D-067). `None` avant la 1.28.
 - `synchroniser_telephone(magasin, trousseau, source, &ClientPont, copier, maintenant)`.
 - Conflits, communs aux deux sources (`synchro`) :
-  - `fusion_conflit(trousseau, type, base, pc, distant)` : une note protégée n'est comparée que si
+  - `versions_du_conflit(trousseau, type, base, pc, distant)` : une note protégée n'est comparée que si
     son coffre est ouvert (blocs déchiffrés par le trousseau, jamais écrits). Sinon `None`, c'est
     le choix sans comparaison.
   - `resoudre_conflit(…, id, Choix::{GarderPc, GarderDistant, Fusion{titre, blocs}}, distant, …)` :

@@ -105,8 +105,10 @@ d'origine, rotation, alignement, taille propre au PC = `ImageRef.largeurPc`), im
 - Décision par élément : inchangé / modifié d'un seul côté → copié sans question / modifié des
   deux côtés → **conflit** / supprimé d'un côté et inchangé de l'autre → suppression propagée.
   Les dates servent à l'affichage (« plus récent »), jamais à décider.
-- Écran de conflits : Fusionner (paragraphe par paragraphe, fusion automatique de ce qui ne se
-  chevauche pas), Garder le téléphone, Garder le PC, Garder les deux (copie « (PC) »). Une note
+- Créés des deux côtés avec le même nom dans le même dossier (D-066) : dossiers et notes identiques
+  réunis d'office ; notes différentes → **conflit** « En double », jamais deux copies.
+- Écran de conflits : Fusionner (fusion automatique de ce qui ne se chevauche pas, choix passage par
+  passage du reste, résultat affiché), Garder le téléphone, Garder le PC, Garder les deux (copie « (PC) »). Une note
   protégée modifiée des deux côtés demande son mot de passe pour être comparée ; sinon elle se
   copie chiffrée, sans être déchiffrée.
 - Sources :

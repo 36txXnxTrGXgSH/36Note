@@ -1324,3 +1324,43 @@ fn coffre_referme_puis_image_refusee_la_note_se_referme() {
         Some(crate::barre_etat::EtatNote::Verrouillee)
     );
 }
+
+/// Image collée, encore en cours d'écriture quand la note est réunie à son double du téléphone.
+#[test]
+fn image_en_cours_d_ecriture_pendant_la_reunion() {
+    let (_d, m) = magasin("reunion");
+    let t = Trousseau::nouveau();
+    let ops = Operations::new(&m, &t);
+    let id = ops.creer_note_rapide("Courses\npain").unwrap();
+    let mut s = lancer(&m);
+    s.ouvrir_note(&m, &id);
+    let ctx = Context::default();
+    image(&ctx, &mut s, &m, vec![]);
+    simuler_presse_papiers(Some(PressePapiers::Image(Ok(png(20, 10)))));
+    let debut = Instant::now();
+    image(&ctx, &mut s, &m, vec![ctrl_v_relache()]);
+    // Jusqu'à l'envoi de l'écriture de l'image au fil.
+    while s.ecrivain.en_vol() == 0 {
+        assert!(debut.elapsed() < Duration::from_secs(20));
+        std::thread::sleep(Duration::from_millis(5));
+        s.envoyer_images();
+    }
+    // Pendant ce temps, la note est réunie à son double.
+    let ici = item(&m, &id);
+    let reunion = note36_core::doublons::Reunion {
+        ici: id.clone(),
+        empreinte: note36_core::empreinte::empreinte(&ici),
+        la_bas: Item {
+            id: "tel".into(),
+            ..ici
+        },
+    };
+    assert_eq!(ops.reunir(&[reunion]).unwrap(), [id]);
+    s.rafraichir(&m);
+    assert_eq!(s.onglets.actif().unwrap().id, "tel");
+    attendre(&mut s, &m);
+    let c = &s.onglets.actif().unwrap().contenu;
+    let blocs = c.redaction.edition.doc.vers_blocs();
+    assert!(blocs.iter().any(|b| b.image.is_some()));
+    assert!(!c.images.en_attente());
+}

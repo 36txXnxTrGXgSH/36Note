@@ -166,6 +166,23 @@ class CoffresEcranTest {
     }
 
     @Test
+    fun `une note protegee par son dossier renvoie a ce dossier pour retirer la protection`() {
+        val dossier = viewModel.createFolder(null, "Banque")!!
+        val note = viewModel.createNote(dossier, "Liste de courses")!!
+        val sous = viewModel.createFolder(dossier, "Comptes")!!
+        assertNull(viewModel.protegePar(viewModel.find(note)!!))
+        assertTrue(viewModel.poserMotDePasse(dossier, "du dossier"))
+
+        assertEquals(dossier, viewModel.protegePar(viewModel.find(note)!!)?.id)
+        assertEquals(dossier, viewModel.protegePar(viewModel.find(sous)!!)?.id)
+        assertNull("Le dossier a la sienne", viewModel.protegePar(viewModel.find(dossier)!!))
+        // Le mot de passe d'une note lui reste propre, même dans un dossier.
+        val seule = viewModel.createNote(null, "Seule")!!
+        assertTrue(viewModel.poserMotDePasse(seule, "à elle"))
+        assertNull(viewModel.protegePar(viewModel.find(seule)!!))
+    }
+
+    @Test
     fun `dossier protege ferme, le mot de passe d'une note dedans ne se retire pas`() {
         val dossier = viewModel.createFolder(null, "Coffre")!!
         val note = viewModel.createNote(dossier, "Note")!!
@@ -332,6 +349,13 @@ class CoffresEcranTest {
 class SortieDeLApplicationTest {
 
     private val app: Note36App = ApplicationProvider.getApplicationContext()
+
+    /**
+     * Compose garde pour toute la machine Java l'idée qu'un rendu est déjà en file : un message
+     * jeté avec l'écran laisserait les essais suivants attendre sans fin.
+     */
+    @After
+    fun viderLaFile() = shadowOf(Looper.getMainLooper()).idle()
 
     private fun coffreOuvert() {
         val viewModel = NotesViewModel(app)

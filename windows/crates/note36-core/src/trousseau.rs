@@ -338,6 +338,23 @@ impl Trousseau {
         })
     }
 
+    /// `item`, ancienne version en clair d'une note aujourd'hui protégée comme `protegee` : la même,
+    /// chiffrée avec la clé de son dossier. `None` si celui-ci est fermé, ou si la clé ouverte ici est celle
+    /// d'un mot de passe changé depuis : rangée avec le nouveau verrou, plus rien n'ouvrirait `item`.
+    pub fn proteger_comme(&self, protegee: &Item, item: &Item) -> Option<Item> {
+        let cle = self.cle_pour(protegee)?;
+        if let Some(charge) = &protegee.encrypted {
+            chiffrement::dechiffrer_texte(&cle, charge).ok()?;
+        }
+        Some(Item {
+            encrypted: Some(encoder_blocs(&cle, &item.blocks).ok()?),
+            blocks: Vec::new(),
+            lock: protegee.lock.clone(),
+            lock_owner_id: protegee.lock_owner_id.clone(),
+            ..item.clone()
+        })
+    }
+
     /// Nombre de notes dont le contenu déchiffré est en cache (tests).
     #[cfg(test)]
     fn nb_contenus(&self) -> usize {

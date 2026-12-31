@@ -50,7 +50,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use note36_core::coffres::porteur_de;
 use note36_core::empreinte::empreinte;
-use note36_core::fusion::{Fusion, fusionner};
+use note36_core::fusion::{ChoixPoint, Fusion, apparier_blocs, fusionner_avec};
 use note36_core::modele::Item;
 
 use crate::registre::Registre;
@@ -283,6 +283,7 @@ pub fn decider_sur_manifeste(
         &presents_locaux,
         &presents_distants,
     );
+    couper_les_boucles(&mut decisions, &locaux, &distants);
     let ordre_vers_distant = parents_d_abord(&decisions, Action::CopierVersDistant, &locaux);
     let ordre_vers_local = parents_d_abord(&decisions, Action::CopierVersLocal, &distants);
     Plan {
@@ -383,6 +384,44 @@ fn rattacher_les_orphelins(
     }
 }
 
+/// Deux dossiers mis l'un dans l'autre, chacun de son côté : copiés tels quels, ils formeraient une
+/// boucle que plus rien ne relie à la racine. Une des copies de la boucle va à la racine.
+fn couper_les_boucles(
+    decisions: &mut BTreeMap<String, Decision>,
+    locaux: &HashMap<&str, &Item>,
+    distants: &HashMap<&str, &Item>,
+) {
+    let copies: Vec<String> = (decisions.iter())
+        .filter(|(_, d)| matches!(d.action, Action::CopierVersLocal | Action::CopierVersDistant))
+        .map(|(id, _)| id.clone())
+        .collect();
+    for id in copies {
+        // Le dossier de chacun après la synchro ; un conflit reste d'abord tel quel des deux côtés.
+        let parent = |id: &str, la_bas: bool| {
+            let decision = decisions.get(id).filter(|d| !d.a_la_racine)?;
+            let source = match decision.action {
+                Action::CopierVersLocal => distants,
+                Action::Conflit(_) if la_bas => distants,
+                _ => locaux,
+            };
+            source.get(id).and_then(|i| i.parent_id.as_deref())
+        };
+        let boucle = [false, true]
+            .iter()
+            .any(|cote| dans_une_boucle(&id, decisions.len(), |id| parent(id, *cote)));
+        if boucle && let Some(decision) = decisions.get_mut(&id) {
+            decision.a_la_racine = true;
+        }
+    }
+}
+
+/// En remontant de dossier en dossier (`parent`) parmi `nombre` éléments, `id` se retrouve-t-il ?
+fn dans_une_boucle<'a>(id: &'a str, nombre: usize, parent: impl Fn(&str) -> Option<&'a str>) -> bool {
+    std::iter::successors(parent(id), |p| parent(p))
+        .take(nombre)
+        .any(|p| p == id)
+}
+
 /// Copies de l'action donnée, chaque parent copié avant ses enfants (profondeur dans l'état
 /// source, puis identifiant).
 fn parents_d_abord(
@@ -411,24 +450,43 @@ fn parents_d_abord(
     ids.into_iter().map(|(_, id)| id.clone()).collect()
 }
 
-/// Fusion proposée pour un conflit, version du PC (`pc`) et de la source (`distant`), avec
-/// l'ancêtre commun (base du registre, FR-076) s'il est connu. `None` quand la fusion
-/// paragraphe par paragraphe ne s'applique pas : suppression d'un côté, dossier, ou contenu
-/// chiffré (il faut d'abord ouvrir le coffre). Résultat provisoire (D-020) : rien n'est écrit.
-pub fn fusion_proposee(
-    conflit: TypeConflit,
-    base: Option<&Item>,
-    pc: &Item,
-    distant: &Item,
-) -> Option<Fusion> {
-    let fusionnable = matches!(
-        conflit,
-        TypeConflit::ModifieDesDeuxCotes | TypeConflit::CreeDesDeuxCotesDifferent
-    ) && pc.est_note()
-        && distant.est_note()
-        && pc.encrypted.is_none()
-        && distant.encrypted.is_none();
-    // Une base chiffrée ne sert pas d'ancêtre : fusion à deux voies.
-    let base = base.filter(|b| b.encrypted.is_none());
-    fusionnable.then(|| fusionner(base, distant, pc))
+/// Deux versions lisibles d'une même note, et leur ancêtre commun s'il est connu (base du registre,
+/// FR-076) : de quoi refaire la fusion à chaque choix de l'utilisateur. Rien n'est écrit.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Versions {
+    base: Option<Item>,
+    distant: Item,
+    pc: Item,
+}
+
+impl Versions {
+    /// `None` quand la fusion paragraphe par paragraphe ne s'applique pas : suppression d'un côté,
+    /// dossier, ou contenu chiffré (il faut d'abord ouvrir le coffre).
+    pub fn de(conflit: TypeConflit, base: Option<&Item>, pc: &Item, distant: &Item) -> Option<Self> {
+        let deux_versions = matches!(
+            conflit,
+            TypeConflit::ModifieDesDeuxCotes | TypeConflit::CreeDesDeuxCotesDifferent
+        );
+        let lisible = |i: &Item| i.est_note() && i.encrypted.is_none();
+        if !deux_versions || !lisible(pc) || !lisible(distant) {
+            return None;
+        }
+        // Une base chiffrée ne sert pas d'ancêtre : fusion à deux voies.
+        let base = base.filter(|b| b.encrypted.is_none()).cloned();
+        let mut pc = pc.clone();
+        if base.is_none() {
+            // Écrites chacune de leur côté : leurs paragraphes identiques ne se répètent pas.
+            pc.blocks = apparier_blocs(&distant.blocks, &pc.blocks);
+        }
+        Some(Self {
+            base,
+            distant: distant.clone(),
+            pc,
+        })
+    }
+
+    /// La fusion, avec ce que l'utilisateur garde à chaque point bloquant ([`fusionner_avec`]).
+    pub fn fusionner(&self, choix: &[ChoixPoint]) -> Fusion {
+        fusionner_avec(self.base.as_ref(), &self.distant, &self.pc, choix)
+    }
 }

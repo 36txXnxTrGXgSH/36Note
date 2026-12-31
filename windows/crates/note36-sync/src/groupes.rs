@@ -67,8 +67,9 @@ impl Retenu {
             )),
             Raison::DeuxCotes => Some(format!(
                 "Le mot de passe de « {titre} » a changé d'un côté et ce dossier ou son contenu de \
-                 l'autre : rien n'y est synchronisé. Retirez son mot de passe des deux côtés, \
-                 synchronisez, puis remettez-le"
+                 l'autre : rien n'y est synchronisé. Retirez son mot de passe partout où il en a un, \
+                 synchronisez, puis remettez-le. Si ce message revient quand même, sortez-en les notes \
+                 et les sous-dossiers sur chaque appareil, et synchronisez"
             )),
         }
     }
@@ -86,13 +87,15 @@ pub(crate) struct Cotes<'a> {
     identiques: BTreeSet<&'a str>,
     /// L'autre côté refuse un verrou changé sans les sous-dossiers qui le désignent.
     sous_dossiers_exiges: bool,
+    /// Notes de l'autre côté que le verrou de leur dossier n'ouvre pas.
+    illisibles: BTreeSet<String>,
 }
 
 /// Ce que [`tenir`] laisse passer, et ce qu'il met de côté.
 #[derive(Debug, Default)]
 pub(crate) struct Tenue {
     pub passent: BTreeSet<String>,
-    /// Par identifiant du dossier protégé.
+    /// Par identifiant du dossier protégé, ou de la note qui attend seule si lui passe.
     pub retenus: BTreeMap<String, Retenu>,
     /// Dossiers supprimés ici qui ne seraient pas vides de l'autre côté : ils y restent.
     pub pas_vides: BTreeSet<String>,
@@ -146,7 +149,7 @@ struct Apres<'a> {
     a_renvoyer: BTreeSet<&'a str>,
 }
 
-fn meme_verrou(a: Option<&LockInfo>, b: Option<&LockInfo>) -> bool {
+pub(crate) fn meme_verrou(a: Option<&LockInfo>, b: Option<&LockInfo>) -> bool {
     match (a, b) {
         (Some(a), Some(b)) => a.salt == b.salt && a.check == b.check,
         (a, b) => a.is_none() && b.is_none(),
@@ -240,7 +243,15 @@ impl<'a> Cotes<'a> {
             la_bas,
             identiques,
             sous_dossiers_exiges,
+            illisibles: BTreeSet::new(),
         }
+    }
+
+    /// Notes de l'autre côté que le verrou de leur dossier n'ouvre pas : elles n'arrivent pas ici, et
+    /// n'empêchent pas de changer ce verrou là-bas, où elles étaient déjà illisibles.
+    pub fn avec_illisibles(mut self, illisibles: BTreeSet<String>) -> Self {
+        self.illisibles = illisibles;
+        self
     }
 
     /// Un élément tel qu'il est d'un côté. Ce qui est identique des deux côtés est chiffré avec le
@@ -252,7 +263,9 @@ impl<'a> Cotes<'a> {
             &self.la_bas
         };
         let porteur = item.lock_owner_id.as_deref();
-        let verrou = porteur.and_then(|p| cote.get(p)).and_then(|p| p.lock.as_ref());
+        let verrou = (porteur.and_then(|p| cote.get(p)))
+            .and_then(|p| p.lock.as_ref())
+            .filter(|_| vient_d_ici || !self.illisibles.contains(&item.id));
         Place {
             item,
             parent: item.parent_id.as_deref(),
@@ -276,7 +289,8 @@ impl<'a> Cotes<'a> {
     }
 
     /// Parmi `dossiers`, ceux dont le verrou rend impossible de copier `id` d'un côté à l'autre. Un
-    /// sous-dossier protégé des deux côtés n'a pas de contenu : il n'en dépend pas.
+    /// sous-dossier n'a pas de contenu : protégé des deux côtés, ou sorti ici sans qu'il y reste de note
+    /// chiffrée là-bas, il n'en dépend pas. Cachée, sa question retiendrait le dossier pour toujours.
     pub fn dependances<'d>(&self, id: &str, dossiers: &'d BTreeSet<String>) -> Vec<&'d str> {
         let (ici, la_bas) = (self.ici.get(id), self.la_bas.get(id));
         let porteur = |item: Option<&&Item>| item.and_then(|i| i.lock_owner_id.clone());
@@ -289,9 +303,40 @@ impl<'a> Cotes<'a> {
                         .any(|i| i.id != id && i.lock_owner_id.as_deref() == Some(id));
                 }
                 let en_depend = |item| porteur(item).as_ref() == Some(*dossier);
-                !sans_contenu && (en_depend(ici) || en_depend(la_bas))
+                !sans_contenu && (en_depend(ici) || en_depend(la_bas)) && !self.sorti_vide(id, dossier)
             })
             .map(String::as_str)
+            .collect()
+    }
+
+    /// Sous-dossier présent des deux côtés, sorti ici de `dossier`, et sans note chiffrée là-bas ?
+    fn sorti_vide(&self, id: &str, dossier: &str) -> bool {
+        let dedans = |cote: &Cote<'a>, id: &str, dossier: &str| {
+            let mut courant = cote.get(id).and_then(|i| i.parent_id.as_deref());
+            let mut pas = 0;
+            while let Some(parent) = courant.filter(|p| *p != dossier && pas < cote.len()) {
+                courant = cote.get(parent).and_then(|i| i.parent_id.as_deref());
+                pas += 1;
+            }
+            courant.is_some()
+        };
+        [&self.ici, &self.la_bas]
+            .iter()
+            .all(|cote| cote.get(id).is_some_and(|i| i.est_dossier()))
+            && !dedans(&self.ici, id, dossier)
+            && !(self.la_bas.iter()).any(|(n, i)| i.encrypted.is_some() && dedans(&self.la_bas, n, id))
+    }
+
+    /// Sous-dossiers que protège `dossier`, de chaque côté où ils sont : ceux qu'on en sort passent.
+    pub fn sous_dossiers(&self, dossier: &str) -> BTreeSet<&'a str> {
+        let protege = |i: &Item| i.est_dossier() && i.lock_owner_id.as_deref() == Some(dossier);
+        (self.ici.keys().chain(self.la_bas.keys()).copied())
+            .filter(|id| *id != dossier)
+            .filter(|id| {
+                [&self.ici, &self.la_bas]
+                    .iter()
+                    .all(|c| c.get(id).is_none_or(|i| protege(i)))
+            })
             .collect()
     }
 
@@ -463,6 +508,9 @@ impl<'a> Cotes<'a> {
     /// Règle des coffres de l'autre côté, tous fermés.
     fn ecart_la_bas(&self, la_bas: &Etat<'a>, id: &'a str) -> Option<Ecart<'a>> {
         let place = la_bas[id];
+        if !place.ecrit && self.illisibles.contains(id) {
+            return None;
+        }
         let ecart = |porteur, raison| {
             Some(Ecart {
                 id,
@@ -576,10 +624,14 @@ pub(crate) fn tenir(
     let mut retenus: BTreeMap<String, Retenu> = BTreeMap::new();
     for (id, (porteur, raison)) in &raisons {
         let porteur = porteur.unwrap_or(id);
-        let retenu = (retenus.entry(porteur.to_owned())).or_insert_with(|| Retenu {
+        // Le dossier passe, une note que son mot de passe n'ouvre pas attend seule. Supprimé là-bas, il
+        // attend avec son contenu : c'est lui que le message nomme.
+        let seule = passent.contains(porteur) && cotes.illisibles.contains(*id);
+        let attend = if seule { id } else { porteur };
+        let retenu = (retenus.entry(attend.to_owned())).or_insert_with(|| Retenu {
             titre: cotes.titre(porteur),
             raison: *raison,
-            membres: BTreeSet::from([porteur.to_owned()]),
+            membres: BTreeSet::from([attend.to_owned()]),
         });
         retenu.raison = retenu.raison.max(*raison);
         retenu.membres.insert((*id).to_owned());

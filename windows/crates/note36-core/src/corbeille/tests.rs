@@ -1,6 +1,6 @@
 use std::fs;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::*;
 use crate::chiffrement::{Cle, depuis_base64};
@@ -241,6 +241,12 @@ fn supprimer_puis_restaurer_redonne_des_items_identiques() {
     let cle = |v: &Value| v["id"].as_str().unwrap().to_owned();
     apres.sort_by_key(cle);
     attendu.sort_by_key(cle);
+    // Seule la date avance, d'une milliseconde : la synchronisation voit qu'ils sont revenus.
+    for item in &mut attendu {
+        if restaures.contains(&cle(item)) {
+            item["updatedAt"] = json!(item["updatedAt"].as_i64().unwrap() + 1);
+        }
+    }
     assert_eq!(apres, attendu);
     assert!(banc.corbeille().entrees.is_empty(), "entrée retirée");
     assert!(matches!(

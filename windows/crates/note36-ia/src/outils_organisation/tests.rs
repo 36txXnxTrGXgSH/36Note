@@ -364,7 +364,12 @@ fn supprimer_envoie_a_la_corbeille() {
     Operations::new(&application, &trousseau)
         .annuler(&ligne.id)
         .unwrap();
-    assert_eq!(banc.element("A").unwrap(), avant);
+    // Restauré, il est un changement pour la synchronisation : sa date avance.
+    let attendu = Item {
+        updated_at: avant.updated_at + 1,
+        ..avant
+    };
+    assert_eq!(banc.element("A").unwrap(), attendu);
     assert!(banc.element("n1").is_some());
 
     banc.refus_communs("supprimer", json!({}));

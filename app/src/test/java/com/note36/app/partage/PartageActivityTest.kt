@@ -42,6 +42,8 @@ class PartageActivityTest {
     @After
     fun tearDown() {
         app.settings.setApercuLiens(true)
+        // Un message d'affichage jeté avec l'écran bloquerait les essais Compose suivants.
+        shadowOf(Looper.getMainLooper()).idle()
     }
 
     private fun note(titre: String, texte: String): Item {

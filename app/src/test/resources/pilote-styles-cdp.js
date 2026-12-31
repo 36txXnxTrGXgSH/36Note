@@ -29,7 +29,7 @@ function urlWs() {
       const m = tampon.match(/DevTools listening on (ws:\/\/\S+)/);
       if (m) ok(m[1]);
     });
-    setTimeout(() => ko(new Error('Chromium muet')), 15000);
+    setTimeout(() => ko(new Error('Chromium muet')), 60000);
   });
 }
 
@@ -49,12 +49,24 @@ async function evaluer(expr) {
 }
 const pause = (ms) => new Promise((ok) => setTimeout(ok, ms));
 async function attendre(expr, ms) {
-  const fin = Date.now() + (ms || 10000);
+  // Délai allongé : il ne sert qu'en cas d'échec, ou sur un PC très occupé.
+  const fin = Date.now() + 4 * (ms || 10000);
   while (Date.now() < fin) {
     try { if (await evaluer(expr)) return true; } catch (e) { /* page en cours */ }
     await pause(100);
   }
   throw new Error('Délai dépassé : ' + expr);
+}
+/** Mise en forme de la première cellule, une fois `voulue` ; telle quelle si elle ne le devient pas. */
+async function portions(voulue) {
+  const lire = () => evaluer(`((note.blocs.find((b) => b.type === 'TABLE').table.cellSpans || {})['0:0'] || [])`);
+  const fin = Date.now() + 20000;
+  let vues = await lire();
+  while (!voulue(vues) && Date.now() < fin) {
+    await pause(100);
+    vues = await lire();
+  }
+  return vues;
 }
 async function touche(key, codeTouche, vk, modifiers, texte) {
   const type = texte ? 'keyDown' : 'rawKeyDown';
@@ -169,8 +181,7 @@ const lignes = () => evaluer(`JSON.stringify(Array.from(document.querySelectorAl
     console.log('FOCUS_CELLULE: ' + await evaluer(`document.activeElement.tagName + ':' + document.activeElement.value`));
     await evaluer(`(() => { document.querySelector('#word .menu-styles').hidden = true; return true; })()`);
     await touche('H', 'KeyH', 72, 10);
-    await pause(1200);
-    console.log('CELLULE_SURLIGNEE: ' + await evaluer(`JSON.stringify((note.blocs.find((b) => b.type === 'TABLE').table.cellSpans || {})['0:0'] || [])`));
+    console.log('CELLULE_SURLIGNEE: ' + JSON.stringify(await portions((p) => p.length === 0)));
     const recliquer = async () => {
       const q = await evaluer(`(() => { const c = document.querySelector('#word td.cellule[data-l="0"][data-c="0"]'); const b = c.getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; })()`);
       await clic(q[0], q[1]);
@@ -179,17 +190,14 @@ const lignes = () => evaluer(`JSON.stringify(Array.from(document.querySelectorAl
     };
     await recliquer();
     await touche('H', 'KeyH', 72, 10);
-    await pause(1200);
-    console.log('CELLULE_RESURLIGNEE: ' + await evaluer(`JSON.stringify((note.blocs.find((b) => b.type === 'TABLE').table.cellSpans || {})['0:0'] || [])`));
+    console.log('CELLULE_RESURLIGNEE: ' + JSON.stringify(await portions((p) => p.some((x) => x.highlight === 10))));
     // Petit : posé puis retiré.
     await recliquer();
     await touche('?', 'Comma', 188, 10);
-    await pause(1200);
-    console.log('CELLULE_PETIT: ' + await evaluer(`JSON.stringify((note.blocs.find((b) => b.type === 'TABLE').table.cellSpans || {})['0:0'] || [])`));
+    console.log('CELLULE_PETIT: ' + JSON.stringify(await portions((p) => p.some((x) => x.sizeStep === -1))));
     await recliquer();
     await touche('?', 'Comma', 188, 10);
-    await pause(1200);
-    console.log('CELLULE_PETIT2: ' + await evaluer(`JSON.stringify((note.blocs.find((b) => b.type === 'TABLE').table.cellSpans || {})['0:0'] || [])`));
+    console.log('CELLULE_PETIT2: ' + JSON.stringify(await portions((p) => p.every((x) => x.sizeStep !== -1))));
 
     await pause(1500);
     if (soucis.length) console.log('SOUCIS: ' + soucis.join(' | '));

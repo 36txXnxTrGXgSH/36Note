@@ -16,6 +16,7 @@
 #[cfg(test)]
 mod tests;
 
+use std::collections::HashSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -172,6 +173,19 @@ fn ecrire(dossier_donnees: &Path, id: &str, contenu: &str) -> Result<(), ErreurI
     fs::create_dir_all(&dossier).map_err(|e| ErreurMagasin::io("créer le dossier", &dossier, e))?;
     ecrire_atomique(&chemin, contenu.as_bytes())?;
     Ok(())
+}
+
+/// Identifiants des images dont ce PC a le fichier.
+pub fn presentes(dossier_donnees: &Path) -> Result<HashSet<String>, ErreurImage> {
+    let dossier = dossier(dossier_donnees);
+    let entrees = match fs::read_dir(&dossier) {
+        Ok(entrees) => entrees,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(HashSet::new()),
+        Err(e) => return Err(ErreurMagasin::io("lister", &dossier, e).into()),
+    };
+    Ok((entrees.flatten())
+        .filter_map(|e| Some(e.file_name().to_str()?.strip_suffix(".img")?.to_owned()))
+        .collect())
 }
 
 /// Contenu chiffré tel qu'il est sur le disque (`ImageStore.lireChiffre`), pour l'export et la

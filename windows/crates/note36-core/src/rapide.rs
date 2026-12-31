@@ -21,7 +21,7 @@ mod tests;
 use std::io;
 
 use crate::donnees_pc::Config;
-use crate::fusion::fusionner;
+use crate::fusion::{apparier_blocs, fusionner};
 use crate::lignes::{Morceau, assembler, morceaux};
 use crate::magasin::{Changement, Emplacement, ErreurMagasin, ecrire_atomique, maintenant_ms};
 use crate::modele::{Block, BlockType, Item, ItemType};
@@ -415,6 +415,11 @@ impl Operations<'_> {
     ) -> Result<Enregistrement, ErreurOperation> {
         verifier_bornes(&corps)?;
         let issue = self.magasin.modifier(|base| {
+            // Réunie à son double pendant la saisie : le texte va à la note sous son nouvel identifiant.
+            let actuel = (base.iter().all(|i| i.id != id))
+                .then(|| self.magasin.identifiant_actuel(id))
+                .flatten();
+            let id = actuel.as_deref().unwrap_or(id);
             // Mot de passe changé ailleurs : le coffre se referme, l'éditeur garde son texte et
             // redemande le mot de passe.
             self.trousseau.fermer_perimes(base);
@@ -428,6 +433,22 @@ impl Operations<'_> {
                 cible.lock_owner_id = porteur;
             }
             let disque = VersionRapide::de(item, self.trousseau).ok_or(ErreurOperation::Verrouille)?;
+            // Écrite sur les deux appareils puis réunie : ses paragraphes ont pris les identifiants de
+            // l'autre version. Sans les suivre, chacun passerait pour supprimé ici et ajouté ailleurs.
+            let suivis = apparier_blocs(&disque.corps, &origine.corps);
+            let mut corps = corps;
+            for bloc in &mut corps {
+                let rang = origine.corps.iter().position(|b| b.id == bloc.id);
+                if let Some(suivi) = rang.map(|r| &suivis[r]) {
+                    bloc.id.clone_from(&suivi.id);
+                }
+            }
+            // Le texte écrit n'est alors plus tout à fait celui de l'éditeur, qui doit le reprendre.
+            let suivie = suivis != origine.corps;
+            let origine = VersionRapide {
+                corps: suivis,
+                ..origine.clone()
+            };
             let disque_vu = disque.meme_contenu(&origine.titre, &origine.corps);
             if forcer && !disque_vu {
                 // « Garder la mienne » n'écrase que la version montrée : une version encore plus
@@ -435,7 +456,7 @@ impl Operations<'_> {
                 return Err(Sortie::SansEcriture(Enregistrement::Conflit { ailleurs: disque }));
             }
             let (titre, corps, fusionnee) = if disque_vu {
-                (titre, corps, false)
+                (titre, corps, suivie)
             } else {
                 let local = Item {
                     title: titre,

@@ -2,7 +2,7 @@
 //! faux pont local qui tient des éléments, des avis et des images comme `SyncApi.kt`, et vérifie
 //! les empreintes attendues (409 élément par élément). Données inventées.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -17,7 +17,11 @@ use note36_core::modele::{Block, ItemType, LockInfo};
 use note36_core::operations::Operations;
 use note36_core::trousseau::encoder_blocs;
 
+mod boucles;
 mod coffres;
+mod doublons;
+mod images;
+mod longues_suites;
 mod regle_android;
 
 use super::*;
@@ -25,7 +29,7 @@ use crate::decision::Action;
 use crate::pont::AdressePont;
 use crate::pont::faux_pont::{FauxPont, ReponseBrute, RequeteRecue};
 use crate::registre::{Source, TYPE_TELEPHONE, ajouter_source, lire_registre};
-use crate::synchro::{Choix, empreinte_liste, fusion_conflit, resoudre_conflit};
+use crate::synchro::{Choix, empreinte_liste, resoudre_conflit, versions_du_conflit};
 
 const JETON: &str = "jeton-telephone-de-test";
 
@@ -35,6 +39,8 @@ struct Telephone {
     items: BTreeMap<String, Item>,
     avis: Vec<String>,
     images: BTreeMap<String, String>,
+    /// Téléphone d'avant la 1.28 : ne dit pas quelles images lui manquent.
+    tait_ses_images: bool,
     /// Modifié « par l'utilisateur du téléphone » juste avant le prochain `appliquer`.
     modifier_avant_appliquer: Option<Item>,
     /// Annonce un élément de plus que la liste (liste tronquée, D-032).
@@ -46,6 +52,8 @@ struct Telephone {
     appareil: Option<String>,
     /// Plafond du corps de `/api/sync/appliquer` (413 au-delà), comme `CORPS_MAX_SYNC`.
     corps_max: Option<usize>,
+    /// Liaison coupée (une fois) quand ce nombre d'envois a été exécuté.
+    coupe_apres: Option<usize>,
     /// Plafond de chaque liste (400 au-delà), comme `SyncApi.LISTE_MAX`.
     liste_max: Option<usize>,
     /// Ordre des suppressions reçues.
@@ -76,15 +84,20 @@ impl Telephone {
                     .iter()
                     .map(|id| json!({"id": id, "supprimeLe": 5, "origine": "telephone"}))
                     .collect();
-                ReponseBrute::json(
-                    200,
-                    &json!({
+                let absentes: BTreeSet<String> = (self.items.values())
+                    .flat_map(synchro::images_de)
+                    .filter(|image| !self.images.contains_key(image))
+                    .collect();
+                let mut etat = json!({
                         "api": 1, "appareil": self.appareil.as_deref().unwrap_or("telephone-test"), "version": "1.26",
                         "nombre": empreintes.len() + usize::from(self.tronquer),
                         "empreinteListe": empreinte_liste(&empreintes),
                         "elements": elements, "suppressions": avis,
-                    }),
-                )
+                });
+                if !self.tait_ses_images {
+                    etat["imagesAbsentes"] = json!(absentes);
+                }
+                ReponseBrute::json(200, &etat)
             }
             ("POST", "/api/sync/lire") => {
                 let ids: Vec<String> =
@@ -121,6 +134,10 @@ impl Telephone {
                 {
                     return ReponseBrute::erreur(400, "Liste trop longue");
                 }
+                if self.coupe_apres == Some(self.appliques) {
+                    self.coupe_apres = None;
+                    return ReponseBrute(Vec::new());
+                }
                 self.appliques += 1;
                 if let Some(item) = self.modifier_avant_appliquer.take() {
                     self.items.insert(item.id.clone(), item);
@@ -141,7 +158,22 @@ impl Telephone {
                 self.suppressions_recues
                     .extend(supprimer.iter().map(|(id, _)| id.clone()));
                 let (items, statuts) = regle_android::calculer(&self.items, &ecrire, &supprimer, self.a_jour);
+                // Une image que plus aucune note ne cite est effacée (`SyncApi.nettoyerImages`).
+                let citees = |items: &BTreeMap<String, Item>| -> BTreeSet<String> {
+                    items.values().flat_map(synchro::images_de).collect()
+                };
+                let avant = citees(&self.items);
                 self.items = items;
+                // Un élément revenu n'est plus supprimé ; un élément retiré ici laisse un avis.
+                self.avis.retain(|id| !self.items.contains_key(id));
+                for (id, _) in &supprimer {
+                    if !self.items.contains_key(id) && !self.avis.contains(id) {
+                        self.avis.push(id.clone());
+                    }
+                }
+                let apres = citees(&self.items);
+                self.images
+                    .retain(|id, _| apres.contains(id) || !avant.contains(id));
                 let resultat = |id: &String| {
                     let (statut, raison) = &statuts[id];
                     let empreinte = self.items.get(id).map(empreinte);
@@ -155,6 +187,13 @@ impl Telephone {
                 let mut images = Vec::new();
                 if let Some(carte) = corps["images"].as_object() {
                     for (id, contenu) in carte {
+                        let citee = (ecrire.iter())
+                            .any(|(i, _)| statuts[&i.id].0 == 200 && synchro::images_de(i).contains(id));
+                        if !citee {
+                            let raison = "Image citée par aucun élément écrit";
+                            images.push(json!({"id": id, "statut": 409, "erreur": raison}));
+                            continue;
+                        }
                         self.images
                             .insert(id.clone(), contenu.as_str().unwrap_or_default().to_owned());
                         images.push(json!({"id": id, "statut": 200}));
@@ -392,14 +431,15 @@ fn conflit_signale_puis_fusionne() {
     let Action::Conflit(type_conflit) = analyse.plan.action("n1") else {
         unreachable!()
     };
-    let fusion = fusion_conflit(
+    let fusion = versions_du_conflit(
         &banc.trousseau,
         type_conflit,
         None,
         &banc.local("n1"),
         &analyse.distants["n1"],
     )
-    .unwrap();
+    .unwrap()
+    .fusionner(&[]);
     let mut distant = DistantTelephone::new(&banc.client);
     let rapport = resoudre_conflit(
         &banc.magasin,
@@ -426,7 +466,7 @@ fn refus_409_registre_inchange_et_nouvelle_analyse() {
     let banc = Banc::nouveau();
     banc.poser(vec![note("n1", "un"), note("n2", "deux")]);
     banc.synchroniser();
-    let registre_avant = lire_registre(&banc.magasin, &banc.source).unwrap();
+    let accords_avant = lire_registre(&banc.magasin, &banc.source).unwrap().elements;
 
     banc.poser(vec![
         note("n1", "un modifié sur le PC"),
@@ -438,8 +478,8 @@ fn refus_409_registre_inchange_et_nouvelle_analyse() {
     assert!(rapport.refuses.contains_key("n1"));
     assert!(!rapport.registre_mis_a_jour);
     assert_eq!(
-        lire_registre(&banc.magasin, &banc.source).unwrap(),
-        registre_avant
+        lire_registre(&banc.magasin, &banc.source).unwrap().elements,
+        accords_avant
     );
     assert_eq!(
         textes(&banc.local("n1")),
@@ -550,10 +590,12 @@ fn notes_protegees_copiees_chiffrees_et_fusion_seulement_coffre_ouvert() {
 
     // Coffre fermé : aucune comparaison possible.
     banc.trousseau.fermer("coffre");
-    assert!(fusion_conflit(&banc.trousseau, type_conflit, None, &local, distante).is_none());
+    assert!(versions_du_conflit(&banc.trousseau, type_conflit, None, &local, distante).is_none());
     // Coffre ouvert : comparaison sur le contenu déchiffré, résultat rechiffré avec la même clé.
     banc.trousseau.ouvrir("coffre", cle.clone());
-    let fusion = fusion_conflit(&banc.trousseau, type_conflit, None, &local, distante).unwrap();
+    let fusion = versions_du_conflit(&banc.trousseau, type_conflit, None, &local, distante)
+        .unwrap()
+        .fusionner(&[]);
     let mut blocs = fusion.blocs.clone();
     blocs[0].text = "version fusionnée".into();
     let mut distant = DistantTelephone::new(&banc.client);
@@ -748,7 +790,7 @@ fn trop_gros_et_409_ensemble_registre_inchange() {
     let banc = Banc::nouveau();
     banc.poser(vec![note("n1", "un")]);
     banc.synchroniser();
-    let registre_avant = lire_registre(&banc.magasin, &banc.source).unwrap();
+    let accords_avant = lire_registre(&banc.magasin, &banc.source).unwrap().elements;
     let dossier_donnees = banc.magasin.emplacement().racine().to_path_buf();
     note36_core::images::reposer_chiffre(&dossier_donnees, "img-enorme", &"A".repeat(20_000)).unwrap();
     banc.poser(vec![
@@ -763,8 +805,8 @@ fn trop_gros_et_409_ensemble_registre_inchange() {
     assert!(rapport.refuses.contains_key("n1") && rapport.refuses.contains_key("enorme"));
     assert!(!rapport.registre_mis_a_jour);
     assert_eq!(
-        lire_registre(&banc.magasin, &banc.source).unwrap(),
-        registre_avant
+        lire_registre(&banc.magasin, &banc.source).unwrap().elements,
+        accords_avant
     );
 }
 
@@ -914,7 +956,7 @@ fn conflit_refuse_409_apres_ecriture_du_pc_revient_a_l_analyse() {
     banc.tel().items.insert("n1".into(), note("n1", "du téléphone"));
     let mut distant = DistantTelephone::new(&banc.client);
     let analyse = crate::synchro::analyser(&banc.magasin, &banc.source, &mut distant).unwrap();
-    let registre_avant = lire_registre(&banc.magasin, &banc.source).unwrap();
+    let accords_avant = lire_registre(&banc.magasin, &banc.source).unwrap().elements;
     banc.tel().modifier_avant_appliquer = Some(note("n1", "rechangé sur le téléphone"));
     let blocs = vec![Block {
         id: "b1".into(),
@@ -938,8 +980,8 @@ fn conflit_refuse_409_apres_ecriture_du_pc_revient_a_l_analyse() {
     // Documenté : la version tranchée reste sur le PC, le registre est inchangé…
     assert_eq!(textes(&banc.local("n1")), ["tranché"]);
     assert_eq!(
-        lire_registre(&banc.magasin, &banc.source).unwrap(),
-        registre_avant
+        lire_registre(&banc.magasin, &banc.source).unwrap().elements,
+        accords_avant
     );
     // … et le conflit revient, sans perte de part ni d'autre.
     let (analyse, _) = banc.synchroniser();
@@ -1295,6 +1337,106 @@ fn note_modifiee_pendant_la_synchro_pas_supprimee() {
     }
     assert!(banc.ids().contains(&"d".to_owned()), "le dossier de n2 reste");
     let (analyse, _) = banc.synchroniser();
+    assert!(matches!(analyse.plan.action("n1"), Action::Conflit(_)));
+}
+
+/// Éléments pris dans une boucle de dossiers : ils ne sont plus nulle part dans l'arborescence.
+fn en_boucle(items: &[Item]) -> Vec<String> {
+    let parent = |id: &str| (items.iter().find(|i| i.id == id)).and_then(|i| i.parent_id.clone());
+    (items.iter())
+        .filter(|i| {
+            std::iter::successors(i.parent_id.clone(), |p| parent(p))
+                .take(items.len() + 1)
+                .any(|p| p == i.id)
+        })
+        .map(|i| i.id.clone())
+        .collect()
+}
+
+/// « A » rangé dans « B » sur le téléphone, « B » dans « A » sur le PC : chaque déplacement est bon
+/// tout seul. L'un des deux dossiers revient à la racine, aucun ne disparaît ; un conflit tranché
+/// ne fait pas de boucle non plus.
+#[test]
+fn deux_dossiers_ranges_l_un_dans_l_autre() {
+    for (en_conflit, protege) in [(false, false), (true, false), (false, true)] {
+        let banc = Banc::nouveau();
+        let dedans = Item {
+            parent_id: Some("A".into()),
+            ..note("n1", "texte")
+        };
+        banc.poser(vec![dossier_invente("A"), dossier_invente("B"), dedans]);
+        if protege {
+            banc.ops().proteger("B", MDP, false).unwrap();
+        }
+        banc.synchroniser();
+        let telephone = Banc::nouveau();
+        telephone.poser(banc.tel().items.values().cloned().collect());
+        if protege {
+            telephone.ops().ouvrir("B", MDP).unwrap();
+        }
+        telephone.ops().deplacer("A", Some("B")).unwrap();
+        if en_conflit {
+            telephone.ops().renommer("B", "Nom du téléphone").unwrap();
+        }
+        let la_bas = telephone.magasin.lire().unwrap().to_vec();
+        banc.tel().items = la_bas.into_iter().map(|i| (i.id.clone(), i)).collect();
+        banc.ops().deplacer("B", Some("A")).unwrap();
+        if en_conflit {
+            banc.ops().renommer("A", "Nom du PC").unwrap();
+        }
+
+        let (analyse, _) = banc.synchroniser();
+        if en_conflit {
+            for id in ["A", "B"] {
+                assert!(matches!(analyse.plan.action(id), Action::Conflit(_)));
+            }
+            let mut distant = DistantTelephone::new(&banc.client);
+            for (id, choix) in [("A", Choix::GarderDistant), ("B", Choix::GarderPc)] {
+                resoudre_conflit(
+                    &banc.magasin,
+                    &banc.trousseau,
+                    &analyse,
+                    id,
+                    choix,
+                    &mut distant,
+                    6,
+                )
+                .unwrap();
+            }
+        }
+        let locaux = banc.magasin.lire().unwrap().to_vec();
+        assert_eq!(
+            en_boucle(&locaux),
+            [""; 0],
+            "conflit {en_conflit}, protégé {protege}"
+        );
+        banc.synchroniser();
+        let (analyse, _) = banc.synchroniser();
+        assert_eq!(analyse.plan.compteurs(), Default::default());
+        let la_bas: Vec<Item> = banc.tel().items.values().cloned().collect();
+        assert_eq!(en_boucle(&la_bas), [""; 0]);
+        assert_eq!(la_bas.len(), 3);
+    }
+}
+
+/// Note supprimée des deux côtés, puis sortie de la corbeille du PC : elle n'y retourne pas toute
+/// seule à la synchronisation suivante, la question est posée.
+#[test]
+fn note_restauree_pas_supprimee_de_nouveau_sans_question() {
+    let banc = Banc::nouveau();
+    banc.poser((0..6).map(|n| note(&format!("n{n}"), "texte")).collect());
+    banc.synchroniser();
+    {
+        let mut tel = banc.tel();
+        tel.items.remove("n1");
+        tel.avis.push("n1".into());
+    }
+    let operations = banc.ops();
+    let supprimee = operations.supprimer("n1", Origine::Application).unwrap();
+    operations.restaurer(&supprimee.id_entree).unwrap();
+
+    let (analyse, _) = banc.synchroniser();
+    assert!(banc.ids().contains(&"n1".to_owned()), "remise à la corbeille");
     assert!(matches!(analyse.plan.action("n1"), Action::Conflit(_)));
 }
 

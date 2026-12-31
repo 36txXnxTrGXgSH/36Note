@@ -82,6 +82,7 @@ import com.note36.app.data.BlockType
 import com.note36.app.data.StyleSpan
 import com.note36.app.data.TableData
 import com.note36.app.data.TextStyles
+import com.note36.app.data.titreBorne
 import com.note36.app.data.exchange.CsvSupport
 import com.note36.app.data.exchange.Exporter
 import com.note36.app.data.exchange.HtmlSupport
@@ -91,6 +92,7 @@ import com.note36.app.ui.common.ConfirmDialog
 import com.note36.app.ui.common.CreatePasswordDialog
 import com.note36.app.ui.common.ExpiryDialog
 import com.note36.app.ui.common.LockFlow
+import com.note36.app.ui.common.messageProtegePar
 import com.note36.app.ui.common.messageSansProtection
 import com.note36.app.ui.common.UnlockDialog
 import com.note36.app.ui.common.findUrls
@@ -432,10 +434,12 @@ fun NoteEditorScreen(viewModel: NotesViewModel, noteId: String, activity: Fragme
                         }
                     }
                     IconButton(onClick = {
-                        dialog = when {
-                            !note.isProtected -> EditorDialog.PROTECT
-                            locked -> EditorDialog.UNLOCK
-                            else -> EditorDialog.UNPROTECT
+                        val dossier = viewModel.protegePar(note)
+                        when {
+                            !note.isProtected -> dialog = EditorDialog.PROTECT
+                            locked -> dialog = EditorDialog.UNLOCK
+                            dossier != null -> scope.launch { snackbar.showSnackbar(messageProtegePar(dossier)) }
+                            else -> dialog = EditorDialog.UNPROTECT
                         }
                     }) {
                         Icon(
@@ -653,14 +657,15 @@ fun NoteEditorScreen(viewModel: NotesViewModel, noteId: String, activity: Fragme
                 if (editing) {
                     TextField(
                         value = title,
-                        onValueChange = {
-                            title = it
-                            connu = connu.copy(title = it)
+                        onValueChange = { tape ->
+                            val borne = titreBorne(tape)
+                            title = borne
+                            connu = connu.copy(title = borne)
                             // la mise en forme ne vise jamais le titre
                             activeBlockId = null
                             activeCellKey = null
-                            viewModel.rename(noteId, it)
-                            history.record(EditorSnapshot(it, blocks), System.currentTimeMillis(), TITLE_FIELD)
+                            viewModel.rename(noteId, borne)
+                            history.record(EditorSnapshot(borne, blocks), System.currentTimeMillis(), TITLE_FIELD)
                         },
                         placeholder = { Text("Titre de la note") },
                         singleLine = true,

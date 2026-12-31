@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import com.note36.app.data.Item
 import com.note36.app.data.exchange.Exporter
 import com.note36.app.ui.NotesViewModel
+import com.note36.app.ui.common.messageProtegePar
 
 /** Menu d'actions ouvert par un appui long sur une tuile. */
 internal enum class ItemAction {
@@ -81,8 +82,16 @@ internal fun ItemActionsSheet(
                 }
                 SheetRow("Mode de reverrouillage", Icons.Default.Timer) { onAction(ItemAction.LOCK_MODE) }
             }
-            SheetRow(if (locked) "Déverrouiller pour retirer" else "Retirer la protection", Icons.Default.LockOpen) {
-                onAction(ItemAction.UNPROTECT)
+            val dossier = viewModel.protegePar(item)
+            if (dossier != null) {
+                ListItem(
+                    headlineContent = { Text(messageProtegePar(dossier)) },
+                    leadingContent = { Icon(Icons.Default.Lock, contentDescription = null) },
+                )
+            } else {
+                SheetRow(if (locked) "Déverrouiller pour retirer" else "Retirer la protection", Icons.Default.LockOpen) {
+                    onAction(ItemAction.UNPROTECT)
+                }
             }
         }
 

@@ -268,4 +268,14 @@ class EnregistrementTest {
         app.repository.delete(item.id, Suppressions.ORIGINE_PONT)
         assertFalse("Fichier orphelin", ImageStore.fichier(app, image).exists())
     }
+
+    /** Au fil de l'eau : le même fichier qu'en une fois, émojis et accents compris. */
+    @Test
+    fun `le fichier ecrit se relit a l'identique`() {
+        val texte = "Été 😀 \"guillemets\" \\ tab\t fin\n".repeat(5_000)
+        app.repository.upsert(note("Longue").copy(blocks = listOf(Block(id = "b", text = texte))))
+        assertTrue(app.repository.ecrireMaintenant())
+        val relu = app.repository.json.decodeFromString(Note36Document.serializer(), principal.readText())
+        assertEquals(app.repository.items.value, relu.items)
+    }
 }

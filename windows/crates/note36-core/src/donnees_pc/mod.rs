@@ -167,6 +167,23 @@ pub struct MemoireVueComplete {
     pub extra: ChampsInconnus,
 }
 
+impl MemoireVueComplete {
+    /// Un élément a changé d'identifiant ([`crate::doublons`]) : ce qui le désignait suit.
+    pub fn suivre(&mut self, nouveau: &dyn Fn(&mut String)) {
+        self.portefeuille.iter_mut().for_each(nouveau);
+        for carte in [&mut self.sections, &mut self.pages, &mut self.tris] {
+            *carte = std::mem::take(carte)
+                .into_iter()
+                .map(|(mut cle, mut valeur)| {
+                    nouveau(&mut cle);
+                    nouveau(&mut valeur);
+                    (cle, valeur)
+                })
+                .collect();
+        }
+    }
+}
+
 /// Tri des pages d'une section dans la vue complète (FR-056) ; les épinglées restent en tête.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum TriPages {

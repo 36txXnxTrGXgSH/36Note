@@ -7,6 +7,11 @@ Chaque version reprend les lignes de son entrée dans `crates/note36-app/src/nou
 
 ## 0.1.8 — 31 décembre 2026
 
+- **Nouveau** : synchronisation : une note créée sur le téléphone et sur le PC avec le même nom
+  n’est plus copiée en double. Choisissez : garder l’une, l’autre, les deux, ou les fusionner
+  passage par passage, avec le résultat sous les yeux.
+- **Nouveau** : synchronisation : les notes déjà en double sur le PC se trient dans la même
+  fenêtre. Une version écartée reste dans la corbeille du PC.
 - **Corrigé** : une note protégée n’est plus lisible ailleurs : ni dans la copie de secours, ni
   dans le journal de l’IA, ni dans l’historique d’annulation.
 - **Corrigé** : mot de passe changé sur un autre appareil : le dossier se referme, puis s’ouvre
@@ -17,6 +22,10 @@ Chaque version reprend les lignes de son entrée dans `crates/note36-app/src/nou
   la plus récemment modifiée est gardée. Les grandes sauvegardes se relisent.
 - **Corrigé** : synchronisation par un dossier partagé : la version mise de côté par votre cloud
   est reprise au lieu de disparaître, et deux PC ne se bloquent plus.
+- **Corrigé** : synchronisation d’un dossier protégé dont le mot de passe vient de changer : une
+  note qui ne s’ouvre plus attend seule, avec la marche à suivre, sans arrêter le reste.
+- **Corrigé** : synchronisation coupée en route, note avec beaucoup de photos, dossiers déplacés
+  l’un dans l’autre : elle reprend toute seule, et une photo manquante d’un côté revient de l’autre.
 - **Amélioré** : synchronisation avec le téléphone : ce qui n’a pas pu passer est montré. Mettez
   aussi à jour 36Note sur le téléphone (1.28).
 - **Corrigé** : tableaux : tout ce que vous tapez va dans la case ouverte, les retours à la ligne

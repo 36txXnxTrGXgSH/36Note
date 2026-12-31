@@ -27,7 +27,8 @@
 //!   changé d'après un manifeste renommé, est admis s'il est nouveau pour ce PC
 //!   ([`EtatDistant::hors_liste`]), ou si c'est ce PC qui l'a changé
 //!   ([`EtatDistant::faits_ici`]). Un élément **manquant** ne vaut jamais suppression, sauf si
-//!   un manifeste renommé ne l'a plus et qu'un avis de suppression a été publié.
+//!   un manifeste renommé ne l'a plus et qu'un avis de suppression a été publié, ou qu'un avis dit
+//!   supprimée cette version même.
 //! - **Dossier absent** (clé USB débranchée) : [`ouvrir_si_branche`] rend `None`, l'état est
 //!   « Non branchée », sans erreur.
 
@@ -36,21 +37,25 @@ mod tests;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use note36_core::empreinte::empreinte;
 use note36_core::magasin::Magasin;
 use note36_core::magasin::maintenant_ms;
 use note36_core::modele::Item;
-use note36_core::suppressions::ORIGINE_SYNCHRO;
+use note36_core::suppressions::{CONSERVATION_MS, ORIGINE_SYNCHRO};
 use note36_core::trousseau::Trousseau;
 
+use crate::groupes::meme_verrou;
 use crate::mode_fichier::{
     AvisDeSuppression, AvisSuppression, DossierSync, ErreurSync, FichierElement, ManifesteDossier,
     RegistreAppareil,
 };
 use crate::registre;
 use crate::synchro::{self, Analyse, Conclusion, Distant, Envoi, EtatDistant, Rapport, Resultat, Retour};
+
+/// Une note livrée avant son dossier l'attend jusque-là, puis va à la racine.
+const ATTENTE_D_UN_DOSSIER: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// Éléments déjà déchiffrés, par nom de fichier : relus seulement si la date ou la taille du
 /// fichier change.
@@ -72,7 +77,8 @@ pub struct DistantDossier<'a> {
     copies: Vec<(FichierElement, String)>,
     /// Manifeste lu par `etat`.
     manifeste_lu: Option<ManifesteDossier>,
-    /// Manifestes renommés par un service cloud, lus par `etat` (à ranger en conclusion).
+    /// Manifestes renommés par un service cloud, lus par `etat`, à ranger en conclusion : tout ce
+    /// qu'ils décrivent est arrivé.
     manifestes_renommes: Vec<FichierElement>,
     /// Éléments écrits ou retirés par cette synchro.
     touches: BTreeSet<String>,
@@ -174,11 +180,13 @@ impl<'a> DistantDossier<'a> {
     /// Remplit [`EtatDistant::hors_liste`], les éléments qui s'en écartent parce que deux appareils
     /// ont écrit en même temps : en plus dans le dossier, ou tels que les dit un manifeste renommé
     /// par le service cloud ; et [`EtatDistant::faits_ici`] si ce manifeste renommé est de ce PC,
-    /// dont `supprimes_ici` sont les avis publiés.
+    /// dont `supprimes_ici` sont les avis publiés. `retirees` : les versions que les avis disent
+    /// supprimées, tous PC confondus.
     fn verifier_manifeste(
         &mut self,
         etat: &mut EtatDistant,
         supprimes_ici: &BTreeSet<String>,
+        retirees: &BTreeSet<(String, String)>,
     ) -> Resultat<()> {
         let (lues, avis) = (&etat.empreintes, &etat.avis);
         let incomplete = |raison: &str| Err(synchro::ErreurSynchro::ListeIncomplete(raison.to_owned()));
@@ -192,8 +200,26 @@ impl<'a> DistantDossier<'a> {
             Ok(manifeste) => manifeste,
             Err(_) => return incomplete("manifeste illisible"),
         };
+        // Supprimé par un autre PC : son retrait arrive, on l'attend. Pas si l'avis parle d'une autre
+        // version que celle qui est là : celle-ci a été écrite depuis, ou en même temps.
+        let retrait_en_route = |id: &String| {
+            let connue = retirees.iter().any(|(supprime, _)| supprime == id);
+            let version = lues.get(id).cloned().unwrap_or_default();
+            avis.contains(id) && (!connue || retirees.contains(&(id.clone(), version)))
+        };
         let renommes = self.dossier.manifestes_renommes()?;
-        self.manifestes_renommes = renommes.iter().map(|(fichier, _)| fichier.clone()).collect();
+        // Celui d'un autre appareil est livré dans le désordre : tant qu'il manque ici un fichier qu'il
+        // cite, ou un retrait qu'il a fait, il reste, il est seul à l'expliquer. Son auteur le rangera.
+        let arrive = |m: &ManifesteDossier| {
+            let vu =
+                |e: &String, id: &String| lues.get(id) == Some(e) || self.copies.iter().any(|c| c.1 == *e);
+            m.elements.iter().all(|(id, e)| vu(e, id))
+                && (lues.keys()).all(|id| m.elements.contains_key(id) || !retrait_en_route(id))
+        };
+        self.manifestes_renommes = (renommes.iter())
+            .filter(|(_, m)| m.appareil == self.appareil || !conforme(m) || arrive(m))
+            .map(|(fichier, _)| fichier.clone())
+            .collect();
         let Some(manifeste) = &self.manifeste_lu else {
             return if lues.is_empty() {
                 Ok(())
@@ -217,16 +243,28 @@ impl<'a> DistantDossier<'a> {
             if lu == vise || lu == avant {
                 continue;
             }
-            let en_plus = vise.is_none() && avant.is_none() && !avis.contains(id);
+            // Ce manifeste a remis dans la liste un élément supprimé par un autre PC, dont le retrait
+            // n'était pas encore arrivé. Une version revenue depuis a une autre empreinte.
+            if lu.is_none() && vise.is_some_and(|v| retirees.contains(&(id.clone(), v.clone()))) {
+                continue;
+            }
+            let en_plus = vise.is_none() && avant.is_none() && !retrait_en_route(id);
+            if en_plus && self.dossier_en_route(id, avis, supprimes_ici) {
+                return incomplete("dossier d'une nouvelle note pas encore arrivé");
+            }
+            // Coupé avant la fin, un manifeste renommé dit aussi l'état d'avant.
             let selon = |de_ce_pc: bool| {
                 (renommes.iter())
                     .filter(|(_, m)| conforme(m) && (m.appareil == self.appareil) == de_ce_pc)
-                    .any(|(_, m)| m.elements.get(id) == lu)
+                    .flat_map(|(_, m)| [Some(&m.elements), m.precedent.as_ref()])
+                    .flatten()
+                    .any(|elements| elements.get(id) == lu)
             };
-            // Supprimé par l'autre : son retrait est peut-être en route, on l'attend.
-            let supprime_ailleurs = vise.is_none() && avis.contains(id);
+            let supprime_ailleurs = vise.is_none() && retrait_en_route(id);
             let fait_ici = selon(true) && !supprime_ailleurs && (lu.is_some() || supprimes_ici.contains(id));
-            if fait_ici {
+            // Arrivé depuis que ce PC a écrit cette liste : personne d'autre ne l'en a retiré.
+            let ajoute_depuis = en_plus && manifeste.appareil == self.appareil;
+            if fait_ici || ajoute_depuis {
                 faits_ici.insert(id.clone(), vise.cloned());
             }
             if en_plus || fait_ici || (selon(false) && (lu.is_some() || avis.contains(id))) {
@@ -238,6 +276,18 @@ impl<'a> DistantDossier<'a> {
         etat.hors_liste = hors_liste;
         etat.faits_ici = faits_ici;
         Ok(())
+    }
+
+    /// Le dossier où `id` est rangé n'est pas dans le partage, et personne ne l'a supprimé : le service
+    /// cloud livre dans le désordre, il arrive. Au bout d'un jour, on n'y croit plus.
+    fn dossier_en_route(&self, id: &str, avis: &BTreeSet<String>, supprimes_ici: &BTreeSet<String>) -> bool {
+        let parent = self.elements.get(id).and_then(|i| i.parent_id.as_ref());
+        let absent =
+            |p: &String| !self.elements.contains_key(p) && !avis.contains(p) && !supprimes_ici.contains(p);
+        // L'horloge de l'autre PC peut avancer sur celle-ci.
+        let age = |date: &SystemTime| date.elapsed().unwrap_or_else(|avance| avance.duration());
+        parent.is_some_and(absent)
+            && (self.cache.entrees.get(id)).is_some_and(|(date, ..)| age(date) < ATTENTE_D_UN_DOSSIER)
     }
 
     /// Range les copies de conflit dont la version répond à `condition` ; les autres restent. Un
@@ -255,6 +305,27 @@ impl<'a> DistantDossier<'a> {
             self.copies.push((copie, version));
         }
         rangees
+    }
+
+    /// Ajoute `nouveaux` aux avis de ce PC, où restent ceux dont l'élément n'est pas revenu.
+    fn publier_avis(&self, nouveaux: impl Iterator<Item = AvisSuppression>) -> Resultat<()> {
+        let publies = (self.dossier.lire_suppressions(&self.appareil)).unwrap_or_default();
+        let limite = maintenant_ms().saturating_sub(CONSERVATION_MS);
+        let mut avis: BTreeMap<String, AvisSuppression> = (publies.avis.into_iter())
+            .filter(|a| a.supprime_le >= limite && !self.elements.contains_key(&a.id))
+            .map(|a| (a.id.clone(), a))
+            .collect();
+        for nouveau in nouveaux {
+            // La version supprimée n'est connue qu'au retrait.
+            let deja = avis.get(&nouveau.id).and_then(|a| a.empreinte.clone());
+            let empreinte = nouveau.empreinte.or(deja);
+            avis.insert(nouveau.id.clone(), AvisSuppression { empreinte, ..nouveau });
+        }
+        let avis = AvisDeSuppression {
+            avis: avis.into_values().collect(),
+            ..AvisDeSuppression::default()
+        };
+        Ok(self.dossier.ecrire_suppressions(&self.appareil, &avis)?)
     }
 
     fn compter_ecriture(&mut self) -> Resultat<()> {
@@ -316,6 +387,7 @@ impl Distant for DistantDossier<'_> {
         }
         let mut avis = BTreeSet::new();
         let mut supprimes_ici = BTreeSet::new();
+        let mut retirees = BTreeSet::new();
         for appareil in self.dossier.appareils_avec_suppressions()? {
             let avis = if appareil == self.appareil {
                 &mut supprimes_ici
@@ -325,7 +397,10 @@ impl Distant for DistantDossier<'_> {
             // Un fichier abîmé, ou recopié sous un autre nom par le service cloud, ne bloque pas
             // la synchro : sans ses avis, au pire une question de plus, jamais une suppression.
             if let Ok(lues) = self.dossier.lire_suppressions(&appareil) {
-                avis.extend(lues.avis.into_iter().map(|a| a.id));
+                for a in lues.avis {
+                    retirees.extend(a.empreinte.map(|version| (a.id.clone(), version)));
+                    avis.insert(a.id);
+                }
             }
         }
         let empreintes: BTreeMap<String, String> = self
@@ -333,13 +408,16 @@ impl Distant for DistantDossier<'_> {
             .iter()
             .map(|(id, i)| (id.clone(), empreinte(i)))
             .collect();
+        let images: BTreeSet<String> = self.dossier.ids_images()?.into_iter().collect();
+        let citees = self.elements.values().flat_map(synchro::images_de);
         let mut etat = EtatDistant {
             empreintes,
             avis,
             concurrentes,
+            images_absentes: Some(citees.filter(|image| !images.contains(image)).collect()),
             ..EtatDistant::default()
         };
-        self.verifier_manifeste(&mut etat, &supprimes_ici)?;
+        self.verifier_manifeste(&mut etat, &supprimes_ici, &retirees)?;
         etat.declarer_liste();
         Ok(etat)
     }
@@ -374,6 +452,22 @@ impl Distant for DistantDossier<'_> {
             };
             retour.refuses.insert(id.to_owned(), raison.into());
         }
+        // Mot de passe changé par un autre PC, ou mis ici et retenu : une note chiffrée avec celui de ce PC
+        // n'entre pas, personne ne pourrait la lire.
+        for (temoin, _) in &envoi.temoins {
+            let part = envoi.ecrire.iter().any(|(i, _)| i.id == temoin.id);
+            if part && !retour.refuses.contains_key(&temoin.id) {
+                continue;
+            }
+            let present = self.dossier.lire_element(&temoin.id).ok().flatten();
+            if !meme_verrou(present.and_then(|p| p.lock).as_ref(), temoin.lock.as_ref()) {
+                let dedans = (envoi.ecrire.iter()).filter(|(i, _)| synchro::porteur(i) == Some(&temoin.id));
+                for (item, _) in dedans {
+                    let raison = "Le mot de passe de son dossier n'est pas le même dans le dossier partagé";
+                    (retour.refuses.entry(item.id.clone())).or_insert_with(|| raison.into());
+                }
+            }
+        }
         let envoyes: BTreeSet<&str> = (envoi.ecrire.iter().map(|(i, _)| i.id.as_str()))
             .chain(envoi.supprimer.iter().map(|(id, _)| id.as_str()))
             .collect();
@@ -394,8 +488,13 @@ impl Distant for DistantDossier<'_> {
                 .map(|(id, _)| id.as_str())
                 .filter(|id| !refuse(id))
                 .collect();
+            // Un élément réécrit compte à sa nouvelle place seulement : il a pu quitter le dossier.
+            let reecrits: BTreeSet<&str> = (envoi.ecrire.iter())
+                .map(|(i, _)| i.id.as_str())
+                .filter(|id| !refuse(id))
+                .collect();
             let parents_restants: BTreeSet<&str> = (self.elements.values())
-                .filter(|i| !partants.contains(i.id.as_str()))
+                .filter(|i| !partants.contains(i.id.as_str()) && !reecrits.contains(i.id.as_str()))
                 .chain(envoi.ecrire.iter().map(|(i, _)| i))
                 .filter_map(|i| i.parent_id.as_deref())
                 .collect();
@@ -427,6 +526,19 @@ impl Distant for DistantDossier<'_> {
         for id in &retraits {
             visee.remove(*id);
             self.touches.insert((*id).to_owned());
+        }
+        if !retraits.is_empty() {
+            // Avant les retraits, et même si la suppression vient du téléphone de ce PC : une note
+            // absente sans avis passe pour un fichier perdu, et arrête tous les appareils.
+            let maintenant = maintenant_ms();
+            let supprimes = envoi
+                .supprimer
+                .iter()
+                .filter(|(id, _)| retraits.contains(&id.as_str()));
+            self.publier_avis(supprimes.map(|(id, version)| AvisSuppression {
+                empreinte: Some(version.clone()),
+                ..AvisSuppression::nouveau(id, maintenant)
+            }))?;
         }
         self.ecrire_manifeste(Some(&visee))?;
 
@@ -472,16 +584,11 @@ impl Distant for DistantDossier<'_> {
     }
 
     fn conclure(&mut self, fin: &Conclusion<'_>) -> Resultat<()> {
-        let avis = AvisDeSuppression {
-            avis: fin
-                .avis_locaux
-                .iter()
+        self.publier_avis(
+            (fin.avis_locaux.iter())
                 .filter(|a| a.origine != ORIGINE_SYNCHRO)
-                .map(|a| AvisSuppression::nouveau(a.id.clone(), a.supprime_le))
-                .collect(),
-            ..AvisDeSuppression::default()
-        };
-        self.dossier.ecrire_suppressions(&self.appareil, &avis)?;
+                .map(|a| AvisSuppression::nouveau(a.id.clone(), a.supprime_le)),
+        )?;
         self.ecrire_manifeste(None)?;
         // Déjà repris : un manifeste ou une copie qui ne se range pas cette fois n'arrête rien.
         for renomme in std::mem::take(&mut self.manifestes_renommes) {

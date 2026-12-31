@@ -579,3 +579,360 @@ fn paires_communes_simples() {
         (0..5).map(|i| (i, i)).collect::<Vec<_>>()
     );
 }
+
+// ------------------------------------------------------------------ choix de l'utilisateur
+
+use ChoixPoint::{LesDeux, Pc, Telephone};
+
+/// Tous les mots des deux versions, dans l'ordre où la fusion les range.
+fn tout_le_texte(fusion: &Fusion) -> Vec<&str> {
+    fusion.blocs.iter().flat_map(|b| b.text.split('\n')).collect()
+}
+
+#[test]
+fn passages_choisis_un_par_un() {
+    let base = note("T", vec![texte("a", "un\ndeux\ntrois\nquatre\ncinq")]);
+    let tel = note("T", vec![texte("a", "un tel\ndeux\ntrois tel\nquatre\ncinq")]);
+    let pc = note("T", vec![texte("a", "un pc\ndeux\ntrois pc\nquatre\ncinq pc")]);
+    let points = fusionner(Some(&base), &tel, &pc).points_bloquants;
+    assert_eq!(points.len(), 2, "{points:?}");
+    let avec = |choix: &[ChoixPoint]| {
+        let fusion = fusionner_avec(Some(&base), &tel, &pc, choix);
+        // Un choix ne change jamais les points : leur rang sert à l'écran.
+        assert_eq!(fusion.points_bloquants.len(), 2);
+        fusion.blocs[0].text.replace('\n', "|")
+    };
+    assert_eq!(avec(&[]), "un pc|deux|trois pc|quatre|cinq pc");
+    assert_eq!(avec(&[Telephone, Pc]), "un tel|deux|trois pc|quatre|cinq pc");
+    assert_eq!(
+        avec(&[LesDeux, Telephone]),
+        "un tel|un pc|deux|trois tel|quatre|cinq pc"
+    );
+    // Un choix manquant : la version provisoire.
+    assert_eq!(avec(&[Telephone]), "un tel|deux|trois pc|quatre|cinq pc");
+}
+
+#[test]
+fn les_deux_garde_les_mises_en_forme_et_une_seule_fois_les_lignes_communes() {
+    let base = note("T", vec![texte("a", "début\nmilieu\nfin")]);
+    let mut tel = note("T", vec![texte("a", "début\ncommune\nà lui\nfin")]);
+    tel.blocks[0].spans = vec![gras(14, 19)];
+    let mut pc = note("T", vec![texte("a", "début\ncommune\nà moi\nfin")]);
+    pc.blocks[0].spans = vec![gras(16, 19)];
+    let fusion = fusionner_avec(Some(&base), &tel, &pc, &[LesDeux]);
+    assert_eq!(lignes(&fusion, 0), ["début", "commune", "à lui", "à moi", "fin"]);
+    let bloc = &fusion.blocs[0];
+    let en_gras: Vec<String> = (bloc.spans.iter())
+        .map(|s| {
+            let unites: Vec<u16> = bloc.text.encode_utf16().collect();
+            String::from_utf16_lossy(&unites[s.start as usize..s.end as usize])
+        })
+        .collect();
+    assert_eq!(en_gras, ["à lui", "moi"]);
+}
+
+#[test]
+fn titre_bloc_et_suppression_choisis() {
+    let base = note("Ancien", vec![texte("a", "x"), texte("b", "y")]);
+    let tel = note("Du tel", vec![texte("b", "y")]);
+    let pc = note("Du pc", vec![texte("a", "x changé"), texte("b", "y")]);
+    let avec = |choix: &[ChoixPoint]| {
+        let fusion = fusionner_avec(Some(&base), &tel, &pc, choix);
+        assert_eq!(fusion.points_bloquants.len(), 2);
+        (fusion.titre.clone(), tout_le_texte(&fusion).join("|"))
+    };
+    assert_eq!(avec(&[Telephone, Telephone]), ("Du tel".into(), "y".into()));
+    assert_eq!(avec(&[Pc, Pc]), ("Du pc".into(), "x changé|y".into()));
+    assert_eq!(
+        avec(&[LesDeux, LesDeux]),
+        ("Du tel / Du pc".into(), "x changé|y".into())
+    );
+    // Titres trop longs à deux : celui du PC, entier.
+    let long = |c: char| note(&c.to_string().repeat(150), vec![]);
+    let fusion = fusionner_avec(None, &long('t'), &long('p'), &[LesDeux]);
+    assert_eq!(fusion.titre, "p".repeat(150));
+}
+
+#[test]
+fn cellule_les_deux_versions() {
+    let base = note("T", vec![tableau("t", &[&["a", "b"]])]);
+    let mut tel = note("T", vec![tableau("t", &[&["a tel", "b"]])]);
+    let mut pc = note("T", vec![tableau("t", &[&["a pc", "b"]])]);
+    let image = |id: &str| ImageRef::nouvelle(id, "cle");
+    let table = |n: &mut Item| n.blocks[0].table.take().unwrap();
+    let (mut t, mut p) = (table(&mut tel), table(&mut pc));
+    t.definir_images_cellule(0, 0, vec![image("i1")]);
+    p.definir_images_cellule(0, 0, vec![image("i1"), image("i2")]);
+    p.definir_portions_cellule(0, 0, vec![gras(2, 4)]);
+    tel.blocks[0].table = Some(t);
+    pc.blocks[0].table = Some(p);
+    let fusion = fusionner_avec(Some(&base), &tel, &pc, &[LesDeux]);
+    let table = fusion.blocs[0].table.as_ref().unwrap();
+    assert_eq!(table.rows, [["a tel / a pc", "b"]]);
+    let portion = &table.portions_a(0, 0)[0];
+    assert_eq!((portion.start, portion.end), (10, 12), "« pc » reste en gras");
+    let images: Vec<&str> = table.images_a(0, 0).iter().map(|i| i.id.as_str()).collect();
+    assert_eq!(
+        images,
+        ["i1", "i2"],
+        "une image n'est jamais deux fois dans la note"
+    );
+}
+
+#[test]
+fn blocs_entiers_les_deux_versions() {
+    let image = |id: &str, legende: &str| Block {
+        image: Some(ImageRef::nouvelle(id, "cle")),
+        ..bloc("i", BlockType::Image, legende)
+    };
+    let fusion =
+        |t: Block, p: Block| fusionner_avec(None, &note("T", vec![t]), &note("T", vec![p]), &[LesDeux]);
+    // La même image, deux légendes : un seul bloc.
+    let une = fusion(image("photo", "la mer"), image("photo", "l'été"));
+    assert_eq!(tout_le_texte(&une), ["la mer / l'été"]);
+    // Deux images : deux blocs, deux identifiants.
+    let deux = fusion(image("photo", ""), image("autre", ""));
+    assert_eq!(deux.blocs.len(), 2);
+    assert_ne!(deux.blocs[0].id, deux.blocs[1].id);
+    // Un tableau aux colonnes différentes : les deux, l'un sous l'autre.
+    let tableaux = fusion(tableau("t", &[&["a"]]), tableau("t", &[&["a", "b"]]));
+    assert_eq!(tableaux.blocs.len(), 2);
+}
+
+// ------------------------------------------------------------------ notes écrites chacune de leur côté
+
+#[test]
+fn deux_notes_sans_bloc_commun_ne_repetent_pas_les_lignes_identiques() {
+    let tel = note(
+        "Courses",
+        vec![texte("t1", "Pain\nLait\nSavon"), texte("t2", "Fin")],
+    );
+    let mut pc = note(
+        "Courses",
+        vec![texte("p1", "Pain\nŒufs\nSavon"), texte("p2", "Fin")],
+    );
+    pc.blocks = apparier_blocs(&tel.blocks, &pc.blocks);
+    let ids: Vec<&str> = pc.blocks.iter().map(|b| b.id.as_str()).collect();
+    assert_eq!(ids, ["t1", "t2"]);
+    let fusion = fusionner_avec(None, &tel, &pc, &[LesDeux]);
+    assert_eq!(tout_le_texte(&fusion), ["Pain", "Lait", "Œufs", "Savon", "Fin"]);
+}
+
+#[test]
+fn apparier_ne_melange_ni_les_sortes_ni_les_images() {
+    let image = |bloc_id: &str, id: &str| Block {
+        image: Some(ImageRef::nouvelle(id, "cle")),
+        ..bloc(bloc_id, BlockType::Image, "")
+    };
+    let tel = [
+        texte("t1", "intro"),
+        image("t2", "photo-a"),
+        bloc("t3", BlockType::Bullet, "puce"),
+        texte("t4", "même fin"),
+    ];
+    let pc = [
+        texte("p1", "autre intro"),
+        image("p2", "photo-b"),
+        bloc("p3", BlockType::Numbered, "numéro"),
+        texte("p4", "même fin"),
+        texte("p5", "de plus"),
+    ];
+    let ids: Vec<String> = apparier_blocs(&tel, &pc).into_iter().map(|b| b.id).collect();
+    assert_eq!(ids, ["t1", "p2", "p3", "t4", "p5"]);
+    assert_eq!(apparier_blocs(&tel, &[]), []);
+    // La même note des deux côtés (registre perdu) : ses blocs se reconnaissent déjà.
+    let memes = [texte("t4", "intro"), texte("t1", "même fin")];
+    assert_eq!(apparier_blocs(&tel, &memes), memes);
+    assert_eq!(apparier_blocs(&[], &pc), pc);
+}
+
+/// Au hasard : « les deux » ne perd aucune ligne, et les identifiants de blocs restent uniques.
+#[test]
+fn garder_les_deux_ne_perd_jamais_une_ligne() {
+    let mut graine = 36_u32;
+    let mut tirer = |n: u32| {
+        graine = graine.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (graine >> 16) % n
+    };
+    for tour in 0..2_000 {
+        let mut version = |cote: &str| {
+            let blocs = (0..tirer(5))
+                .map(|b| {
+                    let genre = [BlockType::Text, BlockType::Bullet][tirer(2) as usize].clone();
+                    let lignes: Vec<String> = (0..1 + tirer(4))
+                        .map(|_| match tirer(3) {
+                            0 => format!("{cote} {}", tirer(1_000)),
+                            _ => format!("commune {}", tirer(6)),
+                        })
+                        .collect();
+                    bloc(&format!("{cote}{b}"), genre, &lignes.join("\n"))
+                })
+                .collect();
+            note("T", blocs)
+        };
+        let (tel, mut pc) = (version("tel"), version("pc"));
+        pc.blocks = apparier_blocs(&tel.blocks, &pc.blocks);
+        let nombre = fusionner(None, &tel, &pc).points_bloquants.len();
+        let fusion = fusionner_avec(None, &tel, &pc, &vec![LesDeux; nombre]);
+        let gardees = tout_le_texte(&fusion);
+        for ligne in tel
+            .blocks
+            .iter()
+            .chain(&pc.blocks)
+            .flat_map(|b| b.text.split('\n'))
+        {
+            assert!(gardees.contains(&ligne), "tour {tour} : « {ligne} » perdue");
+        }
+        let ids: HashSet<&str> = fusion.blocs.iter().map(|b| b.id.as_str()).collect();
+        assert_eq!(
+            ids.len(),
+            fusion.blocs.len(),
+            "tour {tour} : identifiant en double"
+        );
+    }
+}
+
+/// Une version est là tout entière si chacune de ses lignes a la sienne, dans l'ordre.
+#[test]
+fn tout_y_est_compte_chaque_ligne() {
+    let version = |t: &str| note("Gâteau", vec![texte("a", t)]);
+    let y_est = |v: &Item, t: &str| tout_y_est(v, "Gâteau", &[texte("b", t)]);
+    let v = version("Sucre\n500 g\nFarine\n500 g");
+    assert!(y_est(&v, "Sucre\n500 g\nMiel\nFarine\n500 g"));
+    assert!(!y_est(&v, "Sucre\n500 g\nFarine\n250 g"));
+    assert!(!tout_y_est(
+        &v,
+        "Tarte",
+        &[texte("b", "Sucre\n500 g\nFarine\n500 g")]
+    ));
+    assert!(tout_y_est(
+        &v,
+        "gâteau / Tarte",
+        &[texte("b", "Sucre\n500 g\nFarine\n500 g")]
+    ));
+    let mut en_gras = version("Pain");
+    en_gras.blocks[0].spans = vec![gras(0, 4)];
+    assert!(!y_est(&en_gras, "Pain"), "mise en forme écartée");
+}
+
+/// Bloc d'une version plus récente de l'application : gardé seulement s'il est là tel quel.
+#[test]
+fn tout_y_est_compare_un_bloc_inconnu_en_entier() {
+    let inconnu = |id: &str, fichier: &str| {
+        let v = serde_json::json!({"id": id, "type": "AUDIO", "text": "", "fichier": fichier});
+        serde_json::from_value::<Block>(v).unwrap()
+    };
+    let version = note("n", vec![inconnu("a", "memo1.ogg")]);
+    assert!(tout_y_est(&version, "n", &[inconnu("b", "memo1.ogg")]));
+    assert!(!tout_y_est(&version, "n", &[inconnu("a", "memo2.ogg")]));
+}
+
+/// « Les deux » : une ligne de même texte ne se répète pas, seule sa mise en forme diffère.
+#[test]
+fn les_deux_ne_repete_pas_une_ligne_de_meme_texte() {
+    let telephone = note("n", vec![texte("a", "Pain\nLait\nŒufs")]);
+    let mut pc = note("n", vec![texte("a", "Pain\nLait\nBeurre")]);
+    pc.blocks[0].spans = vec![gras(5, 9)];
+    let fusion = fusionner_avec(None, &telephone, &pc, &[ChoixPoint::LesDeux]);
+    assert_eq!(fusion.blocs[0].text, "Pain\nLait\nŒufs\nBeurre");
+    assert_eq!(fusion.blocs[0].spans, [gras(5, 9)]);
+}
+
+/// Deux tableaux gardés l'un sous l'autre : une image de cellule reste dans le premier.
+#[test]
+fn image_de_cellule_une_seule_fois_dans_deux_tableaux() {
+    let avec_image = |lignes: &[&[&str]]| {
+        let mut bloc = tableau("t", lignes);
+        let table = bloc.table.as_mut().unwrap();
+        table.definir_images_cellule(0, 0, vec![ImageRef::nouvelle("photo", "cle")]);
+        note("n", vec![bloc])
+    };
+    let base = avec_image(&[&["a", "b"]]);
+    let telephone = avec_image(&[&["a", "b", "c"]]);
+    let pc = avec_image(&[&["a"]]);
+    let fusion = fusionner_avec(Some(&base), &telephone, &pc, &[ChoixPoint::LesDeux]);
+    assert_eq!(fusion.blocs.len(), 2);
+    assert_eq!(referencees(&fusion.blocs), ["photo"]);
+}
+
+/// Au hasard : le rang des passages ne dépend pas des choix, aucun bloc n'a l'identifiant d'un autre,
+/// et « les deux » garde tout.
+#[test]
+fn fusions_au_hasard() {
+    let mut graine = 77_u32;
+    let mut tirer = |n: u32| {
+        graine = graine.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (graine >> 16) % n
+    };
+    let cle = |p: &PointBloquant| match p {
+        PointBloquant::Titre { .. } => "titre".to_owned(),
+        PointBloquant::Lignes {
+            bloc_id,
+            telephone,
+            pc,
+            ..
+        } => format!("L {bloc_id} {telephone:?} {pc:?}"),
+        PointBloquant::Cellule {
+            bloc_id,
+            ligne,
+            colonne,
+            telephone,
+            pc,
+            ..
+        } => format!("C {bloc_id} {ligne} {colonne} {telephone} {pc}"),
+        PointBloquant::Bloc { bloc_id, raison, .. } => format!("B {bloc_id} {raison:?}"),
+    };
+    let mut avec_points = 0;
+    for tour in 0..4_000 {
+        let mut version = |cote: &str, ids: &str| {
+            let titre = ["T", "U", "V"][tirer(3) as usize];
+            let blocs = (0..tirer(4))
+                .map(|b| {
+                    let mut mot = || match tirer(4) {
+                        0 => format!("{cote}{}", tirer(3)),
+                        1 => String::new(),
+                        _ => format!("c{}", tirer(4)),
+                    };
+                    let id = format!("{ids}{b}");
+                    let mots: Vec<String> = (0..4).map(|_| mot()).collect();
+                    if b % 3 == 1 {
+                        let cases: Vec<&str> = mots.iter().map(String::as_str).collect();
+                        tableau(&id, &[&cases[..2], &cases[2..]])
+                    } else {
+                        texte(&id, &mots[..3].join("\n"))
+                    }
+                })
+                .collect();
+            note(titre, blocs)
+        };
+        let base = (tour % 2 == 0).then(|| version("b", "x"));
+        let telephone = version("t", "x");
+        let mut pc = version("p", if tour % 4 == 3 { "y" } else { "x" });
+        if base.is_none() {
+            pc.blocks = apparier_blocs(&telephone.blocks, &pc.blocks);
+        }
+        let points = |f: &Fusion| f.points_bloquants.iter().map(cle).collect::<Vec<_>>();
+        let attendus = points(&fusionner(base.as_ref(), &telephone, &pc));
+        avec_points += usize::from(!attendus.is_empty());
+        for _ in 0..3 {
+            let choix: Vec<ChoixPoint> = (attendus.iter())
+                .map(|_| [ChoixPoint::Telephone, ChoixPoint::Pc, ChoixPoint::LesDeux][tirer(3) as usize])
+                .collect();
+            let fusion = fusionner_avec(base.as_ref(), &telephone, &pc, &choix);
+            assert_eq!(points(&fusion), attendus, "tour {tour}");
+            let ids: HashSet<&str> = fusion.blocs.iter().map(|b| b.id.as_str()).collect();
+            assert_eq!(ids.len(), fusion.blocs.len(), "tour {tour}");
+        }
+        if base.is_none() {
+            let choix = vec![ChoixPoint::LesDeux; attendus.len()];
+            let fusion = fusionner_avec(None, &telephone, &pc, &choix);
+            for version in [&telephone, &pc] {
+                assert!(
+                    tout_y_est(version, &fusion.titre, &fusion.blocs),
+                    "tour {tour} : {version:#?}\n{fusion:#?}"
+                );
+            }
+        }
+    }
+    assert!(avec_points > 2_000);
+}

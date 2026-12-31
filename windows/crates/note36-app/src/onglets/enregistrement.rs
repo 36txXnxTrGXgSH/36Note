@@ -317,7 +317,7 @@ impl SessionRapide {
     /// Applique une réponse du fil d'écriture.
     fn appliquer(&mut self, magasin: &Magasin, reponse: Reponse, maintenant: Instant) {
         match reponse {
-            Reponse::Note { jeton, id, issue } => self.appliquer_note(jeton, &id, issue, maintenant),
+            Reponse::Note { jeton, issue, .. } => self.appliquer_note(jeton, issue, maintenant),
             Reponse::Onglets { ids, actif, issue } => match issue {
                 Ok(()) => self.noter_onglets_ranges(ids, actif),
                 Err(erreur) => {
@@ -379,13 +379,14 @@ impl SessionRapide {
         }
     }
 
-    /// Applique la réponse de l'écriture `jeton` de la note `id`.
-    fn appliquer_note(&mut self, jeton: u64, id: &str, issue: IssueNote, maintenant: Instant) {
+    /// Applique la réponse de l'écriture `jeton`.
+    fn appliquer_note(&mut self, jeton: u64, issue: IssueNote, maintenant: Instant) {
         let Some(index) = self
             .onglets
             .tous()
             .iter()
-            .position(|o| o.id == id && o.contenu.en_vol.as_ref().is_some_and(|e| e.jeton == jeton))
+            // Le jeton suffit : l'identifiant a pu changer entre-temps (note réunie à son double).
+            .position(|o| o.contenu.en_vol.as_ref().is_some_and(|e| e.jeton == jeton))
         else {
             return;
         };

@@ -386,11 +386,46 @@ impl VueComplete {
             .enumerate()
             .map(|(i, item)| (item.id.clone(), i))
             .collect();
+        self.suivre_les_reunions();
         self.arbo = Arborescence::calculer(&self.items, &self.meta);
         self.appliquer_tris();
         self.choix = selection::choisir(&self.arbo, &self.memoire);
         self.recherche_faite.clear();
         self.suivre_changements_externes();
+    }
+
+    /// Un dossier ou une page réuni à son double par la synchronisation (D-066) : ce qui en est
+    /// ouvert le reste, sous le nouvel identifiant.
+    fn suivre_les_reunions(&mut self) {
+        let (index, magasin) = (&self.index, &self.magasin);
+        let nouveau = |id: &str| {
+            (!index.contains_key(id))
+                .then(|| magasin.identifiant_actuel(id))
+                .flatten()
+        };
+        self.memoire.suivre(&|id: &mut String| {
+            if let Some(actuel) = nouveau(id) {
+                *id = actuel;
+            }
+        });
+        for ed in self.editeur.iter_mut().chain(self.quittees.iter_mut()) {
+            if let Some(id) = nouveau(ed.id()) {
+                self.images.liberer(ed.proprietaire());
+                ed.reunie(id);
+            }
+        }
+        if let Some(page) = self.page_precedente.as_mut()
+            && let Some(id) = nouveau(page)
+        {
+            *page = id;
+        }
+    }
+
+    /// Une réponse du fil désigne la page par l'identifiant qu'elle avait à l'envoi.
+    fn identifiant_de(&self, page: &str) -> String {
+        self.magasin
+            .identifiant_actuel(page)
+            .unwrap_or_else(|| page.to_owned())
     }
 
     /// Réglages relus dans `config.json` (changés par l'autre mode ou une autre fenêtre).

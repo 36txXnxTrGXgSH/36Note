@@ -8,9 +8,10 @@
 //!   note protégée arrive **chiffrée** (le téléphone ne déchiffre jamais pour la synchro).
 //! - **Envoi** : `POST /api/sync/appliquer`, découpé sous les **deux** plafonds du pont (D-037) :
 //!   au plus [`PAQUET_MAX`] entrées par liste (écritures, suppressions, images) et un corps d'au
-//!   plus [`CORPS_MAX`] octets (marge sous les 32 Mio du pont), images comprises. Un élément qui
-//!   dépasse seul le plafond (photo énorme) est refusé **pour lui seul**, avec la raison ; le
-//!   reste part. Les suppressions partent par sous-arbres entiers, les enfants avant leur
+//!   plus [`CORPS_MAX`] octets (marge sous les 32 Mio du pont), images comprises. Un élément
+//!   que ses photos font dépasser part en plusieurs requêtes, répété avec chacune
+//!   ([`Part::alleger`]) ; trop lourd même ainsi, il est refusé **pour lui seul**, avec la raison ;
+//!   le reste part. Les suppressions partent par sous-arbres entiers, les enfants avant leur
 //!   dossier ([`Envoi::parents`]). Un dossier dont le mot de passe change part avec tout ce qu'il
 //!   protège dans une seule requête ([`Envoi::groupes`]) : le téléphone refuse l'un sans l'autre.
 //!   Trop gros pour une requête, il est refusé en entier et rien n'en part. Un statut autre que 200 pour un élément (409 : modifié sur le
@@ -27,10 +28,12 @@ mod tests;
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use note36_core::empreinte::empreinte;
 use note36_core::magasin::Magasin;
 use note36_core::modele::Item;
 use note36_core::trousseau::Trousseau;
 
+use crate::groupes::meme_verrou;
 use crate::pont::{ClientPont, DemandeSync, EcritureSync, SuppressionSync};
 use crate::registre;
 use crate::synchro::{
@@ -70,12 +73,42 @@ impl<'a> DistantTelephone<'a> {
 }
 
 impl DistantTelephone<'_> {
+    /// Joint à `demande` les dossiers protégés de ses notes chiffrées, comme pour les récrire à
+    /// l'identique : le téléphone n'en fait rien. Si leur mot de passe vient d'y changer, il les refuse, et
+    /// refuse avec eux ces notes, qu'il ne pourrait plus ouvrir (1.28). Rend leurs identifiants : leur propre
+    /// refus ne dit rien de plus.
+    fn joindre_temoins(&self, demande: &mut DemandeSync, envoi: &Envoi) -> BTreeSet<String> {
+        let porteurs: BTreeSet<&str> = (demande.ecrire.iter())
+            .filter_map(|e| synchro::porteur(&e.item))
+            .collect();
+        let joints: Vec<EcritureSync> = (envoi.temoins.iter())
+            .map(|(temoin, _)| temoin)
+            .filter(|t| porteurs.contains(t.id.as_str()))
+            .filter(|t| demande.ecrire.iter().all(|e| e.item.id != t.id))
+            .take(self.entrees_max.saturating_sub(demande.ecrire.len()))
+            .map(|t| EcritureSync {
+                item: t.clone(),
+                // Jamais celle du téléphone : il l'écrirait.
+                empreinte_attendue: Some(empreinte(t)),
+            })
+            .collect();
+        let ids = joints.iter().map(|e| e.item.id.clone()).collect();
+        demande.ecrire.extend(joints);
+        ids
+    }
+
     /// Sans les groupes dont un élément a changé sur le téléphone depuis l'analyse (la revue a pu
     /// durer) : il refuserait celui-là seul, et garderait les notes du dossier sans leur nouveau
-    /// verrou, ou l'inverse.
-    fn encore_attendus(&self, mut groupes: Vec<Part>, retour: &mut Retour) -> Resultat<Vec<Part>> {
-        if groupes.is_empty() {
-            return Ok(groupes);
+    /// verrou, ou l'inverse. Rend aussi les dossiers témoins dont le mot de passe y a changé : un téléphone
+    /// d'avant la 1.28 accepterait quand même leurs notes.
+    fn encore_attendus(
+        &self,
+        mut groupes: Vec<Part>,
+        envoi: &Envoi,
+        retour: &mut Retour,
+    ) -> Resultat<(Vec<Part>, BTreeSet<String>)> {
+        if groupes.is_empty() && envoi.temoins.is_empty() {
+            return Ok((groupes, BTreeSet::new()));
         }
         let etat = self.client.etat_sync()?;
         let actuelles: BTreeMap<&str, &str> = (etat.elements.iter())
@@ -95,7 +128,25 @@ impl DistantTelephone<'_> {
             }
             !change
         });
-        Ok(groupes)
+        // Changé n'est pas forcément rouvert avec un autre mot de passe : le dossier a pu être renommé,
+        // là-bas ou par le choix précédent de la même synchro.
+        let mut changes: BTreeSet<String> = (envoi.temoins.iter())
+            .filter(|(t, attendue)| actuelles.get(t.id.as_str()).copied() != attendue.as_deref())
+            .map(|(t, _)| t.id.clone())
+            .collect();
+        if !changes.is_empty() {
+            let relus = self
+                .client
+                .lire_sync(&changes.iter().cloned().collect::<Vec<_>>())?
+                .elements;
+            changes.retain(|id| {
+                let ici = envoi.temoins.iter().find(|(t, _)| &t.id == id);
+                let la_bas = relus.iter().find(|i| &i.id == id);
+                let verrou = |item: Option<&Item>| item.and_then(|i| i.lock.clone());
+                !meme_verrou(verrou(ici.map(|(t, _)| t)).as_ref(), verrou(la_bas).as_ref())
+            });
+        }
+        Ok((groupes, changes))
     }
 }
 
@@ -122,7 +173,7 @@ impl Part {
         };
         for image in synchro::images_de(item) {
             if let Some(contenu) = envoi.images.get(&image) {
-                part.octets += image.len() + contenu.len() + 6;
+                part.octets += poids(&image, contenu);
                 part.images.insert(image, contenu.clone());
             }
         }
@@ -151,6 +202,39 @@ impl Part {
         self.images.extend(autre.images);
     }
 
+    /// Rend ce qui tient dans une requête, puis les images de trop en d'autres parts, à envoyer
+    /// après : chacune répète l'élément qui les cite (« déjà dans cet état » pour le téléphone, qui
+    /// n'accepte une image qu'avec lui). `None` : ne tient pas, même ainsi.
+    fn alleger(mut self, entrees_max: usize, corps_max: usize) -> Option<(Self, Vec<Part>)> {
+        if self.tient(entrees_max, corps_max) {
+            return Some((self, Vec::new()));
+        }
+        let images = std::mem::take(&mut self.images);
+        self.octets -= images.iter().map(|(id, c)| poids(id, c)).sum::<usize>();
+        let mut suites: Vec<Part> = Vec::new();
+        for (id, contenu) in images {
+            let octets = poids(&id, &contenu);
+            let accueille = |part: &Part| {
+                part.octets + octets + ENVELOPPE <= corps_max && part.images.len() < entrees_max
+            };
+            let porteur = (self.ecrire.iter()).find(|e| synchro::images_de(&e.item).contains(&id))?;
+            let suite = |s: &&mut Part| s.ecrire[0].item.id == porteur.item.id && accueille(s);
+            let part = if accueille(&self) {
+                &mut self
+            } else if suites.last_mut().as_ref().is_some_and(suite) {
+                suites.last_mut()?
+            } else {
+                let deja = empreinte(&porteur.item);
+                suites.push(Part::ecriture(&Envoi::default(), &porteur.item, Some(&deja)));
+                suites.last_mut()?
+            };
+            part.octets += octets;
+            part.images.insert(id, contenu);
+        }
+        let tiennent = |part: &Part| part.tient(entrees_max, corps_max);
+        (tiennent(&self) && suites.iter().all(tiennent)).then_some((self, suites))
+    }
+
     /// Tient-elle, seule, dans une requête ?
     fn tient(&self, entrees_max: usize, corps_max: usize) -> bool {
         self.octets + ENVELOPPE <= corps_max
@@ -158,6 +242,11 @@ impl Part {
             && self.supprimer.len() <= entrees_max
             && self.images.len() <= entrees_max
     }
+}
+
+/// Octets d'une image dans le corps d'une requête.
+fn poids(id: &str, contenu: &str) -> usize {
+    id.len() + contenu.len() + 6
 }
 
 /// Taille JSON d'une valeur (borne haute utile du corps).
@@ -208,6 +297,16 @@ fn sous_arbres(envoi: &Envoi) -> Vec<Vec<Suppression>> {
         .collect()
 }
 
+/// Refus de la règle des dossiers protégés du téléphone : écrits pour un développeur, avec des
+/// identifiants.
+const REGLE_DES_DOSSIERS: [&str; 3] = [
+    "hors de tout dossier protégé",
+    "Protection incohérente",
+    "Verrou retiré ou changé",
+];
+const PROTECTION_DIFFERENTE: &str = "Son dossier n'est pas encore protégé de la même façon sur le téléphone : \
+     synchronisez à nouveau pour savoir quoi faire";
+
 impl Distant for DistantTelephone<'_> {
     fn etat(&mut self) -> Resultat<EtatDistant> {
         let etat = self.client.etat_sync()?;
@@ -233,6 +332,7 @@ impl Distant for DistantTelephone<'_> {
             avis: etat.suppressions.into_iter().map(|a| a.id).collect(),
             liste,
             appareil: self.appareil.clone(),
+            images_absentes: etat.images_absentes.map(|i| i.into_iter().collect()),
             ..EtatDistant::default()
         })
     }
@@ -252,6 +352,7 @@ impl Distant for DistantTelephone<'_> {
     fn appliquer(&mut self, envoi: &Envoi) -> Resultat<Retour> {
         let mut retour = Retour::default();
         let mut parts: Vec<Part> = Vec::new();
+        let mut suites: Vec<Part> = Vec::new();
         let mut groupes: Vec<Part> = envoi.groupes.iter().map(|_| Part::default()).collect();
         let groupe_de = |id: &str| envoi.groupes.iter().position(|g| g.contains(id));
         for (item, attendue) in &envoi.ecrire {
@@ -260,20 +361,22 @@ impl Distant for DistantTelephone<'_> {
                 groupe.joindre(part);
                 continue;
             }
-            if !part.tient(self.entrees_max, self.corps_max) {
+            let octets = part.octets;
+            let Some((part, reste)) = part.alleger(self.entrees_max, self.corps_max) else {
                 retour.refuses.insert(
                     item.id.clone(),
                     format!(
                         "trop volumineux pour le pont ({} Mio avec ses images, au plus {} Mio par envoi) : \
                          réduisez ou retirez ses images",
-                        part.octets.div_ceil(1024 * 1024),
+                        octets.div_ceil(1024 * 1024),
                         self.corps_max / (1024 * 1024)
                     ),
                 );
                 retour.non_envoyes.insert(item.id.clone());
                 continue;
-            }
+            };
             parts.push(part);
+            suites.extend(reste);
         }
         // Après les groupes : un dossier supprimé a pu y perdre ce qu'il contenait.
         let mut suppressions: Vec<Part> = Vec::new();
@@ -288,21 +391,37 @@ impl Distant for DistantTelephone<'_> {
                 suppressions.push(Part::suppressions(tranche));
             }
         }
-        for groupe in self.encore_attendus(groupes, &mut retour)? {
-            if groupe.tient(self.entrees_max, self.corps_max) {
+        let (groupes, changes) = self.encore_attendus(groupes, envoi, &mut retour)?;
+        parts.retain(|part| {
+            let porteur = part.ecrire.first().and_then(|e| synchro::porteur(&e.item));
+            let trop_tard = porteur.is_some_and(|p| changes.contains(p));
+            if trop_tard {
+                let raison = "Son dossier protégé vient de changer sur le téléphone";
+                let ids = part.ecrire.iter().map(|e| e.item.id.clone());
+                retour.refuses.extend(ids.map(|id| (id, raison.to_owned())));
+            }
+            !trop_tard
+        });
+        for groupe in groupes {
+            let octets = groupe.octets;
+            let ids: Vec<String> = (groupe.ecrire.iter().map(|e| &e.item.id))
+                .chain(groupe.supprimer.iter().map(|s| &s.id))
+                .cloned()
+                .collect();
+            if let Some((groupe, reste)) = groupe.alleger(self.entrees_max, self.corps_max) {
                 parts.push(groupe);
+                suites.extend(reste);
                 continue;
             }
-            let ids = groupe.ecrire.iter().map(|e| &e.item.id);
-            for id in ids.chain(groupe.supprimer.iter().map(|s| &s.id)) {
+            for id in &ids {
                 retour.refuses.insert(
                     id.clone(),
                     format!(
                         "dossier dont le mot de passe a changé : tout ce qu'il protège doit partir \
                          ensemble, et c'est trop pour un seul envoi ({} éléments, {} Mio avec les \
                          images ; au plus {} et {} Mio) : répartissez ses notes dans plusieurs dossiers",
-                        groupe.ecrire.len() + groupe.supprimer.len(),
-                        groupe.octets.div_ceil(1024 * 1024),
+                        ids.len(),
+                        octets.div_ceil(1024 * 1024),
                         self.entrees_max,
                         self.corps_max / (1024 * 1024)
                     ),
@@ -313,23 +432,29 @@ impl Distant for DistantTelephone<'_> {
 
         parts.extend(suppressions);
 
-        // Paquets remplis dans l'ordre sous les deux plafonds.
+        // Paquets remplis dans l'ordre sous les deux plafonds, témoins compris.
         let mut paquets: Vec<DemandeSync> = Vec::new();
         let mut courant = DemandeSync::default();
+        let mut porteurs: BTreeSet<String> = BTreeSet::new();
         let mut octets = ENVELOPPE;
         for part in parts {
+            porteurs
+                .extend((part.ecrire.iter()).filter_map(|e| synchro::porteur(&e.item).map(str::to_owned)));
             let nouvelles: usize = part
                 .images
                 .iter()
                 .filter(|(id, _)| !courant.images.contains_key(*id))
                 .count();
-            let deborde = courant.ecrire.len() + part.ecrire.len() > self.entrees_max
+            let deborde = courant.ecrire.len() + part.ecrire.len() + porteurs.len() > self.entrees_max
                 || courant.supprimer.len() + part.supprimer.len() > self.entrees_max
                 || courant.images.len() + nouvelles > self.entrees_max
                 || octets + part.octets > self.corps_max;
             let vide = courant.ecrire.is_empty() && courant.supprimer.is_empty();
             if deborde && !vide {
                 paquets.push(std::mem::take(&mut courant));
+                porteurs = (part.ecrire.iter())
+                    .filter_map(|e| synchro::porteur(&e.item).map(str::to_owned))
+                    .collect();
                 octets = ENVELOPPE;
             }
             octets += part.octets;
@@ -341,8 +466,19 @@ impl Distant for DistantTelephone<'_> {
             paquets.push(courant);
         }
 
-        for demande in &paquets {
-            let reponse = self.client.appliquer_sync(demande)?;
+        paquets.extend(suites.into_iter().map(|suite| DemandeSync {
+            ecrire: suite.ecrire,
+            images: suite.images,
+            ..DemandeSync::default()
+        }));
+        for mut demande in paquets {
+            // Élément refusé avec ses premières images : les suivantes n'ont plus lieu d'être.
+            if matches!(&demande.ecrire[..], [seul] if retour.refuses.contains_key(&seul.item.id)) {
+                continue;
+            }
+            let temoins = self.joindre_temoins(&mut demande, envoi);
+            let mut reponse = self.client.appliquer_sync(&demande)?;
+            reponse.ecrits.retain(|r| !temoins.contains(&r.id));
             // 400 : c'est l'élément lui-même que le téléphone n'accepte pas (titre trop long…).
             // Rien n'a changé là-bas : l'accord des autres éléments reste bon.
             let inacceptables = reponse.ecrits.iter().filter(|r| r.statut == 400);
@@ -354,10 +490,13 @@ impl Distant for DistantTelephone<'_> {
                 .chain(&reponse.images)
             {
                 if resultat.statut != 200 {
-                    let raison = resultat
-                        .erreur
-                        .clone()
-                        .unwrap_or_else(|| format!("refusé par le téléphone ({})", resultat.statut));
+                    let raison = match &resultat.erreur {
+                        Some(erreur) if REGLE_DES_DOSSIERS.iter().any(|r| erreur.contains(r)) => {
+                            PROTECTION_DIFFERENTE.to_owned()
+                        }
+                        Some(erreur) => erreur.clone(),
+                        None => format!("refusé par le téléphone ({})", resultat.statut),
+                    };
                     retour.refuses.insert(resultat.id.clone(), raison);
                 }
             }

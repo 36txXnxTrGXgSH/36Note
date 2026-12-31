@@ -57,7 +57,7 @@ pub fn entretenir(magasin: &Magasin) -> Bilan {
         eprintln!("36note : purge des avis de suppression : {e}");
     }
     // Notes protégées par une version qui laissait leur ancien texte à côté.
-    note36_core::traces::effacer_ou_signaler(magasin);
+    note36_core::traces::effacer_ou_signaler(magasin, &trousseau);
     let nettoyes = nettoyer_meta_pc(magasin).unwrap_or_else(|e| {
         eprintln!("36note : nettoyage de meta-pc.json : {e}");
         0

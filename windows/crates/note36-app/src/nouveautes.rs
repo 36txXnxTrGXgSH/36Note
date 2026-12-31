@@ -75,6 +75,18 @@ pub const NOUVEAUTES: &[Entree] = &[
         date: "31 décembre 2026",
         lignes: &[
             Ligne {
+                genre: Genre::Nouveau,
+                texte: "Synchronisation : une note créée sur le téléphone et sur le PC avec le \
+                        même nom n’est plus copiée en double. Choisissez : garder l’une, \
+                        l’autre, les deux, ou les fusionner passage par passage, avec le \
+                        résultat sous les yeux.",
+            },
+            Ligne {
+                genre: Genre::Nouveau,
+                texte: "Synchronisation : les notes déjà en double sur le PC se trient dans la \
+                        même fenêtre. Une version écartée reste dans la corbeille du PC.",
+            },
+            Ligne {
                 genre: Genre::Corrige,
                 texte: "Une note protégée n’est plus lisible ailleurs : ni dans la copie de \
                         secours, ni dans le journal de l’IA, ni dans l’historique \
@@ -102,6 +114,18 @@ pub const NOUVEAUTES: &[Entree] = &[
                 texte: "Synchronisation par un dossier partagé : la version mise de côté par \
                         votre cloud est reprise au lieu de disparaître, et deux PC ne se \
                         bloquent plus.",
+            },
+            Ligne {
+                genre: Genre::Corrige,
+                texte: "Synchronisation d’un dossier protégé dont le mot de passe vient de changer : \
+                        une note qui ne s’ouvre plus attend seule, avec la marche à suivre, sans \
+                        arrêter le reste.",
+            },
+            Ligne {
+                genre: Genre::Corrige,
+                texte: "Synchronisation coupée en route, note avec beaucoup de photos, dossiers \
+                        déplacés l’un dans l’autre : elle reprend toute seule, et une photo \
+                        manquante d’un côté revient de l’autre.",
             },
             Ligne {
                 genre: Genre::Ameliore,

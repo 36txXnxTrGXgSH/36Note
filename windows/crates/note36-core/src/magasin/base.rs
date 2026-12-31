@@ -7,6 +7,7 @@
 //! fichier s'il a changé, applique sa modification et écrit avant de relâcher le verrou.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::io;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -193,6 +194,9 @@ pub struct Magasin {
     abonnes: Mutex<Vec<Sender<Changement>>>,
     /// Dernier chargement passé par la copie de secours, tant que l'utilisateur ne le sait pas.
     reprise: Mutex<Option<Chargement>>,
+    /// Ancien identifiant → nouveau, des éléments réunis à leur double ([`crate::doublons`]) depuis
+    /// l'ouverture : ce qui en est ouvert à l'écran les suit.
+    reunis: Mutex<HashMap<String, String>>,
     /// Lectures complètes du fichier de données par `lire` (tests).
     relectures: AtomicUsize,
 }
@@ -209,6 +213,7 @@ impl Magasin {
             verrou: Verrou::default(),
             abonnes: Mutex::new(Vec::new()),
             reprise: Mutex::new(None),
+            reunis: Mutex::new(HashMap::new()),
             relectures: AtomicUsize::new(0),
         };
         let chargement = {
@@ -216,6 +221,29 @@ impl Magasin {
             magasin.charger_et_memoriser()?
         };
         Ok((magasin, chargement))
+    }
+
+    pub(crate) fn noter_reunis(&self, faites: &HashMap<String, String>) {
+        let mut reunis = self.reunis.lock().unwrap_or_else(PoisonError::into_inner);
+        reunis.extend(
+            faites
+                .iter()
+                .map(|(ancien, nouveau)| (ancien.clone(), nouveau.clone())),
+        );
+    }
+
+    /// Identifiant actuel d'un élément réuni à son double depuis l'ouverture ; `None` sinon.
+    pub fn identifiant_actuel(&self, id: &str) -> Option<String> {
+        let reunis = self.reunis.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut actuel = reunis.get(id)?;
+        // Réuni de nouveau avec une autre source ; borné, sans boucle possible.
+        for _ in 0..reunis.len() {
+            match reunis.get(actuel) {
+                Some(suivant) => actuel = suivant,
+                None => break,
+            }
+        }
+        Some(actuel.clone())
     }
 
     /// Change l'attente maximale du verrou (défaut : [`ATTENTE_VERROU`]).

@@ -229,6 +229,49 @@ impl Operations<'_> {
         }
     }
 
+    /// Range dans la corbeille une version écartée de `item`, sans rien retirer des notes : un choix
+    /// fait à la synchronisation se rattrape. Restaurée, elle revient à côté de la note gardée. Ses
+    /// images doivent déjà être sur ce PC. `coffre` : son dossier protégé, si ce PC ne l'a pas avec ce
+    /// mot de passe ; sans lui dans l'entrée, rien ne pourrait plus la déchiffrer.
+    pub fn mettre_de_cote(
+        &self,
+        item: &Item,
+        coffre: Option<Item>,
+        origine: Origine,
+    ) -> Result<String, ErreurCorbeille> {
+        let verrou_porteur = (item.lock_owner_id.as_deref())
+            .filter(|porteur| *porteur != item.id && coffre.is_none())
+            .map(|porteur| {
+                let base = self.magasin.lire()?;
+                let porteur = base.iter().find(|i| i.id == porteur);
+                Ok::<_, ErreurMagasin>(porteur.and_then(|p| p.lock.clone()))
+            })
+            .transpose()?
+            .flatten();
+        let mut item = item.clone();
+        if let Some(coffre) = &coffre {
+            item.parent_id = Some(coffre.id.clone());
+        }
+        let racine = coffre.as_ref().unwrap_or(&item);
+        let entree = Entree {
+            id_entree: nouvel_id(),
+            supprime_le: maintenant_ms(),
+            origine,
+            racine: racine.id.clone(),
+            parent_id_origine: racine.parent_id.clone(),
+            items: coffre.into_iter().chain([item]).collect(),
+            restauration: None,
+            verrou_porteur,
+            extra: ChampsInconnus::new(),
+        };
+        let id = entree.id_entree.clone();
+        self.magasin.modifier_fichier(|corbeille: &mut Corbeille| {
+            corbeille.entrees.push(entree);
+            Ok::<_, ErreurCorbeille>(())
+        })?;
+        Ok(id)
+    }
+
     /// Corbeille illisible : copie `.illisible-…` gardée, fichier recommencé vide.
     fn reparer_corbeille(&self) -> Result<((), Option<Avertissement>), ErreurCorbeille> {
         self.magasin
@@ -395,7 +438,7 @@ impl Operations<'_> {
         })?;
         if chiffres {
             // Revenue en clair dans un coffre, donc chiffrée au passage.
-            crate::traces::effacer_ou_signaler(self.magasin);
+            crate::traces::effacer_ou_signaler(self.magasin, self.trousseau);
         }
         Ok(Some(restaures))
     }
@@ -569,6 +612,9 @@ fn items_a_restaurer(base: &[Item], entree: &Entree) -> Result<Vec<Item>, Erreur
     // il revient permanent.
     let maintenant = maintenant_ms();
     for item in &mut items {
+        // Le faire revenir est un changement : tel qu'au dernier accord, la synchronisation le
+        // croirait oublié ici et supprimé là-bas, et le remettrait à la corbeille.
+        item.updated_at += 1;
         if item.expires_at.is_some_and(|echeance| echeance <= maintenant) {
             item.expires_at = None;
         }

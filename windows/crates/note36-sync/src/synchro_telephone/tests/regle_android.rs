@@ -90,6 +90,19 @@ fn verifier(finale: &Base, avant: &Base, touches: &BTreeSet<String>, a_jour: boo
     Ok(())
 }
 
+/// L'élément est-il pris dans une boucle de dossiers ?
+fn en_boucle(id: &str, base: &Base) -> bool {
+    let mut vus = BTreeSet::from([id]);
+    let mut courant = base.get(id).and_then(|i| i.parent_id.as_deref());
+    while let Some(parent) = courant {
+        if !vus.insert(parent) {
+            return true;
+        }
+        courant = base.get(parent).and_then(|i| i.parent_id.as_deref());
+    }
+    false
+}
+
 /// `calculer` : l'état du téléphone après la demande, et la réponse pour chaque élément.
 pub(super) fn calculer(
     base: &Base,
@@ -130,6 +143,19 @@ pub(super) fn calculer(
         };
         statuts.insert(id.clone(), statut);
     }
+    // Dossiers refusés dont le mot de passe changeait : une note rechiffrée avec le nouveau serait
+    // illisible ici (1.28 ; les versions d'avant l'acceptaient).
+    let nouveau_verrou = |item: &Item| {
+        item.lock.is_some()
+            && !meme_cle(
+                item.lock.as_ref(),
+                base.get(&item.id).and_then(|i| i.lock.as_ref()),
+            )
+    };
+    let mut verrous_refuses: BTreeSet<String> = (ecrire.iter().map(|(i, _)| i))
+        .filter(|i| !ecrites.contains_key(&i.id) && nouveau_verrou(i))
+        .map(|i| i.id.clone())
+        .collect();
     let finale = |ecrites: &Base, retires: &BTreeSet<String>| -> Base {
         let mut finale = base.clone();
         finale.retain(|id, _| !retires.contains(id));
@@ -148,11 +174,26 @@ pub(super) fn calculer(
             vide
         });
         ecrites.retain(|id, item| {
-            let present = (item.parent_id.as_ref()).is_none_or(|p| etat.contains_key(p));
-            if !present {
-                statuts.insert(id.clone(), (409, "Dossier parent absent".to_owned()));
+            let parent = item.parent_id.as_ref();
+            let refus = if parent.is_some_and(|p| !etat.contains_key(p)) {
+                "Dossier parent absent"
+            } else if parent.is_some_and(|p| !etat[p].est_dossier()) {
+                "Le parent n'est pas un dossier"
+            } else if en_boucle(id, &etat) {
+                "Arborescence circulaire"
+            } else if a_jour
+                && item.encrypted.is_some()
+                && (item.lock_owner_id.as_ref()).is_some_and(|p| verrous_refuses.contains(p))
+            {
+                "Son dossier protégé a changé sur le téléphone"
+            } else {
+                return true;
+            };
+            if nouveau_verrou(item) {
+                verrous_refuses.insert(id.clone());
             }
-            present
+            statuts.insert(id.clone(), (409, refus.to_owned()));
+            false
         });
         if ecrites.len() + retires.len() == avant {
             break;

@@ -64,6 +64,7 @@ import com.note36.app.data.ImageRef
 import com.note36.app.data.ImageStore
 import com.note36.app.data.Item
 import com.note36.app.data.ItemType
+import com.note36.app.data.debut
 import com.note36.app.ui.theme.Note36Theme
 import com.note36.app.ui.theme.Palette
 import kotlinx.coroutines.Dispatchers
@@ -471,7 +472,7 @@ class PartageActivity : FragmentActivity() {
         val maintenant = System.currentTimeMillis()
         val note = Item(
             type = ItemType.NOTE,
-            title = titre?.lines()?.firstOrNull()?.trim()?.take(120)?.takeIf { it.isNotBlank() }
+            title = titre?.lines()?.firstOrNull()?.trim()?.debut(120)?.takeIf { it.isNotBlank() }
                 ?: url?.let { Partage.hote(it) }
                 ?: "Note partagée",
             createdAt = maintenant,

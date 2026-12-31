@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -122,9 +123,11 @@ fun BrowserScreen(viewModel: NotesViewModel, activity: FragmentActivity?) {
     var unlockError by remember { mutableStateOf<String?>(null) }
 
     val currentFolder = all.firstOrNull { it.id == viewModel.currentFolderId }
-    // Le dossier ouvert vient de disparaître (supprimé depuis le PC, arrivé à échéance) : retour à l'accueil.
-    LaunchedEffect(currentFolder, viewModel.currentFolderId) {
-        if (viewModel.currentFolderId != null && currentFolder == null) viewModel.openFolder(null)
+    // Le dossier ouvert vient de disparaître (supprimé depuis le PC, arrivé à échéance) ou de se
+    // refermer (mot de passe changé sur le PC) : retour à l'accueil.
+    LaunchedEffect(currentFolder, viewModel.currentFolderId, viewModel.unlockedIds) {
+        val parti = currentFolder == null || viewModel.isLocked(currentFolder)
+        if (viewModel.currentFolderId != null && parti) viewModel.openFolder(null)
     }
     val query = viewModel.query
 
@@ -159,7 +162,8 @@ fun BrowserScreen(viewModel: NotesViewModel, activity: FragmentActivity?) {
     }
 
     Scaffold(
-        snackbarHost = { SnackbarHost(snackbar) },
+        // Au-dessus du clavier : une recherche le laisse ouvert.
+        snackbarHost = { SnackbarHost(snackbar, Modifier.imePadding()) },
         topBar = {
             TopAppBar(
                 title = {

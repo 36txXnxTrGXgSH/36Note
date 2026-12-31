@@ -1,5 +1,7 @@
 package com.note36.app.data
 
+import androidx.test.core.app.ApplicationProvider
+import com.note36.app.Note36App
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -207,5 +209,25 @@ class CoffresTest {
         val final = avant.map { if (it.id == "libre") it.copy(title = "Renommée") else it }
         val verdict = verifier(final, setOf("libre"), ouvert = false, avant = avant)
         assertTrue(verdict is Coffres.Conforme && verdict.chiffres.isEmpty())
+    }
+
+    /** L'écran et la synchronisation ouvrent et ferment en même temps, chacun de son côté. */
+    @Test
+    fun `un dossier referme ne redevient pas ouvert quand un autre s'ouvre au meme moment`() {
+        val acces = NoteAccess(ApplicationProvider.getApplicationContext<Note36App>().repository)
+        val fil = java.util.concurrent.Executors.newSingleThreadExecutor()
+        try {
+            repeat(4_000) { tour ->
+                acces.open("a", cleCoffre)
+                val depart = java.util.concurrent.CyclicBarrier(2)
+                val autre = fil.submit { depart.await(); acces.open("b", cleCoffre); acces.close("b") }
+                depart.await()
+                acces.closeAll()
+                autre.get()
+                assertTrue("tour $tour : ${acces.unlockedIds}", acces.unlockedIds.isEmpty())
+            }
+        } finally {
+            fil.shutdownNow()
+        }
     }
 }

@@ -368,7 +368,13 @@ fn annuler_une_suppression_la_restaure() {
     let banc = Banc::nouveau();
     let id = banc.ops().creer_dossier(None, "Dossier inventé", 0).unwrap();
     let dedans = banc.ops().creer_note(Some(&id), "Dedans", 0, Vec::new()).unwrap();
-    let avant = (banc.item(&id).unwrap(), banc.item(&dedans).unwrap());
+    // Restauré, un élément est un changement pour la synchronisation : sa date avance.
+    let attendu = |id: &str| {
+        let mut item = banc.item(id).unwrap();
+        item.updated_at += 1;
+        item
+    };
+    let avant = (attendu(&id), attendu(&dedans));
     let ligne = banc.supprimer_ia(&id);
     assert!(banc.item(&id).is_none());
 

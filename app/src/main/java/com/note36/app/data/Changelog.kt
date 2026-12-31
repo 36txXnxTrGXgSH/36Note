@@ -54,6 +54,11 @@ object Changelog {
                         "la copie de secours."
                 ),
                 LigneNote(
+                    GenreNote.AMELIORE,
+                    "La protection d'un dossier se retire depuis ce dossier, et plus depuis une de ses notes : " +
+                        "le menu de la note dit lequel la protège."
+                ),
+                LigneNote(
                     GenreNote.CORRIGE,
                     "Import d'une sauvegarde : les photos reviennent, les notes de même titre aussi, et la " +
                         "version la plus récemment modifiée est gardée. Refaire l'import remet les photos qui " +
@@ -72,7 +77,8 @@ object Changelog {
                 LigneNote(
                     GenreNote.AMELIORE,
                     "Synchronisation avec le PC : un dossier protégé passe en entier, même après un " +
-                        "changement de mot de passe. Mettez aussi à jour 36Note sur le PC (0.1.8)."
+                        "changement de mot de passe, et une photo manquante revient du PC. Mettez aussi " +
+                        "à jour 36Note sur le PC (0.1.8)."
                 ),
                 LigneNote(
                     GenreNote.CORRIGE,

@@ -15,6 +15,7 @@ pub mod corbeille;
 pub mod dates;
 pub mod deplacement;
 pub mod donnees_pc;
+pub mod doublons;
 pub mod echange;
 pub mod empreinte;
 pub mod fusion;

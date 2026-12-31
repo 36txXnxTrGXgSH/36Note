@@ -148,7 +148,7 @@ impl Operations<'_> {
             Ok::<_, ErreurOperation>(())
         })?;
         self.trousseau.ouvrir(id, cle);
-        traces::effacer_ou_signaler(self.magasin);
+        traces::effacer_ou_signaler(self.magasin, self.trousseau);
         Ok(())
     }
 
@@ -288,7 +288,7 @@ impl Operations<'_> {
         if !deplaces.is_empty() {
             // Leur contenu en cache désigne l'ancien coffre : inutile désormais.
             self.trousseau.oublier_contenu(deplaces);
-            traces::effacer_ou_signaler(self.magasin);
+            traces::effacer_ou_signaler(self.magasin, self.trousseau);
         }
     }
 

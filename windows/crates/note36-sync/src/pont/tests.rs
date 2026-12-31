@@ -147,6 +147,28 @@ fn injoignable_et_reponses_illisibles() {
     ));
 }
 
+/// Par le câble, `adb` accepte la connexion même quand « Serveur 36Note » est fermé sur le téléphone,
+/// puis la coupe : ce n'est pas une réponse illisible, il n'y a personne.
+#[test]
+fn liaison_fermee_sans_reponse_injoignable() {
+    let pont = FauxPont::lancer(|_| ReponseBrute(Vec::new()));
+    let mut client = ClientPont::avec_jeton(pont.adresse(), JETON);
+    assert!(matches!(client.etat_sync(), Err(ErreurPont::Injoignable(_))));
+    assert!(matches!(
+        client.lire_sync(&["n1".into()]),
+        Err(ErreurPont::Injoignable(_))
+    ));
+    assert!(matches!(
+        client.appairer("123456"),
+        Err(ErreurPont::Injoignable(_))
+    ));
+    let envoi = client.appliquer_sync(&DemandeSync::default());
+    assert!(
+        matches!(envoi, Err(ErreurPont::ReponsePerdue(_))),
+        "peut-être exécuté"
+    );
+}
+
 #[test]
 fn reponse_trop_grande_refusee_sans_tout_lire() {
     let pont = FauxPont::lancer(|_| {
@@ -154,6 +176,58 @@ fn reponse_trop_grande_refusee_sans_tout_lire() {
     });
     let client = ClientPont::avec_jeton(pont.adresse(), JETON);
     assert!(matches!(client.etat_sync(), Err(ErreurPont::ReponseTropGrande)));
+}
+
+/// Le téléphone ne borne pas la taille de ce qu'on lui demande de lire : de grosses notes, demandées
+/// ensemble, dépassent la réponse admise. Elles sont alors relues en plusieurs fois.
+#[test]
+fn lecture_trop_grande_reprise_en_plusieurs_fois() {
+    let pont = FauxPont::lancer(|requete| {
+        let ids = requete.json()["ids"].as_array().cloned().unwrap_or_default();
+        if ids.len() > 3 || ids.iter().any(|id| id == "enorme") {
+            let tete = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{{", REPONSE_MAX + 1);
+            return ReponseBrute(tete.into_bytes());
+        }
+        let elements: Vec<_> = (ids.iter())
+            .map(|id| serde_json::json!({"id": id, "type": "NOTE", "title": "T", "blocks": []}))
+            .collect();
+        ReponseBrute::json(200, &serde_json::json!({"elements": elements, "absents": []}))
+    });
+    let client = ClientPont::avec_jeton(pont.adresse(), JETON);
+    let ids: Vec<String> = (0..10).map(|n| format!("n{n}")).collect();
+    let lus: Vec<String> = (client.lire_sync(&ids).unwrap().elements.into_iter())
+        .map(|i| i.id)
+        .collect();
+    assert_eq!(lus, ids, "toutes, une seule fois, dans l'ordre");
+    assert!(matches!(
+        client.lire_sync(&["n1".to_owned(), "enorme".to_owned()]),
+        Err(ErreurPont::ReponseTropGrande)
+    ));
+}
+
+#[test]
+fn lecture_refusee_faute_de_memoire_reprise_en_plusieurs_fois() {
+    let pont = FauxPont::lancer(|requete| {
+        let ids = requete.json()["ids"].as_array().cloned().unwrap_or_default();
+        if ids.len() > 3 || ids.iter().any(|id| id == "illisible") {
+            return ReponseBrute::json(500, &serde_json::json!({"erreur": "Erreur interne"}));
+        }
+        let elements: Vec<_> = (ids.iter())
+            .map(|id| serde_json::json!({"id": id, "type": "NOTE", "title": "T", "blocks": []}))
+            .collect();
+        ReponseBrute::json(200, &serde_json::json!({"elements": elements, "absents": []}))
+    });
+    let client = ClientPont::avec_jeton(pont.adresse(), JETON);
+    let ids: Vec<String> = (0..10).map(|n| format!("n{n}")).collect();
+    let lus: Vec<String> = (client.lire_sync(&ids).unwrap().elements.into_iter())
+        .map(|i| i.id)
+        .collect();
+    assert_eq!(lus, ids, "toutes, une seule fois, dans l'ordre");
+    assert!(
+        client
+            .lire_sync(&["n1".to_owned(), "illisible".to_owned()])
+            .is_err()
+    );
 }
 
 #[test]
