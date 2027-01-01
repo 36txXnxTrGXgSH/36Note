@@ -482,3 +482,50 @@ fn notes_choisies_dans_le_dossier_des_programmes() {
     assert_eq!(empreinte(&choisies), gardees, "gardé par la désinstallation");
     assert!(!b.dest(EXE_APPLICATION).exists() && !b.dest(TEMOIN).exists());
 }
+
+/// Raccourci refusé (menu Démarrer redirigé, stratégie) : 36Note est installé et peut se
+/// désinstaller, le bilan dit seulement ce qui manque.
+#[test]
+fn raccourci_refuse_36note_est_installe_quand_meme() {
+    let b = Banc::new("raccourci-refuse");
+    fs::write(&b.cibles.menu_demarrer, "pas un dossier").unwrap();
+    let bilan = b.installer(&b.v1, true).expect("36Note est posé en entier");
+    assert!(b.dest(EXE_APPLICATION).is_file());
+    assert!(b.registre.0.lock().unwrap().is_some(), "désinstallable");
+    let lignes = bilan.lignes().join("\n");
+    assert!(!lignes.contains("Raccourcis « 36Note » et « 36Note Rapide » créés"));
+    let manque = bilan.manque().unwrap();
+    assert!(
+        manque.contains("non créés") && manque.contains(EXE_APPLICATION),
+        "{manque}"
+    );
+    assert!(
+        b.cibles.bureau.join("36Note.lnk").is_file(),
+        "ceux du bureau sont créés"
+    );
+    // Tout va bien : rien à signaler.
+    fs::remove_file(&b.cibles.menu_demarrer).unwrap();
+    let bilan = b.installer(&b.v2, true).unwrap();
+    assert!(bilan.mise_a_jour && bilan.manque().is_none());
+}
+
+/// Dossier temporaire où le désinstalleur ne peut pas être déplacé (autre disque) : la
+/// désinstallation se termine quand même.
+#[test]
+fn le_desinstalleur_part_a_cote_si_le_dossier_temporaire_le_refuse() {
+    let b = Banc::new("temp-refuse");
+    b.installer(&b.v1, true).unwrap();
+    // Un fichier à la place du dossier : le déplacement échoue comme vers un autre disque.
+    fs::write(&b.cibles.temporaire, "pas un dossier").unwrap();
+    let soi = b.dest(EXE_DESINSTALLEUR);
+    let processus = b.lancer(&soi);
+    let fin = b.desinstaller(Some(&soi));
+    arreter(processus);
+    let copie = fin.expect("désinstallation").copie_temporaire.unwrap();
+    assert!(!b.cibles.programmes.exists(), "dossier vidé et retiré");
+    let voisinage = b.cibles.programmes.parent().unwrap();
+    assert!(copie.starts_with(voisinage) && copie.is_file());
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    purger_temporaires(voisinage);
+    assert!(!copie.exists(), "purgée au lancement suivant");
+}

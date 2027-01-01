@@ -189,13 +189,26 @@ pub struct Morceau {
 /// Lignes d'un bloc de texte ou de liste (`PageWord.lignes`).
 pub(crate) fn morceaux(bloc: &Block) -> Vec<Morceau> {
     let mut debut = 0usize;
+    // Portions rangées (le cas ordinaire) : chaque ligne ne regarde que les siennes, sinon une
+    // note de milliers de lignes mises en forme serait relue en entier à chaque ligne.
+    let rangees = bloc.spans.is_sorted_by_key(|s| s.start);
+    let mut reste = bloc.spans.as_slice();
     bloc.text
         .split('\n')
         .map(|texte| {
             let longueur = longueur_utf16(texte);
+            let fin = debut + longueur;
+            while let Some((_, suite)) = reste.split_first().filter(|(s, _)| s.end <= en_i32(debut)) {
+                reste = suite;
+            }
+            let utiles = if rangees {
+                &reste[..reste.partition_point(|s| s.start < en_i32(fin))]
+            } else {
+                reste
+            };
             let morceau = Morceau {
                 texte: texte.to_owned(),
-                portions: portions_entre(&bloc.spans, debut, debut + longueur),
+                portions: portions_entre(utiles, debut, fin),
             };
             debut += longueur + 1;
             morceau
@@ -949,27 +962,7 @@ impl Document {
     /// à cette ligne disparaît (la note garde au moins un paragraphe vide). Rien sur une ligne
     /// atomique. Vrai si quelque chose a été supprimé.
     pub fn supprimer_ligne(&mut self, n: usize) -> bool {
-        let Some((i, k)) = self.situer(n) else {
-            return false;
-        };
-        if est_atomique(&self.blocs[i]) {
-            return false;
-        }
-        let mut lignes = morceaux(&self.blocs[i]);
-        if lignes.len() > 1 {
-            lignes.remove(k);
-            self.blocs[i] = assembler(self.blocs[i].clone(), &lignes);
-        } else if self.blocs.len() > 1 {
-            self.blocs.remove(i);
-        } else if self.blocs[i].text.is_empty() {
-            return false;
-        } else {
-            let bloc = &mut self.blocs[i];
-            bloc.text.clear();
-            bloc.spans.clear();
-        }
-        self.reindexer();
-        true
+        self.supprimer_lignes(&[n])
     }
 
     /// Retire la ligne atomique `n` (tableau, image, bloc inconnu) avec son bloc : suppression

@@ -537,3 +537,17 @@ fn nouveau_groupe_de_pages_dans_une_section_puis_dans_un_groupe() {
     v.attendre_ecritures();
     assert_eq!(titres(&m, Some(&groupe)), [super::NOUVEAU_GROUPE]);
 }
+
+/// Un autre programme tient le verrou des notes : l'écran se redessine sans l'attendre.
+#[test]
+fn rafraichir_n_attend_pas_le_verrou() {
+    let (d, m) = magasin("verrou-tenu");
+    let mut v = vue(&m);
+    let (autre, _) = Magasin::ouvrir(Emplacement::dans(&d.0)).unwrap();
+    let garde = autre.verrouiller().unwrap();
+    let debut = Instant::now();
+    v.rafraichir();
+    let duree = debut.elapsed();
+    drop(garde);
+    assert!(duree < std::time::Duration::from_secs(2), "écran figé {duree:?}");
+}

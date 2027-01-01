@@ -4,8 +4,8 @@
 //! - Liste antéchronologique (date, client, outil, élément, résumé), filtre « cette note
 //!   seulement » (note active), détail d'une ligne.
 //! - **Aucun contenu protégé en clair** : le fil d'écriture résume chaque ligne
-//!   ([`resumer`]) avant de la donner à l'interface ; un élément protégé n'a que son titre, jamais
-//!   d'extrait (le journal le garde de toute façon chiffré).
+//!   ([`resumer`]) avant de la donner à l'interface ; un élément protégé, dans la ligne ou
+//!   aujourd'hui (note protégée après l'écriture), n'a que son titre, jamais d'extrait.
 //! - « Annuler » par ligne, ou sélection multiple et « Annuler la sélection » : de la plus récente
 //!   à la plus ancienne, arrêt à la première impossible, raison affichée
 //!   ([`raison_annulation`] : modifiée depuis, déjà annulée, coffre fermé…). L'annulation
@@ -52,7 +52,7 @@ pub struct ResumeLigne {
     pub resume: String,
     /// Titre de l'élément (après l'écriture, sinon avant).
     pub titre: String,
-    /// Élément protégé (avant ou après) : aucun extrait.
+    /// Élément protégé (avant, après ou aujourd'hui) : aucun extrait.
     pub protege: bool,
     /// Début du texte avant / après l'écriture (élément en clair seulement).
     pub extrait_avant: Option<String>,
@@ -89,16 +89,18 @@ fn extrait(item: Option<&Item>) -> Option<String> {
 }
 
 /// Résume les lignes lues (les plus récentes d'abord) pour l'interface ; le contenu des
-/// éléments protégés n'en sort jamais.
-pub fn resumer(lignes: Vec<Ligne>) -> Vec<ResumeLigne> {
+/// éléments protégés n'en sort jamais. `proteges` : ceux qui le sont aujourd'hui, une ligne
+/// d'avant leur protection portant encore leur texte en clair.
+pub fn resumer(lignes: Vec<Ligne>, proteges: &BTreeSet<String>) -> Vec<ResumeLigne> {
     let annulees: BTreeSet<String> = lignes.iter().filter_map(|l| l.annule.clone()).collect();
     lignes
         .into_iter()
         .map(|l| {
-            let protege = [&l.avant, &l.apres]
-                .into_iter()
-                .flatten()
-                .any(|i| i.est_protege() || i.encrypted.is_some());
+            let protege = proteges.contains(&l.cible)
+                || [&l.avant, &l.apres]
+                    .into_iter()
+                    .flatten()
+                    .any(|i| i.est_protege() || i.encrypted.is_some());
             let titre = l
                 .apres
                 .as_ref()
@@ -424,10 +426,18 @@ pub struct LectureIa {
 
 /// Lit et résume le journal (les [`LIGNES_MAX`] lignes les plus récentes).
 pub fn lire_journal(magasin: &Magasin) -> Result<Vec<ResumeLigne>, String> {
-    JournalIa::new(magasin)
+    let lignes = JournalIa::new(magasin)
         .lister(LIGNES_MAX, None)
-        .map(resumer)
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    // Les notes après le journal : une protection posée entre les deux lectures compte.
+    let proteges = magasin
+        .lire()
+        .map_err(|e| e.to_string())?
+        .iter()
+        .filter(|i| i.est_protege() || i.encrypted.is_some())
+        .map(|i| i.id.clone())
+        .collect();
+    Ok(resumer(lignes, &proteges))
 }
 
 impl super::session::SessionRapide {

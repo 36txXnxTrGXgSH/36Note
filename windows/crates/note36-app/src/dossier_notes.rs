@@ -4,7 +4,8 @@
 //!   ([`DossierNotes::ouvrir_magasin`]). Un repère illisible ou vers un dossier introuvable
 //!   (disque débranché) fait afficher une fenêtre qui explique et demande quoi faire
 //!   (réessayer, choisir le dossier, continuer avec le dossier par défaut, quitter) : rien n'est
-//!   jamais créé à la place du dossier manquant.
+//!   jamais créé à la place du dossier manquant. Des notes impossibles à ouvrir, ou reprises de
+//!   leur copie de secours, sont annoncées de même ([`Avis::Illisible`], [`Avis::Secours`]).
 //! - **Changer de dossier** : dossier actuel, « Choisir un autre dossier… » (sélecteur natif),
 //!   puis « Utiliser ces notes » (le dossier en contient déjà) ou « Y déplacer mes notes » ;
 //!   « Revenir au dossier par défaut ». Avertissement pour un dossier dans le nuage.
@@ -28,7 +29,9 @@ use egui::{Id, ProgressBar, RichText};
 use serde::{Deserialize, Serialize};
 
 use note36_core::deplacement::{self, AVERTISSEMENT_NUAGE, Avancement, Bascule, Choix, Genre, Pret};
-use note36_core::magasin::{Alerte, Emplacement, ErreurMagasin, Magasin, Origine, Presence, meme_dossier};
+use note36_core::magasin::{
+    Alerte, Chargement, Emplacement, ErreurMagasin, Magasin, Origine, Presence, meme_dossier,
+};
 
 use crate::theme::Theme;
 
@@ -267,6 +270,10 @@ pub struct DossierNotes {
     presence: Option<Presence>,
     /// Fenêtre du lancement (alerte, changement en cours, bilan) encore à montrer.
     avis: Option<Avis>,
+    /// Fenêtre à montrer après celle-là.
+    avis_suivant: Option<Avis>,
+    /// Reprise depuis la copie de secours déjà annoncée (elle ne l'est qu'une fois).
+    reprise_annoncee: Option<Chargement>,
 }
 
 /// Fenêtre montrée au lancement.
@@ -275,6 +282,15 @@ enum Avis {
     Alerte(Alerte),
     /// Version portable : dossier à côté de l'exe inutilisable (FR-131).
     Portable(String),
+    /// Les notes n'ont pas pu être ouvertes (raison) : rien de ce qui serait tapé ne serait gardé.
+    Illisible(String),
+    /// Notes reprises de la copie de secours.
+    Secours {
+        /// Copie gardée du fichier abîmé.
+        copie: Option<PathBuf>,
+        /// Une source de synchronisation au moins est déclarée.
+        synchro: bool,
+    },
     ChangementEnCours,
     DossierChange,
     Bilan(Bilan),
@@ -296,14 +312,65 @@ impl DossierNotes {
             actuel: None,
             presence: None,
             avis,
+            avis_suivant: None,
+            reprise_annoncee: None,
+        }
+    }
+
+    /// Pose un avis, après celui qui attend déjà une réponse.
+    fn annoncer_avis(&mut self, avis: Avis) {
+        match self.avis {
+            None => self.avis = Some(avis),
+            Some(_) => self.avis_suivant = Some(avis),
+        }
+    }
+
+    /// Notes reprises de la copie de secours (au lancement, ou lors d'une relecture) : dit une
+    /// fois. La synchronisation de fond attend la réponse (`synchro::fond`) ; ses accords sont
+    /// oubliés dès maintenant, pour que fermer 36Note sans répondre ne fasse rien supprimer de
+    /// l'autre côté au lancement suivant.
+    fn suivre_copie_de_secours(&mut self, magasin: &Magasin) {
+        let reprise = magasin.reprise_du_secours();
+        if reprise == self.reprise_annoncee {
+            return;
+        }
+        self.reprise_annoncee = reprise;
+        let Some(Chargement::DepuisSecours { copie_illisible }) = &self.reprise_annoncee else {
+            return;
+        };
+        let copie = copie_illisible.clone();
+        let synchro = crate::synchro::fond::oublier_les_accords(magasin).unwrap_or_else(|erreur| {
+            eprintln!("36note : accords de synchronisation : {erreur}");
+            1
+        }) > 0;
+        self.annoncer_avis(Avis::Secours { copie, synchro });
+    }
+
+    /// Réponse à l'annonce de la copie de secours : la synchronisation de fond reprend, sauf si
+    /// ses accords n'ont pas pu être oubliés (elle supprimerait de l'autre côté ce qui manque
+    /// ici).
+    fn copie_de_secours_vue(&self, magasin: Option<&Arc<Magasin>>) {
+        let Some(magasin) = magasin else { return };
+        match crate::synchro::fond::oublier_les_accords(magasin) {
+            Ok(_) => magasin.noter_reprise_signalee(),
+            Err(erreur) => eprintln!("36note : synchronisation de fond en pause : {erreur}"),
         }
     }
 
     /// Ouvre le magasin de `emplacement` et y annonce la présence du processus. Pendant un
     /// changement de dossier fait par un autre 36Note, ou si le dossier vient de changer,
-    /// rien n'est ouvert et une fenêtre l'explique.
+    /// rien n'est ouvert et une fenêtre l'explique ; de même si les notes ne peuvent pas être
+    /// ouvertes.
     pub fn ouvrir_magasin(&mut self, emplacement: Option<Emplacement>) -> Option<Magasin> {
-        let emplacement = emplacement?;
+        let Some(emplacement) = emplacement else {
+            // Version portable : son propre avis est déjà posé.
+            if self.avis.is_none() {
+                self.annoncer_avis(Avis::Illisible(
+                    "Le dossier des notes est inconnu : la variable APPDATA est absente".to_owned(),
+                ));
+            }
+            return None;
+        };
         // La présence d'abord quand le dossier existe (revue FR-124) : pendant un changement
         // fait par un autre 36Note, celui-ci tient aussi le verrou d'écriture, et ouvrir le
         // magasin d'abord attendait ce verrou 5 s pour échouer sans rien expliquer.
@@ -315,6 +382,7 @@ impl DossierNotes {
             Ok((magasin, _)) => magasin,
             Err(erreur) => {
                 eprintln!("36note : {erreur}");
+                self.annoncer_avis(Avis::Illisible(majuscule(&erreur.to_string())));
                 return None;
             }
         };
@@ -334,6 +402,7 @@ impl DossierNotes {
             return None;
         }
         self.actuel = Some(emplacement.racine().to_path_buf());
+        self.suivre_copie_de_secours(&magasin);
         Some(magasin)
     }
 
@@ -478,7 +547,10 @@ impl DossierNotes {
         ecritures: (bool, bool),
     ) -> Demandes {
         let mut demandes = Demandes::default();
-        self.afficher_avis(ctx, theme, &mut demandes);
+        if let Some(magasin) = magasin {
+            self.suivre_copie_de_secours(magasin);
+        }
+        self.afficher_avis(ctx, theme, magasin, &mut demandes);
         self.avancer(ctx, magasin, ecritures, &mut demandes);
         match &self.etat {
             Etat::Ferme => {}
@@ -704,8 +776,15 @@ impl DossierNotes {
         action
     }
 
-    /// Fenêtre du lancement : alerte du repère, changement en cours, bilan d'un changement.
-    fn afficher_avis(&mut self, ctx: &egui::Context, theme: &Theme, demandes: &mut Demandes) {
+    /// Fenêtre du lancement : alerte du repère, notes illisibles ou reprises de la copie de
+    /// secours, changement en cours, bilan d'un changement.
+    fn afficher_avis(
+        &mut self,
+        ctx: &egui::Context,
+        theme: &Theme,
+        magasin: Option<&Arc<Magasin>>,
+        demandes: &mut Demandes,
+    ) {
         let Some(avis) = self.avis.clone() else { return };
         if !matches!(self.etat, Etat::Ferme) {
             return;
@@ -730,6 +809,67 @@ impl DossierNotes {
                         choix = Some(ChoixAvis::Quitter);
                     }
                 });
+            }
+            Avis::Illisible(raison) => {
+                ui.label(
+                    RichText::new("Vos notes n’ont pas pu être ouvertes")
+                        .strong()
+                        .size(16.0)
+                        .color(theme.texte),
+                );
+                ui.add_space(6.0);
+                ui.label(RichText::new(format!("{raison}.")).color(theme.avertissement));
+                ui.label(
+                    RichText::new(
+                        "Rien n’a été effacé. 36Note ne peut rien enregistrer tant qu’il ne les a pas \
+                         ouvertes.",
+                    )
+                    .color(theme.texte_secondaire),
+                );
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Réessayer").clicked() {
+                        choix = Some(ChoixAvis::Reessayer);
+                    }
+                    if ui.button("Quitter").clicked() {
+                        choix = Some(ChoixAvis::Quitter);
+                    }
+                });
+            }
+            Avis::Secours { copie, synchro } => {
+                ui.label(
+                    RichText::new("Notes reprises de la copie de secours")
+                        .strong()
+                        .size(16.0)
+                        .color(theme.texte),
+                );
+                ui.add_space(6.0);
+                ui.label(
+                    RichText::new(
+                        "Le fichier de vos notes était abîmé : 36Note a repris la copie de secours. \
+                         Vos dernières modifications peuvent manquer.",
+                    )
+                    .color(theme.avertissement),
+                );
+                if let Some(copie) = copie {
+                    ui.label(
+                        RichText::new(format!("Fichier abîmé gardé : « {} ».", copie.display()))
+                            .color(theme.texte_secondaire),
+                    );
+                }
+                if *synchro {
+                    ui.label(
+                        RichText::new(
+                            "La synchronisation attend votre réponse. Elle rapportera ce qui manque \
+                             ici, sans rien supprimer de l’autre côté.",
+                        )
+                        .color(theme.texte_secondaire),
+                    );
+                }
+                ui.add_space(8.0);
+                if ui.button("Continuer").clicked() {
+                    choix = Some(ChoixAvis::Continuer);
+                }
             }
             Avis::Alerte(alerte) => {
                 ui.label(
@@ -844,10 +984,15 @@ impl DossierNotes {
                 demandes.fermer = true;
             }
             Some(ChoixAvis::Choisir) => {
-                self.avis = None;
+                self.avis = self.avis_suivant.take();
                 self.ouvrir();
             }
-            Some(ChoixAvis::Continuer) => self.avis = None,
+            Some(ChoixAvis::Continuer) => {
+                if matches!(avis, Avis::Secours { .. }) {
+                    self.copie_de_secours_vue(magasin);
+                }
+                self.avis = self.avis_suivant.take();
+            }
             None => {}
         }
     }
@@ -1014,9 +1159,14 @@ fn majuscule(texte: &str) -> String {
         .unwrap_or_default()
 }
 
-/// Montre `dossier` dans l'Explorateur de Windows.
+/// Montre `dossier` dans l'Explorateur de Windows, lancé par son chemin complet : jamais un
+/// `explorer.exe` posé à côté du programme.
 fn ouvrir_dans_l_explorateur(dossier: &Path) {
-    if let Err(e) = std::process::Command::new("explorer").arg(dossier).spawn() {
+    let windows = crate::fuseau::dossier_windows(std::env::var_os("SystemRoot").as_deref());
+    if let Err(e) = std::process::Command::new(windows.join("explorer.exe"))
+        .arg(dossier)
+        .spawn()
+    {
         eprintln!("36note : Explorateur non ouvert : {e}");
     }
 }

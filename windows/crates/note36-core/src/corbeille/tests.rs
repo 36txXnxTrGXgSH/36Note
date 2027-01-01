@@ -1,6 +1,6 @@
 use std::fs;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::*;
 use crate::chiffrement::{Cle, depuis_base64};
@@ -241,6 +241,12 @@ fn supprimer_puis_restaurer_redonne_des_items_identiques() {
     let cle = |v: &Value| v["id"].as_str().unwrap().to_owned();
     apres.sort_by_key(cle);
     attendu.sort_by_key(cle);
+    // Seule la date avance, d'une milliseconde : la synchronisation voit qu'ils sont revenus.
+    for item in &mut attendu {
+        if restaures.contains(&cle(item)) {
+            item["updatedAt"] = json!(item["updatedAt"].as_i64().unwrap() + 1);
+        }
+    }
     assert_eq!(apres, attendu);
     assert!(banc.corbeille().entrees.is_empty(), "entrée retirée");
     assert!(matches!(
@@ -579,6 +585,36 @@ fn restauration_faite_mais_entree_restee() {
     assert!(!brut.contains("restauration"));
 }
 
+#[test]
+fn restauration_interrompue_puis_une_seule_note_revenue() {
+    // Panne après la marque, puis une des notes revient seule par la synchronisation : le reste
+    // n'est pas revenu, l'entrée ne doit pas partir comme si tout était fait.
+    let banc = Banc::nouveau();
+    arbre(&banc);
+    let entree = banc.ops().supprimer("A", Origine::Application).unwrap().id_entree;
+    let rangee = banc.corbeille().entrees[0].clone();
+    banc.magasin
+        .modifier_fichier(|c: &mut Corbeille| {
+            c.entrees[0].restauration = Some(rangee.items.iter().map(|i| i.id.clone()).collect());
+            Ok::<_, ErreurMagasin>(())
+        })
+        .unwrap();
+    let seule = rangee.items.iter().find(|i| i.id == "n1").cloned().unwrap();
+    banc.poser(vec![Item {
+        parent_id: None,
+        ..seule
+    }]);
+    banc.ops().restaurer(&entree).unwrap();
+    let revenus: Vec<String> = banc.items().into_iter().map(|i| i.title).collect();
+    for item in &rangee.items {
+        assert!(
+            revenus.contains(&item.title),
+            "« {} » perdu : {revenus:?}",
+            item.title
+        );
+    }
+}
+
 const VARIABLE_DOSSIER: &str = "NOTE36_ESSAI_RESTAURATION_DOSSIER";
 const VARIABLE_ENTREE: &str = "NOTE36_ESSAI_RESTAURATION_ENTREE";
 
@@ -796,4 +832,94 @@ fn note_en_clair_dont_le_dossier_est_devenu_coffre() {
     banc.ops().restaurer(&entree).unwrap();
     let c = banc.items().into_iter().find(|i| i.id == "c").unwrap();
     assert_eq!((c.parent_id, c.lock_owner_id), (None, None));
+}
+
+/// Une note temporaire restaurée après son échéance reste : la purge suivante (une minute plus
+/// tard) l'effacerait définitivement alors que l'utilisateur vient de la redemander.
+#[test]
+fn restaurer_apres_l_echeance_rend_l_element_permanent() {
+    let banc = Banc::nouveau();
+    let a_venir = maintenant_ms() + 3_600_000;
+    banc.poser(vec![
+        Item {
+            expires_at: Some(10),
+            ..note("echue", None)
+        },
+        Item {
+            expires_at: Some(10),
+            ..dossier("D", None)
+        },
+        note("dedans", Some("D")),
+        Item {
+            expires_at: Some(a_venir),
+            ..note("encore", None)
+        },
+    ]);
+    for id in ["echue", "D", "encore"] {
+        let entree = banc.ops().supprimer(id, Origine::Application).unwrap().id_entree;
+        banc.ops().restaurer(&entree).unwrap();
+    }
+    assert_eq!(
+        banc.ops().purger_expirees(maintenant_ms()).unwrap(),
+        Vec::<String>::new(),
+        "rien de ce qui vient d'être restauré n'est effacé"
+    );
+    let items = banc.items();
+    let echeance = |id: &str| items.iter().find(|i| i.id == id).unwrap().expires_at;
+    assert_eq!((echeance("echue"), echeance("D")), (None, None));
+    assert!(items.iter().any(|i| i.id == "dedans"));
+    assert_eq!(
+        echeance("encore"),
+        Some(a_venir),
+        "une échéance à venir est gardée"
+    );
+}
+
+/// `config.json` illisible : la durée choisie est inconnue, rien n'est effacé (l'effacement est
+/// définitif, et la durée par défaut peut être plus courte que celle choisie).
+#[test]
+fn config_illisible_la_corbeille_n_est_pas_purgee() {
+    let banc = Banc::nouveau();
+    banc.poser(vec![note("n", None)]);
+    banc.ops().supprimer("n", Origine::Application).unwrap();
+    fs::write(banc.magasin.emplacement().config(), "{").unwrap();
+    let dans_45_jours = maintenant_ms() + 45 * 86_400_000;
+    assert_eq!(
+        banc.ops().purger_corbeille_selon_config(dans_45_jours).unwrap(),
+        0
+    );
+    assert_eq!(banc.corbeille().entrees.len(), 1);
+}
+
+/// `config.json` illisible, réécrit au même lancement (nouveautés vues) sans la durée
+/// choisie : la purge suivante ne la devine pas plus courte, elle prend la plus longue des réglages.
+#[test]
+fn config_illisible_puis_reecrite_la_corbeille_garde_la_duree_la_plus_longue() {
+    let banc = Banc::nouveau();
+    banc.poser(vec![note("n", None)]);
+    banc.ops().supprimer("n", Origine::Application).unwrap();
+    let config = banc.magasin.emplacement().config();
+    fs::write(&config, r#"{"corbeilleJours": 90, "them"#).unwrap();
+    let dans = |jours: i64| maintenant_ms() + jours * 86_400_000;
+    assert_eq!(banc.ops().purger_corbeille_selon_config(dans(200)).unwrap(), 0);
+    banc.magasin
+        .modifier_fichier(|config: &mut Config| {
+            config.version_nouveautes_vue = Some("1".into());
+            Ok::<_, ErreurMagasin>(())
+        })
+        .unwrap();
+    assert_eq!(banc.ops().purger_corbeille_selon_config(dans(45)).unwrap(), 0);
+    let lue = banc.magasin.lire_fichier::<Config>().unwrap().valeur;
+    assert_eq!(lue.corbeille_jours, 90);
+    assert_eq!(banc.ops().purger_corbeille_selon_config(dans(91)).unwrap(), 1);
+    // Première installation, sans fichier : la durée par défaut.
+    fs::remove_file(&config).unwrap();
+    assert_eq!(
+        banc.magasin
+            .lire_fichier::<Config>()
+            .unwrap()
+            .valeur
+            .corbeille_jours,
+        30
+    );
 }

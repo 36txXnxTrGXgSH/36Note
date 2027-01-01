@@ -108,6 +108,18 @@ pub enum ErreurRegistre {
     SchemaNonStrict { nom: &'static str, raison: String },
 }
 
+/// Outils qui n'écrivent rien.
+const LECTURE_SEULE: [&str; 5] = [
+    "lister",
+    "lire_note",
+    "rechercher",
+    "notes_rapides_lister",
+    "lire_tableau",
+];
+
+/// Outils qui retirent ou remplacent du texte ; les autres ajoutent, rangent ou mettent en forme.
+const DESTRUCTEURS: [&str; 3] = ["supprimer", "remplacer_texte", "modifier_cellule"];
+
 /// Outils disponibles, dans l'ordre de `tools/list`.
 #[derive(Default)]
 pub struct Registre {
@@ -206,7 +218,8 @@ impl Registre {
         self.outils
     }
 
-    /// Descriptions pour `tools/list`.
+    /// Descriptions pour `tools/list`. Les `annotations` disent au client quels outils ne font que
+    /// lire et lesquels effacent, pour qu'il puisse demander une confirmation ciblée.
     pub fn descriptions(&self) -> Vec<Value> {
         self.outils()
             .map(|o| {
@@ -215,6 +228,10 @@ impl Registre {
                     "title": o.titre(),
                     "description": o.description(),
                     "inputSchema": o.schema(),
+                    "annotations": {
+                        "readOnlyHint": LECTURE_SEULE.contains(&o.nom()),
+                        "destructiveHint": DESTRUCTEURS.contains(&o.nom()),
+                    },
                 })
             })
             .collect()
@@ -295,6 +312,7 @@ mod tests {
                 "title": "Strict",
                 "description": "Schéma strict.",
                 "inputSchema": { "type": "object", "additionalProperties": false, "required": [] },
+                "annotations": { "readOnlyHint": false, "destructiveHint": false },
             })]
         );
     }

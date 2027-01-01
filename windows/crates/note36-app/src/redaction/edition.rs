@@ -2,10 +2,14 @@
 //! opérations clavier qui ne dépendent pas de la mise en page (les déplacements vers le haut et
 //! le bas, qui suivent les rangées affichées, sont dans le widget).
 
+use std::collections::BTreeMap;
+
 use note36_core::historique::{Historique, Instantane};
-use note36_core::lignes::{Document, GenreLigne, Position};
-use note36_core::modele::{Alignement, Block, BlockType, ImageRef, StyleSpan, TableData, nouvel_id};
-use note36_core::styles::{Attribut, Changement};
+use note36_core::lignes::{Document, GenreLigne, Position, genre_du_bloc, niveau_titre};
+use note36_core::modele::{
+    Alignement, Block, BlockType, ImageRef, STYLE_CODE, StyleSpan, TableData, nouvel_id,
+};
+use note36_core::styles::{Attribut, Changement, appliquer};
 
 // Menu clic droit (FR-137) : casse, lignes, case à cocher, Markdown.
 mod operations;
@@ -384,16 +388,56 @@ impl Edition {
             self.modifie();
             return;
         }
-        // Une suite de lignes passe par Entrée pour suivre les règles des listes et des titres.
-        let mut morceaux = texte.split('\n');
-        if let Some(premier) = morceaux.next() {
-            self.curseur = self.doc.inserer(self.curseur, premier);
-        }
-        for morceau in morceaux {
-            self.curseur = self.doc.entree(self.curseur);
-            self.curseur = self.doc.inserer(self.curseur, morceau);
-        }
+        self.inserer_lignes(&texte);
         self.modifie();
+    }
+
+    /// Insère une suite de lignes comme si Entrée les séparait (règles des listes et des titres)
+    /// et rend le début de chacune.
+    ///
+    /// Les lignes pour lesquelles Entrée n'est qu'un retour à la ligne entrent d'un seul coup :
+    /// chaque retour à la ligne fait relire tout le bloc, un journal de milliers de lignes collé
+    /// ligne par ligne figerait la fenêtre.
+    fn inserer_lignes(&mut self, texte: &str) -> Vec<Position> {
+        let mut debuts = Vec::new();
+        let mut reste = texte;
+        loop {
+            let (ensemble, suite) = reste.split_at(self.sans_regle_d_entree(reste));
+            // Sur un tableau ou une image, le texte ouvre un paragraphe à la ligne suivante.
+            debuts.push(if self.est_atomique(self.curseur.ligne) && !ensemble.is_empty() {
+                Position::new(self.curseur.ligne + 1, 0)
+            } else {
+                self.curseur
+            });
+            self.curseur = self.doc.inserer(self.curseur, ensemble);
+            let lignes = ensemble.matches('\n').count();
+            debuts.extend((1..=lignes).map(|k| Position::new(self.curseur.ligne + k - lignes, 0)));
+            let Some(apres) = suite.strip_prefix('\n') else {
+                return debuts;
+            };
+            self.curseur = self.doc.entree(self.curseur);
+            reste = apres;
+        }
+    }
+
+    /// Longueur du début de `texte` où, au curseur, Entrée ne fait qu'aller à la ligne : tout
+    /// dans un paragraphe simple, jusqu'à une ligne vide dans une liste (elle l'arrête), une
+    /// seule ligne dans un titre, un chapeau ou sur une ligne atomique.
+    fn sans_regle_d_entree(&self, texte: &str) -> usize {
+        let bloc = self
+            .doc
+            .bloc_de_ligne(self.curseur.ligne)
+            .and_then(|(i, _)| self.doc.blocs().get(i));
+        let fin = match bloc.map(|b| (genre_du_bloc(b), b)) {
+            Some((GenreLigne::Texte, b)) if !b.est_chapeau() && niveau_titre(b).is_none() => None,
+            Some((GenreLigne::Puce | GenreLigne::Numero, b))
+                if !b.est_chapeau() && !texte.starts_with('\n') =>
+            {
+                texte.find("\n\n")
+            }
+            _ => texte.find('\n'),
+        };
+        fin.unwrap_or(texte.len())
     }
 
     /// Touche Entrée.
@@ -501,6 +545,24 @@ impl Edition {
                 .filter(|&n| self.est_atomique(n) && self.prend_atomique(n, a, b))
                 .collect()
         })
+    }
+
+    /// Tableau pris par la sélection, s'il l'est seul (aucun texte ni autre ligne atomique).
+    pub fn tableau_seul(&self) -> Option<&TableData> {
+        let (a, b) = self.selection()?;
+        let pris = self.atomiques_pris();
+        let &[n] = pris.as_slice() else {
+            return None;
+        };
+        let vide = |l: usize| {
+            let debut = if l == a.ligne { a.colonne } else { 0 };
+            let fin = if l == b.ligne { b.colonne } else { self.longueur(l) };
+            debut >= fin
+        };
+        (a.ligne..=b.ligne)
+            .all(|l| l == n || vide(l))
+            .then(|| self.tableau(n))
+            .flatten()
     }
 
     /// Retire les lignes atomiques que prend la sélection (FR-147 : sans confirmation,
@@ -885,35 +947,13 @@ impl Edition {
         // Début de chaque ligne collée, et ses bornes en caractères dans le texte collé.
         let mut lignes: Vec<(Position, usize, usize)> = Vec::new();
         let mut depart = 0;
-        for (i, morceau) in texte.split('\n').enumerate() {
-            if i > 0 {
-                self.curseur = self.doc.entree(self.curseur);
-            }
-            let debut = self.curseur;
-            self.curseur = self.doc.inserer(self.curseur, morceau);
+        for (debut, morceau) in self.inserer_lignes(&texte).into_iter().zip(texte.split('\n')) {
             let n = morceau.chars().count();
             lignes.push((debut, depart, depart + n));
             depart += n + 1;
         }
-        for &(debut, de, a) in &lignes {
-            if a > de {
-                let fin = Position::new(debut.ligne, debut.colonne + a - de);
-                self.doc.effacer_mise_en_forme(debut, fin);
-            }
-        }
-        for portion in &collage.portions {
-            for &(debut, de, a) in &lignes {
-                let (x, y) = (portion.debut.max(de), portion.fin.min(a));
-                if x >= y {
-                    continue;
-                }
-                let p = Position::new(debut.ligne, debut.colonne + x - de);
-                let q = Position::new(debut.ligne, debut.colonne + y - de);
-                for changement in &portion.changements {
-                    self.doc.appliquer_changement(p, q, changement);
-                }
-            }
-        }
+        self.doc.effacer_mise_en_forme(lignes[0].0, self.curseur);
+        self.poser_les_portions(&collage.portions, &lignes);
         // Listes collées (FR-122) : chaque suite de lignes de même genre devient une liste,
         // sauf si elle en est déjà une (collage dans une liste de ce genre).
         let mut i = 0;
@@ -929,7 +969,7 @@ impl Edition {
                 _ => None,
             };
             let (premiere, derniere) = (lignes[i].0.ligne, lignes[j - 1].0.ligne);
-            let deja = (premiere..=derniere).all(|n| self.doc.ligne(n).is_some_and(|v| v.genre == genre));
+            let deja = (premiere..=derniere).all(|n| self.doc.texte(n).is_some_and(|(_, g)| g == genre));
             if let Some(bloc) = bloc
                 && !deja
             {
@@ -937,13 +977,63 @@ impl Edition {
             }
             i = j;
         }
-        // Styles de paragraphe collés (chapeau, bloc de code, FR-139), ligne par ligne.
-        for (k, style) in collage.styles.iter().enumerate() {
-            if let (Some(style), Some(&(debut, _, _))) = (style, lignes.get(k)) {
-                self.doc.definir_style(debut.ligne, debut.ligne, Some(style));
+        // Styles de paragraphe collés (chapeau, bloc de code, FR-139), ligne par ligne ; les
+        // lignes de code qui se suivent font un seul bloc, posé d'un coup.
+        let mut k = 0;
+        while k < lignes.len().min(collage.styles.len()) {
+            let style = collage.styles[k].as_deref();
+            let mut derniere = k;
+            while style == Some(STYLE_CODE)
+                && derniere + 1 < lignes.len()
+                && collage.styles.get(derniere + 1).and_then(Option::as_deref) == style
+            {
+                derniere += 1;
             }
+            if style.is_some() {
+                self.doc
+                    .definir_style(lignes[k].0.ligne, lignes[derniere].0.ligne, style);
+            }
+            k = derniere + 1;
         }
         self.modifie();
+    }
+
+    /// Pose les mises en forme d'un collage sur les lignes collées (`lignes` : début dans la
+    /// note, puis bornes dans le texte collé, dans l'ordre). Tout est calculé ligne par ligne et
+    /// écrit en une fois : une page web apporte des milliers de portions.
+    fn poser_les_portions(
+        &mut self,
+        portions: &[super::html::PortionCollee],
+        lignes: &[(Position, usize, usize)],
+    ) {
+        /// Colonnes de début et de fin dans la ligne, et ce qui s'y pose.
+        type Pose<'a> = (usize, usize, &'a [Changement]);
+        let mut par_ligne: BTreeMap<usize, Vec<Pose<'_>>> = BTreeMap::new();
+        for portion in portions {
+            let premiere = lignes.partition_point(|&(_, _, a)| a <= portion.debut);
+            for &(debut, de, a) in lignes[premiere..].iter().take_while(|l| l.1 < portion.fin) {
+                let (x, y) = (portion.debut.max(de), portion.fin.min(a));
+                if x < y {
+                    let place = (debut.colonne + x - de, debut.colonne + y - de);
+                    let de_la_ligne = par_ligne.entry(debut.ligne).or_default();
+                    de_la_ligne.push((place.0, place.1, &portion.changements));
+                }
+            }
+        }
+        let mut morceaux = self.doc.morceaux_des_lignes(par_ligne.keys().copied());
+        for (n, morceau) in &mut morceaux {
+            let texte = &morceau.texte;
+            let unites = |colonnes: usize| {
+                let u: usize = texte.chars().take(colonnes).map(char::len_utf16).sum();
+                i32::try_from(u).unwrap_or(i32::MAX)
+            };
+            for &(debut, fin, changements) in &par_ligne[n] {
+                for changement in changements {
+                    morceau.portions = appliquer(&morceau.portions, unites(debut), unites(fin), changement);
+                }
+            }
+        }
+        self.doc.remplacer_morceaux(morceaux);
     }
 
     /// Le bloc de la ligne du curseur est-il une liste numérotée ?
@@ -1271,9 +1361,13 @@ impl Edition {
             if genre == GenreLigne::Atomique {
                 continue;
             }
+            let (mut octet, mut colonne) = (0, 0);
             for (a, b) in note36_core::remplacement::occurrences(texte, requete, o) {
-                let colonne = |octet: usize| texte[..octet].chars().count();
-                trouvees.push((Position::new(n, colonne(a)), Position::new(n, colonne(b))));
+                // Compté depuis l'occurrence d'avant : une ligne peut être très longue.
+                let debut = colonne + texte[octet..a].chars().count();
+                colonne = debut + texte[a..b].chars().count();
+                octet = b;
+                trouvees.push((Position::new(n, debut), Position::new(n, colonne)));
             }
         }
         trouvees
@@ -1392,6 +1486,9 @@ impl Edition {
         }
     }
 }
+
+#[cfg(test)]
+mod tests_grandes_notes;
 
 #[cfg(test)]
 mod tests {

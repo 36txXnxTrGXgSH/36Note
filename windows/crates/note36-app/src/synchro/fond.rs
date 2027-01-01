@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use note36_core::magasin::{Magasin, maintenant_ms};
 use note36_core::trousseau::Trousseau;
 use note36_sync::decision::Action;
-use note36_sync::registre::{self, Source};
+use note36_sync::registre::{self, ErreurRegistre, Source};
 use note36_sync::synchro::{self, Distant, ErreurSynchro};
 
 use super::sources::{self, EtatSource, SecretsPartages};
@@ -33,11 +33,13 @@ pub enum BilanFond {
         appliques: usize,
         /// Conflits laissés pour l'écran.
         conflits: usize,
-        /// Changements d'un seul côté non appliqués (« Copier sans demander » décoché).
+        /// Changements d'un seul côté non appliqués : « Copier sans demander » décoché, ou
+        /// version en double qui attend que son dossier protégé soit ouvert.
         a_revoir: usize,
         /// Suppressions au-delà du seuil, retenues.
         suppressions_retenues: usize,
-        /// Refus de l'autre côté (modifié entre-temps) : repris au passage suivant.
+        /// Non synchronisés (refusés par l'autre côté, trop volumineux, dossier protégé retenu) :
+        /// repris au passage suivant, mais certains le resteront sans l'utilisateur.
         refuses: usize,
     },
     Erreur(String),
@@ -54,8 +56,9 @@ impl BilanFond {
                 conflits,
                 a_revoir,
                 suppressions_retenues,
+                refuses,
                 ..
-            } => conflits + a_revoir + suppressions_retenues,
+            } => conflits + a_revoir + suppressions_retenues + refuses,
             _ => 0,
         }
     }
@@ -71,6 +74,21 @@ impl BilanFond {
     }
 }
 
+/// Raison montrée quand un passage s'arrête parce que les notes viennent de la copie de secours.
+const EN_PAUSE: &str = "en pause : vos notes ont été reprises de leur copie de secours";
+
+/// Notes reprises de la copie de secours : ce qui y manque a été perdu avec le fichier abîmé, pas
+/// supprimé par l'utilisateur. Les accords de chaque source sont oubliés, comme pour un autre
+/// appareil (D-037) : aucune absence ne vaut plus suppression, ce qui manque revient de l'autre
+/// côté et ce qui diffère devient un conflit. Rend le nombre de sources.
+pub fn oublier_les_accords(magasin: &Magasin) -> Result<usize, ErreurRegistre> {
+    let sources = registre::lire_sources(magasin)?;
+    for source in &sources {
+        registre::enregistrer_accord(magasin, &source.id, &[], maintenant_ms())?;
+    }
+    Ok(sources.len())
+}
+
 /// Un passage pour une source, l'autre côté déjà ouvert. Écrit la date de dernière synchro
 /// quand l'accord a été enregistré.
 pub fn passer(
@@ -81,6 +99,11 @@ pub fn passer(
     copier_sans_demander: bool,
 ) -> Result<BilanFond, ErreurSynchro> {
     let analyse = synchro::analyser(magasin, source, distant)?;
+    // Copie de secours relue avant ou pendant l'analyse : rien n'est appliqué avant que
+    // l'utilisateur le sache (voir [`oublier_les_accords`]).
+    if magasin.reprise_du_secours().is_some() {
+        return Ok(BilanFond::Erreur(EN_PAUSE.to_owned()));
+    }
     let compteurs = analyse.plan.compteurs();
     let automatiques: BTreeSet<String> = analyse
         .plan
@@ -129,7 +152,9 @@ pub fn passer(
                 .iter()
                 .filter(|id| !matches!(analyse.plan.action(id), Action::Conflit(_)))
                 .count(),
-        a_revoir: 0,
+        a_revoir: (rapport.en_attente.iter())
+            .filter(|id| analyse.concurrentes.contains_key(*id))
+            .count(),
         suppressions_retenues: rapport
             .suppressions_retenues
             .as_ref()
@@ -214,8 +239,9 @@ impl Fond {
             ctx.request_repaint_after(prochain - maintenant);
             return;
         }
-        if !libre {
-            // Repris quand l'écran se ferme.
+        if !libre || magasin.reprise_du_secours().is_some() {
+            // Repris quand l'écran se ferme, ou quand l'utilisateur sait que ses notes viennent de
+            // la copie de secours.
             ctx.request_repaint_after(Duration::from_secs(5));
             return;
         }

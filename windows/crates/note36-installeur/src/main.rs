@@ -61,6 +61,10 @@ fn main() -> ExitCode {
     let cibles = Cibles::depuis_systeme().map_err(|e| e.to_string());
     if let Ok(c) = &cibles {
         installation::purger_temporaires(&c.temporaire);
+        // Repli du désinstalleur quand le dossier temporaire est sur un autre disque.
+        if let Some(voisinage) = c.programmes.parent() {
+            installation::purger_temporaires(voisinage);
+        }
     }
     let installe_ici = installation::installation_de(&exe_courant);
 
@@ -152,7 +156,7 @@ fn installer_en_silence(cibles: &Cibles, exe_courant: &Path, bureau: bool) -> Ex
     let registre = RegistreWindows::new(cibles.cle_registre.clone());
     match installation::installer(cibles, &registre, &charge, options) {
         Ok(bilan) => {
-            for ligne in bilan.lignes() {
+            for ligne in bilan.lignes().into_iter().chain(bilan.manque()) {
                 println!("{ligne}");
             }
             ExitCode::SUCCESS

@@ -32,6 +32,9 @@ pub struct AvisSuppression {
     pub id: String,
     /// Date de la suppression (epoch ms).
     pub supprime_le: i64,
+    /// Version supprimée. Absente des avis d'avant la 0.1.8.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub empreinte: Option<String>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -41,6 +44,7 @@ impl AvisSuppression {
         Self {
             id: id.into(),
             supprime_le,
+            empreinte: None,
             extra: Map::new(),
         }
     }

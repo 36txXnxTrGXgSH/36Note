@@ -96,16 +96,19 @@ fn resume_sans_contenu_protege() {
     let mut protegee = note_texte("Coffre", "");
     protegee.lock_owner_id = Some("dossier".into());
     protegee.encrypted = Some("charge-chiffree-inventee".into());
-    let lignes = resumer(vec![
-        ligne(
-            "b",
-            2,
-            Some(note_texte("Avant", "texte en clair")),
-            Some(protegee),
-            None,
-        ),
-        ligne("a", 1, None, Some(note_texte("Libre", "un  texte\nlibre")), None),
-    ]);
+    let lignes = resumer(
+        vec![
+            ligne(
+                "b",
+                2,
+                Some(note_texte("Avant", "texte en clair")),
+                Some(protegee),
+                None,
+            ),
+            ligne("a", 1, None, Some(note_texte("Libre", "un  texte\nlibre")), None),
+        ],
+        &BTreeSet::new(),
+    );
     assert!(lignes[0].protege);
     assert_eq!(lignes[0].titre, "Coffre");
     assert_eq!(
@@ -122,16 +125,45 @@ fn resume_sans_contenu_protege() {
     assert_eq!(lignes[1].extrait_avant, None);
 }
 
+/// Écrite par l'IA en clair, puis protégée : la ligne d'avant ne montre plus rien, même si son
+/// texte est encore au journal (note protégée sur le téléphone, puis synchronisée).
+#[test]
+fn note_protegee_apres_coup_sans_extrait() {
+    let (_d, m) = magasin("protegee-apres");
+    m.modifier(|base| {
+        base.push(note_texte("Codes", "secret inventé"));
+        Ok::<_, ErreurMagasin>(())
+    })
+    .unwrap();
+    ecriture_ia(&m, "n1", "Codes de la maison");
+    let montre = |m: &Magasin| super::modifications_ia::lire_journal(m).unwrap().remove(0);
+    assert_eq!(montre(&m).extrait_apres.as_deref(), Some("secret inventé"));
+    m.modifier(|base| {
+        base[0].blocks.clear();
+        base[0].encrypted = Some("charge-chiffree-inventee".into());
+        base[0].lock_owner_id = Some("dossier".into());
+        Ok::<_, ErreurMagasin>(())
+    })
+    .unwrap();
+    let ligne = montre(&m);
+    assert_eq!((ligne.extrait_avant, ligne.extrait_apres), (None, None));
+    assert!(ligne.protege);
+    assert_eq!(ligne.titre, "Codes de la maison");
+}
+
 #[test]
 fn annulees_et_annulations_reperees() {
     let mut annulation = ligne("z", 3, None, None, Some("a"));
     annulation.client = note36_core::journal_ia::CLIENT_APPLICATION.into();
     annulation.outil = note36_core::journal_ia::OUTIL_ANNULER.into();
-    let lignes = resumer(vec![
-        annulation,
-        ligne("b", 2, None, None, None),
-        ligne("a", 1, None, None, None),
-    ]);
+    let lignes = resumer(
+        vec![
+            annulation,
+            ligne("b", 2, None, None, None),
+            ligne("a", 1, None, None, None),
+        ],
+        &BTreeSet::new(),
+    );
     assert!(lignes[0].annulation && lignes[0].par_application);
     assert!(!lignes[1].annulee);
     assert!(lignes[2].annulee);
@@ -169,7 +201,7 @@ fn il_y_a_et_mention() {
     assert_eq!(il_y_a(t, t + 2 * 60_000 + 5), "il y a 2 min");
     assert_eq!(il_y_a(t, t + 3 * 3_600_000), "il y a 3 h");
     assert_eq!(il_y_a(t, t + 3 * 86_400_000), "le 14/11/2023");
-    let mut l = resumer(vec![ligne("a", t, None, None, None)]);
+    let mut l = resumer(vec![ligne("a", t, None, None, None)], &BTreeSet::new());
     let (texte, id) = mention_ia(&l, "n1", t, t + 120_000).unwrap();
     assert_eq!(
         (texte.as_str(), id.as_str()),

@@ -49,7 +49,7 @@ pub struct ImageCellule {
 /// Glisser d'une poignée d'une image de cellule.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GesteCellule {
-    image: ImageCellule,
+    pub(super) image: ImageCellule,
     poignee: Poignee,
     appui: Pos2,
     depart: Vec2,

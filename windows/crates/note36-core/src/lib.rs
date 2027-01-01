@@ -15,6 +15,7 @@ pub mod corbeille;
 pub mod dates;
 pub mod deplacement;
 pub mod donnees_pc;
+pub mod doublons;
 pub mod echange;
 pub mod empreinte;
 pub mod fusion;
@@ -32,6 +33,7 @@ pub mod remplacement;
 pub mod styles;
 pub mod suppressions;
 pub mod tableaux;
+pub mod traces;
 pub mod trousseau;
 
 #[cfg(test)]

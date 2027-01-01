@@ -43,7 +43,7 @@ impl SessionRapide {
             // Les onglets sans texte en attente repartent de la version écrite.
             if let Ok(base) = magasin.lire() {
                 for onglet in self.onglets.tous_mut() {
-                    if !onglet.contenu.non_ecrit()
+                    if !onglet.contenu.occupe()
                         && let Some(item) = base.iter().find(|i| i.id == onglet.id)
                     {
                         onglet.contenu = Contenu::depuis(item, &self.trousseau);

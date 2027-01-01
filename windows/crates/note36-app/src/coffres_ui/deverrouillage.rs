@@ -15,7 +15,9 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use egui::{Id, Key, RichText, Ui};
+use note36_core::magasin::Magasin;
 use note36_core::modele::Item;
+use note36_core::traces;
 use note36_core::trousseau::{ErreurAcces, Trousseau};
 use zeroize::{Zeroize, Zeroizing};
 
@@ -89,6 +91,7 @@ impl Deverrouillage {
     /// répondu. Faux si une dérivation est déjà en cours ou si le fil n'a pas pu partir.
     pub fn lancer(
         &mut self,
+        magasin: &Arc<Magasin>,
         trousseau: &Arc<Trousseau>,
         porteur: Item,
         mot_de_passe: Zeroizing<String>,
@@ -98,13 +101,19 @@ impl Deverrouillage {
             return false;
         }
         let (envoi, reponse) = mpsc::channel();
-        let trousseau = Arc::clone(trousseau);
+        let (magasin, trousseau) = (Arc::clone(magasin), Arc::clone(trousseau));
         let lance = std::thread::Builder::new()
             .name("36note-deverrouillage".to_owned())
             .spawn(move || {
                 // `deverrouiller` efface le mot de passe après la dérivation.
-                let _ = envoi.send(trousseau.deverrouiller(&porteur, mot_de_passe));
+                let issue = trousseau.deverrouiller(&porteur, mot_de_passe);
+                let ouvert = issue.is_ok();
+                let _ = envoi.send(issue);
                 reveil();
+                // D'anciennes versions en clair ont pu attendre cette clé dans la corbeille.
+                if ouvert && let Err(e) = traces::proteger_corbeille(&magasin, &trousseau) {
+                    eprintln!("36note : corbeille non protégée : {e}");
+                }
             });
         self.erreur = None;
         match lance {

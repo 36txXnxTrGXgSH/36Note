@@ -10,7 +10,7 @@ use note36_core::rapide;
 use note36_core::trousseau::Trousseau;
 use serde_json::{Map, Value, json};
 
-use super::{DOSSIER_RAPIDE, Telephone};
+use super::{DOSSIER_RAPIDE, REFUS_REPONSE_PERDUE, REFUS_TELEPHONE_PLEIN, Telephone};
 use crate::contexte::Contexte;
 use crate::outils::{ErreurOutil, ErreurRegistre, Outil, Registre, ResultatOutil};
 use crate::outils_ecriture::{FormatTexte, decouper, interne, refus_operation};
@@ -57,7 +57,22 @@ impl Outil for SurTelephone {
         arguments: &Map<String, Value>,
     ) -> Result<ResultatOutil, ErreurOutil> {
         self.telephone.prendre_avertissements();
-        let mut resultat = (self.action)(&self.telephone, contexte, arguments)?;
+        let mut resultat = match (self.action)(&self.telephone, contexte, arguments) {
+            // L'écriture est faite, ou peut-être faite : le journal doit en garder la trace.
+            Err(ErreurOutil::Refus(raison))
+                if [REFUS_REPONSE_PERDUE, REFUS_TELEPHONE_PLEIN].contains(&raison.as_str()) =>
+            {
+                let cible = optionnel(arguments, "id").unwrap_or_default();
+                let resume = if raison == REFUS_REPONSE_PERDUE {
+                    "issue inconnue : le téléphone n'a pas répondu, l'écriture a peut-être été faite"
+                } else {
+                    "fait dans la mémoire du téléphone, qui n'a plus de place pour son fichier"
+                };
+                (self.telephone).journaliser(contexte, self.nom(), cible, resume.to_owned())?;
+                return Err(ErreurOutil::Refus(raison));
+            }
+            autre => autre?,
+        };
         // FR-113 : écriture faite sur le téléphone, journal local impossible → succès averti.
         let avertissements = self.telephone.prendre_avertissements();
         if !avertissements.is_empty() {

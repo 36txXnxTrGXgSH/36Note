@@ -7,8 +7,9 @@
 //!   chiffré). Nom proposé par `echange::nom_de_fichier_sur`, écriture atomique
 //!   (`magasin::ecrire_atomique`) **sur le fil d'écriture**, après les écritures en attente ;
 //!   échec signalé « Exportation impossible : … ».
-//! - Importer : fichier lu par `echange::lire_fichier` (vide, binaire ou > 16 Mio refusés).
-//!   `.36note` → `fusion::importer_sauvegarde` vers le dossier rapide (une sauvegarde complète
+//! - Importer : fichier lu par `echange::lire_fichier` (vide, binaire ou trop gros refusés :
+//!   16 Mio, 128 Mio pour une sauvegarde). Sauvegarde (`echange::est_sauvegarde`) →
+//!   `fusion::importer_sauvegarde` vers le dossier rapide (une sauvegarde complète
 //!   garde ses dossiers, depuis l'accueil) ; s'il y a des conflits, fenêtre des trois stratégies
 //!   (libellés et détails d'Android) avec la destination, puis résumé « n ajoutés, n remplacés,
 //!   n ignorés, n conflits ». `.md`, `.txt` (et tout autre texte) →
@@ -158,13 +159,6 @@ pub fn exporter_vers(
     ))
 }
 
-/// Une sauvegarde `.36note` d'après son extension.
-fn est_sauvegarde(chemin: &Path) -> bool {
-    chemin
-        .extension()
-        .is_some_and(|e| e.to_string_lossy().eq_ignore_ascii_case(echange::EXTENSION))
-}
-
 /// Importe `chemin` (sur le fil d'écriture) dans le dossier rapide.
 pub fn importer_depuis(
     magasin: &Magasin,
@@ -175,7 +169,7 @@ pub fn importer_depuis(
     let contenu = echange::lire_fichier(chemin).map_err(|e| raison_lecture(&e))?;
     let ops = Operations::new(magasin, trousseau);
     let dossier = ops.dossier_rapide().map_err(|e| e.to_string())?;
-    if !est_sauvegarde(chemin) {
+    if !echange::est_sauvegarde(chemin) {
         let nom = chemin.file_name().map(|n| n.to_string_lossy().into_owned());
         let lue = markdown::note_depuis_texte(&contenu, nom.as_deref())
             .ok_or_else(|| "le fichier est vide".to_owned())?;

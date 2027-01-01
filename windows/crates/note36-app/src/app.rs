@@ -35,6 +35,9 @@ use crate::theme::{self, ReglagesThemes, Theme, Themes};
 use crate::veille::Veille;
 use crate::vue_complete::{SortieBarre, VueComplete};
 
+/// Après un échec d'ouverture des notes rapides, délai avant le nouvel essai.
+const NOUVEL_ESSAI_RAPIDE: Duration = Duration::from_secs(5);
+
 /// Identifiant d'application transmis à eframe (dossier de stockage par défaut).
 pub const ID_APPLICATION: &str = "36Note";
 
@@ -108,6 +111,8 @@ pub struct Note36App {
     /// Onglets des notes rapides (FR-030), ouverts à la première vue rapide ; sans magasin, la
     /// zone de rédaction en mémoire ci-dessus sert de repli.
     rapide: Option<SessionRapide>,
+    /// Après un échec d'ouverture des notes rapides : pas de nouvel essai avant cet instant.
+    essai_rapide: Option<Instant>,
     /// Vue complète (M3 : FR-053 à FR-055), ouverte à sa première image ; sans magasin, la
     /// page « en construction » sert de repli.
     vue_complete: Option<VueComplete>,
@@ -194,6 +199,7 @@ impl Note36App {
             synchronisation: Synchronisation::new(crate::portable::secrets(crate::portable::ACTIF)),
             redaction: Redaction::new(Document::depuis_blocs(Vec::new())),
             rapide: None,
+            essai_rapide: None,
             vue_complete: None,
             trousseau: crate::coffres_ui::nouveau_trousseau(),
             coffres_ouverts: std::collections::BTreeSet::new(),
@@ -215,6 +221,12 @@ impl Note36App {
             Some(session) if change => session.rafraichir(magasin),
             Some(_) => {}
             None if self.etat.mode() == Mode::Rapide => {
+                // Un essai peut attendre le verrou plusieurs secondes : pas à chaque image.
+                let maintenant = Instant::now();
+                if let Some(essai) = self.essai_rapide.filter(|e| *e > maintenant) {
+                    ctx.request_repaint_after(essai - maintenant);
+                    return;
+                }
                 match SessionRapide::ouvrir_avec(magasin, Arc::clone(&self.trousseau), {
                     let ctx = ctx.clone();
                     move || ctx.request_repaint()
@@ -229,7 +241,11 @@ impl Note36App {
                         redaction::definir_retour_ligne(ctx, session.retour_ligne);
                         self.rapide = Some(session);
                     }
-                    Err(erreur) => eprintln!("36note : notes rapides : {erreur}"),
+                    Err(erreur) => {
+                        eprintln!("36note : notes rapides : {erreur}");
+                        self.essai_rapide = Some(Instant::now() + NOUVEL_ESSAI_RAPIDE);
+                        ctx.request_repaint_after(NOUVEL_ESSAI_RAPIDE);
+                    }
                 }
             }
             None => {}
@@ -284,6 +300,9 @@ impl Note36App {
     fn demande_de_fermeture(&mut self, ctx: &egui::Context) {
         if self.quitter_sans_enregistrer {
             return;
+        }
+        if let Some(vue) = &mut self.vue_complete {
+            vue.valider_titre();
         }
         self.enregistrer_notes_maintenant();
         if self.etat_des_ecritures().0 {
@@ -554,18 +573,24 @@ impl Note36App {
             .as_ref()
             .is_some_and(SessionRapide::reglages_en_attente);
         if config_a_relire(en_attente, self.veille_config.as_ref()) {
-            if let Some(magasin) = &self.magasin
-                && let Ok(lu) = magasin.lire_fichier::<note36_core::donnees_pc::Config>()
-            {
-                if let Some(session) = &mut self.rapide {
-                    session.relire_reglages(&lu.valeur);
-                    redaction::definir_retour_ligne(ctx, session.retour_ligne);
-                }
-                if let Some(vue) = &mut self.vue_complete {
-                    vue.relire_reglages(&lu.valeur);
-                }
+            // Sans attendre le verrou (l'écran se figerait) ; illisible pour l'instant : les
+            // réglages montrés restent.
+            let Some(config) = self
+                .magasin
+                .as_ref()
+                .and_then(|m| m.lire_fichier_sans_attendre::<note36_core::donnees_pc::Config>())
+            else {
+                return;
+            };
+            if let Some(session) = &mut self.rapide {
+                session.relire_reglages(&config);
+                redaction::definir_retour_ligne(ctx, session.retour_ligne);
             }
-            let relus = lire_themes(self.magasin.as_deref());
+            if let Some(vue) = &mut self.vue_complete {
+                vue.relire_reglages(&config);
+            }
+            let (relus, messages) = ReglagesThemes::depuis_valeur(&config.themes);
+            signaler(&messages);
             if self.couleurs.est_ouvert() {
                 // Un changement fait dans l'écran et pas encore écrit l'emporte.
                 self.couleurs.recharger(&relus);
@@ -717,6 +742,20 @@ impl Note36App {
                 .frame(egui::Frame::NONE.fill(theme.fond_edition))
                 .show(ctx, |ui| match (rapide, magasin) {
                     (Some(session), Some(magasin)) => session.afficher_contenu(ui, magasin, theme),
+                    // Pas la zone de repli : ce qu'on y taperait disparaîtrait à l'ouverture des
+                    // notes.
+                    (None, Some(_)) => {
+                        ui.vertical_centered(|ui| {
+                            ui.add_space(48.0);
+                            ui.label(
+                                RichText::new(
+                                    "Notes rapides indisponibles pour l’instant. Nouvel essai dans \
+                                     quelques secondes…",
+                                )
+                                .color(theme.avertissement),
+                            );
+                        });
+                    }
                     _ => redaction.afficher(ui, theme),
                 });
             return;
@@ -905,6 +944,11 @@ impl eframe::App for Note36App {
         } else if let Some(vue) = &mut self.vue_complete {
             // Mode rapide jamais ouvert ici : la vue complète range le zoom (FR-123).
             vue.suivre_zoom(redaction::zoom(ctx), Instant::now(), Some(ctx));
+        }
+        if self.etat.mode() != Mode::Complete
+            && let Some(vue) = &mut self.vue_complete
+        {
+            vue.suivre_en_fond(ctx);
         }
         self.confirmer_suppression(ctx, &theme);
         // Fenêtres « Corbeille » (FR-046) et « Modifications par l'IA » (FR-047).
@@ -1157,5 +1201,111 @@ mod tests {
         assert!(!config_a_relire(false, Some(&veille)), "vu une seule fois");
         assert!(!config_a_relire(false, None));
         let _ = std::fs::remove_dir_all(&dossier);
+    }
+
+    // --- L'application entière, sans fenêtre ---
+
+    struct Banc {
+        dossier: std::path::PathBuf,
+        ctx: egui::Context,
+        app: Note36App,
+    }
+
+    impl Drop for Banc {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dossier);
+        }
+    }
+
+    impl Banc {
+        /// Ouvre l'application sur un dossier d'essai rempli par `preparer`.
+        fn ouvrir(nom: &str, mode: Mode, preparer: impl FnOnce(&std::path::Path)) -> Self {
+            let dossier = std::env::temp_dir().join(format!("36note-test-app-{nom}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dossier);
+            std::fs::create_dir_all(&dossier).unwrap();
+            preparer(&dossier);
+            let ctx = egui::Context::default();
+            let lancement = Lancement {
+                emplacement: Some(Emplacement::dans(&dossier)),
+                dossier: dossier_notes::Demarrage {
+                    origine: Some(note36_core::magasin::Origine::Variable),
+                    ..dossier_notes::Demarrage::default()
+                },
+                ..Lancement::default()
+            };
+            let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+            let app = Note36App::new(&cc, mode, lancement, Instant::now());
+            Banc { dossier, ctx, app }
+        }
+
+        /// Une image ; rend tout le texte peint.
+        fn image(&mut self) -> String {
+            let entree = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1000.0, 700.0),
+                )),
+                ..egui::RawInput::default()
+            };
+            let app = &mut self.app;
+            let rendu = self.ctx.run(entree, |ctx| {
+                eframe::App::update(app, ctx, &mut eframe::Frame::_new_kittest());
+            });
+            let mut tout = String::new();
+            for forme in &rendu.shapes {
+                if let egui::Shape::Text(t) = &forme.shape {
+                    tout.push_str(t.galley.text());
+                    tout.push('\n');
+                }
+            }
+            tout
+        }
+
+        /// Images successives jusqu'à ce que `fini` dise oui ; faux au bout de 10 s.
+        fn images_jusqu_a(&mut self, mut fini: impl FnMut(&Note36App) -> bool) -> bool {
+            let debut = Instant::now();
+            while debut.elapsed() < Duration::from_secs(10) {
+                self.image();
+                if fini(&self.app) {
+                    return true;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            false
+        }
+    }
+
+    /// Notes ouvertes au lancement puis illisibles : l'écran le dit, sans zone de texte dont rien
+    /// ne serait gardé.
+    #[test]
+    fn notes_rapides_indisponibles_sans_zone_de_saisie() {
+        let mut b = Banc::ouvrir("indisponibles", Mode::Rapide, |_| {});
+        for nom in ["36note.json", "36note.json.bak"] {
+            std::fs::write(b.dossier.join(nom), "{").unwrap();
+        }
+        b.image();
+        let textes = b.image();
+        assert!(b.app.rapide.is_none());
+        assert!(
+            textes.contains("Notes rapides indisponibles pour l’instant"),
+            "{textes}"
+        );
+    }
+
+    /// Vue complète quittée pendant une écriture : sa réponse est lue quand même, sinon la
+    /// fermeture annonçait à tort du texte non écrit.
+    #[test]
+    fn vue_complete_quittee_ses_reponses_sont_lues() {
+        let mut b = Banc::ouvrir("en-fond", Mode::Complete, |_| {});
+        b.image();
+        assert!(b.app.vue_complete.is_some());
+        assert!(b.images_jusqu_a(|a| !a.etat_des_ecritures().0));
+        b.app.verrouiller_tout();
+        assert!(b.app.vue_complete.as_ref().unwrap().en_attente());
+        b.app.basculer(&b.ctx.clone(), false, 1.0);
+        assert!(
+            b.images_jusqu_a(|a| !a.etat_des_ecritures().0),
+            "réponses de la vue complète jamais lues"
+        );
     }
 }

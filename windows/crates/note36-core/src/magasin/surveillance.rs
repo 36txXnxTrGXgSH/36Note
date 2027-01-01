@@ -27,6 +27,7 @@ use sha2::{Digest, Sha256};
 use super::ErreurMagasin;
 use super::base::Magasin;
 use super::emplacement::Emplacement;
+use super::fichiers::date_fiable;
 
 /// Fenêtre de regroupement des notifications : une rafale d'écritures donne un seul événement.
 pub const REGROUPEMENT: Duration = Duration::from_millis(150);
@@ -83,13 +84,20 @@ type Sha = [u8; 32];
 /// Nombre d'écritures récentes retenues par fichier.
 const ECRITURES_RETENUES: usize = 16;
 
+/// Écritures récentes d'un fichier, de la plus ancienne à la plus neuve ; le booléen : « vue sur
+/// le disque ».
+type Ecritures = VecDeque<(Sha, bool)>;
+
 /// Empreintes des derniers contenus écrits par un magasin, fichier par fichier.
 ///
 /// Plusieurs, et pas seulement la dernière : l'empreinte est notée **avant** l'écriture, donc
 /// pendant qu'on écrit B le fichier contient encore A ; si la surveillance le lit à cet instant,
 /// A doit toujours être reconnu comme nôtre (FR-096).
+///
+/// Mais une fois la suite vue sur le disque, un contenu plus ancien n'y revient plus par nous :
+/// c'est un autre programme qui a défait notre changement, à signaler.
 #[derive(Debug, Default, Clone)]
-pub(crate) struct EcrituresConnues(Arc<Mutex<HashMap<Changement, VecDeque<Sha>>>>);
+pub(crate) struct EcrituresConnues(Arc<Mutex<HashMap<Changement, Ecritures>>>);
 
 impl EcrituresConnues {
     pub(crate) fn noter(&self, fichier: Changement, octets: &[u8]) {
@@ -99,15 +107,24 @@ impl EcrituresConnues {
         if recentes.len() == ECRITURES_RETENUES {
             recentes.pop_front();
         }
-        recentes.push_back(sha);
+        recentes.push_back((sha, false));
     }
 
+    /// Le contenu lu est-il l'une de nos écritures ? Oublie celles qui ne peuvent plus revenir.
     fn est_la_notre(&self, fichier: Changement, sha: &Sha) -> bool {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(&fichier)
-            .is_some_and(|recentes| recentes.contains(sha))
+        let mut connues = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(recentes) = connues.get_mut(&fichier) else {
+            return false;
+        };
+        let Some(rang) = recentes.iter().rposition(|(s, _)| s == sha) else {
+            recentes.retain(|(_, vue)| !vue);
+            return false;
+        };
+        recentes.drain(..rang);
+        if let Some((_, vue)) = recentes.front_mut() {
+            *vue = true;
+        }
+        true
     }
 }
 
@@ -216,7 +233,7 @@ impl Vu {
         match fs::read(chemin) {
             Ok(octets) => Self::Present {
                 taille: octets.len() as u64,
-                date: meta.modified().ok(),
+                date: date_fiable(&meta),
                 sha: Sha256::digest(&octets).into(),
             },
             Err(e) if e.kind() == io::ErrorKind::NotFound => Self::Absent,

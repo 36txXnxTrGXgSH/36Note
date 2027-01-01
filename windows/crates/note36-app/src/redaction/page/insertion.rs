@@ -160,6 +160,59 @@ impl Drop for Fin {
     }
 }
 
+/// Reconnaît Ctrl+V au relâchement de V, le seul évènement que donne egui quand le presse-papiers
+/// ne porte pas de texte (il garde l'appui pour lui).
+#[derive(Default)]
+struct CtrlV {
+    /// Ctrl (seul) tenu à la dernière image.
+    ctrl: bool,
+    /// Instant où Ctrl a été levé.
+    leve: Option<f64>,
+    /// V enfoncé comme une lettre : son relâchement n'est pas un collage.
+    v_tapee: bool,
+}
+
+/// Ctrl levé avant V compte encore ce temps-là, en secondes.
+const CTRL_LEVE: f64 = 0.5;
+
+impl CtrlV {
+    /// Un Ctrl+V s'est-il terminé dans cette image ? Ctrl est souvent levé juste avant V. Un V
+    /// relâché dont ni l'appui ni Ctrl n'ont été vus (Win+V, touche enfoncée ailleurs) ne colle
+    /// rien.
+    fn relache(&mut self, i: &egui::InputState) -> bool {
+        let m = i.modifiers;
+        if m.command && !m.shift && !m.alt {
+            (self.ctrl, self.leve) = (true, None);
+        } else if m.command {
+            // Ctrl+Maj+V et AltGr+V sont autre chose.
+            (self.ctrl, self.leve) = (false, None);
+        } else if std::mem::take(&mut self.ctrl) {
+            self.leve = Some(i.time);
+        }
+        let mut colle = false;
+        for e in &i.events {
+            let Event::Key {
+                key: Key::V,
+                pressed,
+                modifiers,
+                ..
+            } = e
+            else {
+                continue;
+            };
+            if *pressed {
+                self.v_tapee = true;
+                continue;
+            }
+            let ctrl_juste_leve =
+                !self.v_tapee && !modifiers.command && self.leve.is_some_and(|t| i.time - t <= CTRL_LEVE);
+            colle |= !modifiers.shift && (modifiers.command || ctrl_juste_leve);
+            self.v_tapee = false;
+        }
+        colle
+    }
+}
+
 /// Images d'une zone de rédaction en préparation, prêtes ou en cours d'écriture.
 pub struct InsertionImages {
     envoi: Sender<Message>,
@@ -169,10 +222,13 @@ pub struct InsertionImages {
     file: VecDeque<TravailImage>,
     en_vol: Option<TravailImage>,
     avis: Option<(String, Instant)>,
+    /// Un refus vient d'être signalé ([`InsertionImages::prendre_refus`]).
+    refus: bool,
     /// Image décodée à mettre dans le presse-papiers à la prochaine image egui.
     a_copier: Option<egui::ColorImage>,
     /// Collage de cellules qui attend les copies de ses images (D-064).
     collage: Option<CollageCellules>,
+    ctrl_v: CtrlV,
     /// Travaux lancés par [`EditeurPage::lancer`] (essais : prouve qu'un geste passe par un
     /// fil à part).
     #[cfg(test)]
@@ -189,8 +245,10 @@ impl Default for InsertionImages {
             file: VecDeque::new(),
             en_vol: None,
             avis: None,
+            refus: false,
             a_copier: None,
             collage: None,
+            ctrl_v: CtrlV::default(),
             #[cfg(test)]
             lances: 0,
         }
@@ -413,16 +471,23 @@ impl InsertionImages {
     /// fichiers sont survolés (la zone l'indique).
     pub fn sources(&mut self, ui: &Ui, cadre: Rect, redaction: &mut Redaction) -> bool {
         let (coller, deposes, survoles, sous) = ui.input(|i| {
-            let coller = i.events.iter().any(|e| {
-                matches!(e, Event::Key { key: Key::V, pressed: false, modifiers, .. } if modifiers.command && !modifiers.shift)
-            });
+            let coller = self.ctrl_v.relache(i);
             let dedans = i.pointer.hover_pos().is_none_or(|p| cadre.contains(p));
             let deposes: Vec<PathBuf> = if dedans {
-                i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect()
+                i.raw
+                    .dropped_files
+                    .iter()
+                    .filter_map(|f| f.path.clone())
+                    .collect()
             } else {
                 Vec::new()
             };
-            (coller, deposes, !i.raw.hovered_files.is_empty(), i.pointer.hover_pos())
+            (
+                coller,
+                deposes,
+                !i.raw.hovered_files.is_empty(),
+                i.pointer.hover_pos(),
+            )
         });
         let demande = redaction.prendre_collage_image();
         // Une cellule en saisie, une image de cellule ou des cellules choisies : l'image va
@@ -556,6 +621,12 @@ impl InsertionImages {
 
     fn signaler(&mut self, refus: &RefusImage) {
         self.avis = Some((refus.message(), Instant::now()));
+        self.refus = true;
+    }
+
+    /// Une image a-t-elle été refusée (préparation ou écriture) depuis le dernier appel ?
+    pub fn prendre_refus(&mut self) -> bool {
+        std::mem::take(&mut self.refus)
     }
 
     /// Message d'image à montrer (bandeau), s'il est récent.

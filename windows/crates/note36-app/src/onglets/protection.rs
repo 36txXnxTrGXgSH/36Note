@@ -22,6 +22,7 @@ pub use crate::coffres_ui::deverrouillage::MOT_DE_PASSE_INCORRECT;
 pub use crate::coffres_ui::deverrouillage::{Deverrouillage, porteur_de};
 use crate::coffres_ui::{self, deverrouillage};
 
+use super::Onglet;
 use super::ecrivain::Demande;
 use super::session::{Contenu, SessionRapide};
 use crate::theme::Theme;
@@ -39,7 +40,7 @@ impl SessionRapide {
         };
         let reveil = std::sync::Arc::clone(&self.reveil);
         self.deverrouillage
-            .lancer(&self.trousseau, porteur, mot_de_passe, move || {
+            .lancer(&self.magasin, &self.trousseau, porteur, mot_de_passe, move || {
                 if let Ok(reveil) = reveil.lock() {
                     reveil();
                 }
@@ -71,14 +72,16 @@ impl SessionRapide {
             self.deverrouillage.changer_d_element();
         }
         // Inactivité.
-        if coffres_ui::reverrouillage_du(
-            self.reverrouillage_minutes,
-            self.derniere_activite,
-            maintenant,
-            &self.trousseau,
-        ) {
+        if self.reverrouillage_du(maintenant) {
             self.derniere_activite = maintenant;
             self.verrouiller(None);
+        }
+        // Onglet encore occupé quand son coffre s'est refermé, et qui n'a finalement rien à écrire
+        // (image refusée, « Enregistrer sous » abandonné) : il se reverrouille maintenant.
+        if self.onglets.tous().iter().any(|o| {
+            o.protege && !o.contenu.verrouille && !o.contenu.occupe() && self.coffre_ferme(&o.contenu)
+        }) {
+            self.noter_verrouillage(magasin);
         }
     }
 
@@ -92,9 +95,23 @@ impl SessionRapide {
         )
     }
 
-    /// Une action de l'utilisateur (clavier, souris) : le délai d'inactivité repart.
+    /// Le délai d'inactivité est-il dépassé, avec un coffre encore ouvert ?
+    fn reverrouillage_du(&self, maintenant: Instant) -> bool {
+        coffres_ui::reverrouillage_du(
+            self.reverrouillage_minutes,
+            self.derniere_activite,
+            maintenant,
+            &self.trousseau,
+        )
+    }
+
+    /// Une action de l'utilisateur (clavier, souris) : le délai d'inactivité repart, sauf s'il est
+    /// déjà dépassé (geste qui réveille le PC) : [`Self::suivre_protection`] referme d'abord les
+    /// coffres.
     pub fn noter_activite(&mut self, maintenant: Instant) {
-        self.derniere_activite = maintenant;
+        if !self.reverrouillage_du(maintenant) {
+            self.derniere_activite = maintenant;
+        }
     }
 
     /// Fichier > Verrouiller tout (`None`) ou un seul coffre : le texte en attente part d'abord
@@ -116,7 +133,7 @@ impl SessionRapide {
     pub(crate) fn noter_verrouillage(&mut self, magasin: &Magasin) {
         let Ok(base) = magasin.lire() else { return };
         for onglet in self.onglets.tous_mut() {
-            if onglet.contenu.verrouille || onglet.contenu.non_ecrit() {
+            if onglet.contenu.verrouille || onglet.contenu.occupe() {
                 continue;
             }
             if let Some(item) = base.iter().find(|i| i.id == onglet.id)
@@ -129,14 +146,24 @@ impl SessionRapide {
         }
     }
 
-    /// D-048 : la note `id` est protégée et son coffre s'est refermé — son onglet, qui garde du
-    /// texte non écrit en mémoire, est recouvert par le formulaire de déverrouillage.
-    pub(super) fn recouverte(&self, magasin: &Magasin, id: &str) -> bool {
-        magasin.lire().is_ok_and(|base| {
-            base.iter()
-                .find(|i| i.id == id)
-                .is_some_and(|i| i.est_protege() && self.trousseau.est_verrouille(i))
-        })
+    /// D-048 : la note de l'onglet est protégée et son coffre s'est refermé — l'onglet, qui garde du
+    /// texte non écrit en mémoire, est recouvert par le formulaire de déverrouillage. Note supprimée
+    /// ailleurs, ou notes illisibles pour l'instant (clé USB retirée) : d'après le dernier coffre
+    /// connu de l'onglet.
+    pub(super) fn recouverte(&self, magasin: &Magasin, onglet: &Onglet<Contenu>) -> bool {
+        let base = magasin.lire().ok();
+        match base.as_ref().and_then(|b| b.iter().find(|i| i.id == onglet.id)) {
+            Some(i) => i.est_protege() && self.trousseau.est_verrouille(i),
+            None => self.coffre_ferme(&onglet.contenu),
+        }
+    }
+
+    /// Le dernier coffre connu de la note est-il fermé ?
+    fn coffre_ferme(&self, contenu: &Contenu) -> bool {
+        contenu
+            .porteur
+            .as_deref()
+            .is_some_and(|p| !self.trousseau.est_ouvert(p))
     }
 
     /// Après un déverrouillage : les onglets verrouillés dont le coffre est maintenant ouvert
@@ -161,13 +188,24 @@ impl SessionRapide {
 
     /// Dessine le formulaire de déverrouillage de l'onglet actif (note verrouillée).
     pub(super) fn afficher_deverrouillage(&mut self, ui: &mut Ui, magasin: &Magasin, theme: &Theme) {
-        let Some(id) = self.onglets.id_actif().map(str::to_owned) else {
+        let Some(onglet) = self.onglets.actif() else {
             return;
         };
-        let phrase = magasin
-            .lire()
-            .map(|base| deverrouillage::phrase(&base, &id, "note"))
-            .unwrap_or_else(|_| "Note protégée par un mot de passe.".to_owned());
+        let mut id = onglet.id.clone();
+        let phrase = match magasin.lire() {
+            Ok(base) => {
+                // Note supprimée ailleurs : le formulaire de son dossier protégé ; son propre
+                // coffre est parti avec elle, seul le bandeau reste.
+                if !base.iter().any(|i| i.id == id) {
+                    match &onglet.contenu.porteur {
+                        Some(p) if base.iter().any(|i| &i.id == p) => id = p.clone(),
+                        _ => return,
+                    }
+                }
+                deverrouillage::phrase(&base, &id, "note")
+            }
+            Err(_) => "Note protégée par un mot de passe.".to_owned(),
+        };
         if let Some(mot_de_passe) = self.deverrouillage.formulaire(ui, theme, &id, &phrase) {
             self.deverrouiller(magasin, &id, mot_de_passe);
         }
@@ -176,9 +214,10 @@ impl SessionRapide {
 
 /// Met à zéro, au mieux, le texte déchiffré d'un onglet qui se reverrouille : les blocs du
 /// document sont repris et leur texte écrasé avant d'être libérés. Restent hors d'atteinte sans
-/// `unsafe` : l'historique d'annulation de la zone (privé à `redaction`) et les mises en page
-/// gardées en cache par egui, libérés sans mise à zéro.
+/// `unsafe` : l'historique d'annulation de la zone (privé à `redaction`, qui ne le range pas pour
+/// une note protégée) et les mises en page gardées en cache par egui, libérés sans mise à zéro.
 pub(super) fn effacer_texte(mut contenu: Contenu) {
+    contenu.redaction.signaler_note_protegee(true);
     let doc = std::mem::replace(
         &mut contenu.redaction.edition.doc,
         note36_core::lignes::Document::depuis_blocs(Vec::new()),

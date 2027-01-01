@@ -71,6 +71,101 @@ pub struct Entree {
 /// Toutes les versions, **la plus récente en tête** (ordre d'affichage).
 pub const NOUVEAUTES: &[Entree] = &[
     Entree {
+        version: "0.1.8",
+        date: "31 décembre 2026",
+        lignes: &[
+            Ligne {
+                genre: Genre::Nouveau,
+                texte: "Synchronisation : une note créée sur le téléphone et sur le PC avec le \
+                        même nom n’est plus copiée en double. Choisissez : garder l’une, \
+                        l’autre, les deux, ou les fusionner passage par passage, avec le \
+                        résultat sous les yeux.",
+            },
+            Ligne {
+                genre: Genre::Nouveau,
+                texte: "Synchronisation : les notes déjà en double sur le PC se trient dans la \
+                        même fenêtre. Une version écartée reste dans la corbeille du PC.",
+            },
+            Ligne {
+                genre: Genre::Corrige,
+                texte: "Synchronisation : quand le téléphone a coupé puis rouvert son accès PC, \
+                        le bouton « Saisir le code… » s’affiche. \
+                        Plus besoin de retirer la source.",
+            },
+            Ligne {
+                genre: Genre::Corrige,
+                texte: "Une note protégée n’est plus lisible ailleurs : ni dans la copie de \
+                        secours, ni dans le journal de l’IA, ni dans l’historique \
+                        d’annulation.",
+            },
+            Ligne {
+                genre: Genre::Corrige,
+                texte: "Mot de passe changé sur un autre appareil : le dossier se referme, \
+                        puis s’ouvre avec le nouveau mot de passe, sans rien rendre \
+                        illisible.",
+            },
+            Ligne {
+                genre: Genre::Corrige,
+                texte: "Notes impossibles à lire ou à enregistrer : 36Note vous prévient et \
+                        garde le texte tapé.",
+            },
+            Ligne {
+                genre: Genre::Corrige,
+                texte: "Import d’une sauvegarde : les notes de même titre reviennent toutes, \
+                        et la version la plus récemment modifiée est gardée. Les grandes \
+                        sauvegardes se relisent.",
+            },
+            Ligne {
+                genre: Genre::Corrige,
+                texte: "Synchronisation par un dossier partagé : la version mise de côté par \
+                        votre cloud est reprise au lieu de disparaître, et deux PC ne se \
+                        bloquent plus.",
+            },
+            Ligne {
+                genre: Genre::Corrige,
+                texte: "Synchronisation d’un dossier protégé dont le mot de passe vient de changer : \
+                        une note qui ne s’ouvre plus attend seule, avec la marche à suivre, sans \
+                        arrêter le reste.",
+            },
+            Ligne {
+                genre: Genre::Corrige,
+                texte: "Synchronisation coupée en route, note avec beaucoup de photos, dossiers \
+                        déplacés l’un dans l’autre : elle reprend toute seule, et une photo \
+                        manquante d’un côté revient de l’autre.",
+            },
+            Ligne {
+                genre: Genre::Ameliore,
+                texte: "Synchronisation avec le téléphone : ce qui n’a pas pu passer est \
+                        montré. Mettez aussi à jour 36Note sur le téléphone (1.28).",
+            },
+            Ligne {
+                genre: Genre::Corrige,
+                texte: "Tableaux : tout ce que vous tapez va dans la case ouverte, les \
+                        retours à la ligne restent, et un tableau coupé se recolle tel quel.",
+            },
+            Ligne {
+                genre: Genre::Corrige,
+                texte: "Images : une seule copie au collage, et la page ne se ferme plus \
+                        avant qu’elles soient enregistrées.",
+            },
+            Ligne {
+                genre: Genre::Ameliore,
+                texte: "Grands collages, tris et longues notes : la fenêtre ne reste plus \
+                        figée.",
+            },
+            Ligne {
+                genre: Genre::Corrige,
+                texte: "Note temporaire sortie de la corbeille : elle revient pour de bon.",
+            },
+            Ligne {
+                genre: Genre::Ameliore,
+                texte: "Installation : fermer la fenêtre pendant le travail ne le coupe plus, \
+                        et la mise à jour garde l’ancienne version jusqu’à ce que la nouvelle \
+                        soit en place.",
+            },
+        ],
+    },
+    Entree {
         version: "0.1.7",
         date: "22 décembre 2026",
         lignes: &[

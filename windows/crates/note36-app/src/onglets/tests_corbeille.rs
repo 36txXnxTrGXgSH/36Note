@@ -388,3 +388,58 @@ fn echap_ferme_les_modifications_ia_seulement_avec_le_focus() {
         );
     }
 }
+
+/// « Vider la corbeille » annonce les éléments effacés pour de bon, pas les lignes de la liste :
+/// un dossier de notes n'est qu'une ligne.
+#[test]
+fn vider_la_corbeille_compte_les_elements() {
+    let ctx = egui::Context::default();
+    let mut ecran = EcranCorbeille::default();
+    ecran.ouvrir(None);
+    ecran.recevoir(Ok(vec![
+        resume("a", "Dossier", false),
+        resume("b", "Note", false),
+    ]));
+    let theme = crate::theme::Prereglage::Sombre.theme(crate::mode::Mode::Rapide);
+    let mut image = |evenements: Vec<egui::Event>| {
+        let entree = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(900.0, 700.0),
+            )),
+            events: evenements,
+            ..egui::RawInput::default()
+        };
+        let rendu = ctx.run(entree, |ctx| {
+            ecran.afficher(ctx, &theme);
+        });
+        rendu
+            .shapes
+            .iter()
+            .filter_map(|forme| match &forme.shape {
+                egui::Shape::Text(t) => Some((t.galley.text().to_owned(), t.visual_bounding_rect().center())),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    for _ in 0..3 {
+        image(Vec::new());
+    }
+    let centre = image(Vec::new())
+        .into_iter()
+        .find(|(t, _)| t == "Vider la corbeille")
+        .expect("bouton « Vider la corbeille »")
+        .1;
+    let appui = |pressed| egui::Event::PointerButton {
+        pos: centre,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    image(vec![egui::Event::PointerMoved(centre)]);
+    image(vec![appui(true)]);
+    image(vec![appui(false)]);
+    image(Vec::new());
+    let textes: Vec<String> = image(Vec::new()).into_iter().map(|(t, _)| t).collect();
+    assert!(textes.contains(&question_vider_tout(6)), "question : {textes:?}");
+}

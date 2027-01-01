@@ -596,6 +596,32 @@ fn modifiee_ailleurs_sans_attente_relue_curseur_garde() {
     );
 }
 
+/// Des lignes ajoutées ailleurs au-dessus du curseur : la frappe continue sur sa ligne.
+#[test]
+fn modifiee_ailleurs_la_frappe_reste_sur_sa_ligne() {
+    let (_d, m) = magasin("relue-au-dessus");
+    let trousseau = Trousseau::nouveau();
+    let ops = Operations::new(&m, &trousseau);
+    let id = ops.creer_note_rapide("Liste\nun\ndeux\ntrois").unwrap();
+    let mut s = lancer(&m);
+    s.ouvrir_note(&m, &id);
+    let edition = |s: &mut SessionRapide, f: &dyn Fn(&mut crate::redaction::Edition)| {
+        f(&mut s.onglets.actif_mut().unwrap().contenu.redaction.edition);
+    };
+    edition(&mut s, &|e| {
+        e.aller(note36_core::lignes::Position::new(2, 4), false)
+    });
+    let mut blocs = note_sur_disque(&m, &id).blocks;
+    blocs.splice(0..0, blocs_depuis_texte("moins un\nzéro"));
+    ops.ecrire_blocs(&id, blocs).unwrap();
+    s.rafraichir(&m);
+    edition(&mut s, &|e| e.inserer(" bis"));
+    assert_eq!(
+        lignes_actives(&s),
+        ["Liste", "moins un", "zéro", "un", "deux bis", "trois"]
+    );
+}
+
 #[test]
 fn modifiee_ailleurs_avec_attente_fusion_ou_bandeau() {
     let (d, m) = magasin("conflit");
@@ -901,6 +927,7 @@ fn le_fil_execute_les_demandes_dans_l_ordre() {
             affiches: blocs_depuis_texte(&format!("v{n}")),
             origine: origine.clone(),
             forcer: false,
+            protege: false,
         });
     }
     let mut jetons = Vec::new();
@@ -1079,10 +1106,7 @@ fn une_panique_libere_la_note_et_le_fil_continue() {
         generation: contenu.redaction.edition.generation,
         affiches: contenu.redaction.edition.doc.vers_blocs(),
     });
-    s.ecrivain.envoyer(super::ecrivain::Demande::Paniquer {
-        jeton,
-        id: id.clone(),
-    });
+    s.ecrivain.envoyer(super::ecrivain::Demande::Paniquer { jeton });
     attendre(&mut s, &m);
     let contenu = &s.onglets.actif().unwrap().contenu;
     assert!(contenu.en_vol.is_none(), "la note n'est plus « en vol »");
@@ -1169,4 +1193,63 @@ fn accueil_liste_centree_sous_le_titre_a_toute_largeur() {
             );
         }
     }
+}
+
+/// Titres des notes de la corbeille.
+fn titres_de_la_corbeille(m: &Magasin) -> Vec<String> {
+    m.lire_fichier::<note36_core::corbeille::Corbeille>()
+        .unwrap()
+        .valeur
+        .entrees
+        .iter()
+        .flat_map(|e| e.items.iter().map(|i| i.title.clone()))
+        .collect()
+}
+
+/// Supprimée pendant que son texte s'écrit : les dernières frappes vont à la corbeille avec elle.
+#[test]
+fn supprimer_pendant_une_ecriture_garde_les_dernieres_frappes() {
+    let (_d, m) = magasin("supprimer-en-vol");
+    let mut s = lancer(&m);
+    taper(&mut s, "Liste");
+    assert!(s.envoyer_onglet(0, false));
+    taper(&mut s, " du samedi");
+    s.supprimer_note(0);
+    attendre(&mut s, &m);
+    assert!(s.onglets.is_empty(), "onglet fermé");
+    assert_eq!(titres_de_la_corbeille(&m), ["Liste du samedi"]);
+}
+
+/// Note en conflit : le texte tapé ici n'est écrit nulle part, elle ne se supprime pas avant le
+/// choix de la version à garder.
+#[test]
+fn supprimer_une_note_en_conflit_attend_le_choix() {
+    let (d, m) = magasin("supprimer-conflit");
+    let mut s = lancer(&m);
+    let id = s.onglets.id_actif().unwrap().to_owned();
+    taper(&mut s, "Mardi");
+    s.tout_enregistrer();
+    attendre(&mut s, &m);
+    let (autre, _) = Magasin::ouvrir(Emplacement::dans(&d.0)).unwrap();
+    autre
+        .modifier(|base| {
+            let note = base.iter_mut().find(|i| i.id == id).unwrap();
+            note.title = "Mercredi".into();
+            note.updated_at += 1;
+            Ok::<_, note36_core::magasin::ErreurMagasin>(())
+        })
+        .unwrap();
+    taper(&mut s, " 10 h");
+    // Le conflit n'est pas encore connu : c'est l'écriture d'avant la suppression qui le trouve.
+    s.supprimer_note(0);
+    attendre(&mut s, &m);
+    assert_eq!(s.onglets.len(), 1, "l'onglet et son texte restent");
+    assert!(s.onglets.actif().unwrap().contenu.conflit.is_some());
+    assert!(titres_de_la_corbeille(&m).is_empty());
+    // Conflit affiché : même réponse.
+    s.supprimer_note(0);
+    attendre(&mut s, &m);
+    assert_eq!(s.onglets.len(), 1);
+    assert_eq!(lignes_actives(&s)[0], "Mardi 10 h");
+    assert!(s.erreur.is_some(), "l'utilisateur est prévenu");
 }

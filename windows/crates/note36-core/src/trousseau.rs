@@ -163,6 +163,35 @@ impl Trousseau {
         etat.contenus.retain(|_, contenu| contenu.porteur != id_porteur);
     }
 
+    /// Referme les porteurs dont la clé ouverte n'ouvre plus le verrou de `items` : mot de passe
+    /// changé ou retiré ailleurs (synchronisation, autre fenêtre). Une telle clé ne lit plus rien,
+    /// et ce qu'on chiffrerait avec elle serait perdu : aucun mot de passe ne la redonne. Les
+    /// porteurs absents de `items` ne sont pas touchés. Rend les coffres refermés.
+    pub fn fermer_perimes(&self, items: &[Item]) -> Vec<String> {
+        let ouverts: Vec<(String, Cle)> = {
+            let etat = self.etat();
+            etat.cles
+                .iter()
+                .map(|(id, cle)| (id.clone(), cle.clone()))
+                .collect()
+        };
+        let mut perimes = Vec::new();
+        for (id, cle) in ouverts {
+            let Some(porteur) = items.iter().find(|i| i.id == id) else {
+                continue;
+            };
+            let bonne = porteur
+                .lock
+                .as_ref()
+                .is_some_and(|v| chiffrement::verifier_cle_brute(v, cle.octets()).is_some());
+            if !bonne {
+                self.fermer(&id);
+                perimes.push(id);
+            }
+        }
+        perimes
+    }
+
     /// Referme tout (`closeAll`). `false` s'il n'y avait rien d'ouvert.
     pub fn tout_fermer(&self) -> bool {
         let mut etat = self.etat();
@@ -305,6 +334,23 @@ impl Trousseau {
             encrypted: Some(charge),
             image_ids: ids_images,
             updated_at: maintenant_ms(),
+            ..item.clone()
+        })
+    }
+
+    /// `item`, ancienne version en clair d'une note aujourd'hui protégée comme `protegee` : la même,
+    /// chiffrée avec la clé de son dossier. `None` si celui-ci est fermé, ou si la clé ouverte ici est celle
+    /// d'un mot de passe changé depuis : rangée avec le nouveau verrou, plus rien n'ouvrirait `item`.
+    pub fn proteger_comme(&self, protegee: &Item, item: &Item) -> Option<Item> {
+        let cle = self.cle_pour(protegee)?;
+        if let Some(charge) = &protegee.encrypted {
+            chiffrement::dechiffrer_texte(&cle, charge).ok()?;
+        }
+        Some(Item {
+            encrypted: Some(encoder_blocs(&cle, &item.blocks).ok()?),
+            blocks: Vec::new(),
+            lock: protegee.lock.clone(),
+            lock_owner_id: protegee.lock_owner_id.clone(),
             ..item.clone()
         })
     }

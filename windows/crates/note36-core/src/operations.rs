@@ -327,6 +327,7 @@ impl<'a> Operations<'a> {
                 id: parent.to_owned(),
             });
         }
+        self.trousseau.fermer_perimes(base);
         match &dossier.lock_owner_id {
             Some(porteur) if !self.trousseau.est_ouvert(porteur) => Err(ErreurOperation::DossierVerrouille),
             porteur => Ok(porteur.clone()),
@@ -731,6 +732,7 @@ impl<'a> Operations<'a> {
     pub fn ecrire_blocs(&self, id: &str, blocs: Vec<Block>) -> Result<(), ErreurOperation> {
         verifier_bornes(&blocs)?;
         self.magasin.modifier(|base| {
+            self.trousseau.fermer_perimes(base);
             let item = trouver(base, id)?;
             if !item.est_note() {
                 return Err(ErreurOperation::PasUneNote { id: id.to_owned() });
@@ -758,13 +760,18 @@ impl<'a> Operations<'a> {
     /// d'images dont plus aucun élément restant ni aucune entrée de la corbeille ne se sert sont
     /// effacés ; chaque élément retiré laisse un avis de suppression `expiration` (FR-074). Rend
     /// les ids retirés.
+    ///
+    /// Rien d'échu : rien n'est écrit. Appelée toutes les minutes, elle remplacerait sinon la
+    /// copie de secours par l'état courant, et l'état d'avant la dernière écriture ne serait
+    /// plus jamais là pour servir.
     pub fn purger_expirees(&self, maintenant: i64) -> Result<Vec<String>, ErreurOperation> {
+        let echu = |i: &Item| i.expires_at.is_some_and(|e| e <= maintenant);
+        if !self.magasin.lire()?.iter().any(echu) {
+            return Ok(Vec::new());
+        }
         let (retires, images_orphelines) = self.magasin.modifier(|base| {
             let mut ids: HashSet<String> = HashSet::new();
-            for item in base
-                .iter()
-                .filter(|i| i.expires_at.is_some_and(|e| e <= maintenant))
-            {
+            for item in base.iter().filter(|i| echu(i)) {
                 ids.insert(item.id.clone());
                 if item.est_dossier() {
                     ids.extend(descendants_dans(base, &item.id).into_iter().map(|d| d.id.clone()));
@@ -797,6 +804,7 @@ impl<'a> Operations<'a> {
         })?;
         if !retires.is_empty() {
             self.trousseau.oublier(&retires);
+            crate::traces::oublier_supprimes(self.magasin, &retires.iter().cloned().collect());
             // Une image encore citée par une entrée de la corbeille reste (FR-013).
             let corbeille = self.magasin.lire_fichier::<Corbeille>()?.valeur;
             let gardees = images_de_la_corbeille(&corbeille);

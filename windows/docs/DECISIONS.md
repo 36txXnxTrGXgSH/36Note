@@ -747,3 +747,78 @@ note écrite par le PC (son essai `ImagesCellulesTest`).
   public ; il vaut aussi pour ce dossier.
 - Usage personnel et gratuit des versions publiées permis ; modifier, redistribuer ou vendre demande
   l'accord écrit de l'auteur. Les composants tiers gardent leurs licences (`NOTICE.md`).
+
+## D-066 (2026-12-31) — notes et dossiers créés des deux côtés avec le même nom
+Demande de l'utilisateur (FR-150). Complète la décision par élément : deux identifiants différents
+peuvent être la même note.
+
+- **Ce qui est « en double »** : même nom (sans casse ni espaces autour), même dossier, et aucun des
+  deux n'a jamais été vu de l'autre côté. Un nom vide ou donné d'office (« Sans titre », « Nouvelle
+  note ») ne rapproche que deux notes identiques et non vides. Une note temporaire n'est jamais prise
+  pour une note qui reste ; un dossier protégé n'est réuni à rien.
+- **L'identifiant du téléphone gagne**, toujours : le téléphone n'a pas de corbeille, et n'a donc
+  jamais rien à supprimer pour réunir deux notes. L'analyse travaille sur une vue des notes du PC où
+  l'identifiant est déjà changé ; tout le reste (conflits, registre, dossiers protégés) est inchangé.
+  Le changement réel n'est écrit qu'à l'application (`Operations::reunir`).
+- **Sans question** : dossiers du même nom, notes identiques. **Avec question** : tout le reste, comme
+  un conflit « créée des deux côtés ». La synchronisation en arrière-plan laisse la question en
+  attente et ne copie pas.
+- **Rien n'est perdu** : la version écartée par un choix, quel que soit le conflit, va dans la
+  corbeille du PC avec ses images. Écartée au profit d'une version protégée, elle y va chiffrée comme
+  elle : si le dossier est fermé, le choix demande d'abord le mot de passe. Une copie en clair plus
+  ancienne est chiffrée à la première ouverture du dossier (`traces::proteger_corbeille`).
+- **Fusion** : un passage écrit différemment ne la bloque plus. D'office, les deux versions sont
+  gardées l'une sous l'autre (une seule si seule la mise en forme ou la casse du nom diffère) ;
+  l'utilisateur peut n'en garder qu'une, passage par passage. Trop longue pour une note, elle est
+  refusée avant d'écrire où que ce soit.
+- **Une réunion n'est pas une suppression** : pour le dossier partagé et les autres PC, l'ancien
+  identifiant disparaît et un élément du même nom arrive à la même place. Il ne compte pas dans le
+  seuil de D-032 (`Analyse::remplaces`).
+- **Notes déjà copiées en double** par une ancienne version : la synchronisation ne peut plus les
+  reconnaître, elles existent des deux côtés. Elles se trient sur le PC, puis le résultat part comme
+  n'importe quel changement.
+- **Limite** : deux notes sans rapport qui portent le même nom dans le même dossier posent la
+  question une fois ; « Garder les deux » renomme celle du PC « (PC) », ou « (PC 2) » si ce nom est
+  pris, et la question ne revient pas. Un dossier renommé des deux côtés n'a que son nom à choisir :
+  « Garder les deux » n'y est pas proposé.
+
+## D-067 (2026-12-31) — photo dont le fichier manque d'un seul côté
+Une note égale des deux côtés passe pour synchronisée, même si le fichier d'une de ses photos manque
+d'un côté (envoi coupé, sauvegarde réimportée ensuite). La photo n'arrivait que le jour où la note
+changeait.
+
+- `/api/sync/etat` ajoute `imagesAbsentes` : identifiants des images citées sans fichier. Champ
+  facultatif, le numéro de l'API ne change pas : un PC plus ancien l'ignore, un téléphone plus ancien
+  ne l'envoie pas (le PC ne l'interroge alors que pour les notes d'une synchronisation coupée).
+- Le PC renvoie la note telle quelle avec ces images, et redemande celles qui lui manquent
+  (`recuperer_images`), dossier partagé compris. Une image introuvable des deux côtés ne bloque rien.
+- Écarté : redemander seulement ce qui manque au PC. Le téléphone serait resté sans ses photos.
+
+## D-068 (2026-12-31) — un défaut d'une note n'arrête plus toute la synchronisation
+Des milliers de synchronisations au hasard (coupures, services cloud qui renomment ou livrent dans le
+désordre, mots de passe changés en même temps) ont montré des arrêts sans fin et quelques pertes.
+
+- **Une note en cause attend seule** : illisible avec le mot de passe de son dossier, ou choix refusé.
+  Le reste passe, et le message dit quoi faire. Avant, une seule arrêtait toutes les notes du PC.
+- **Une version que plus rien n'ouvre n'est ni gardée ni écartée** : le choix est refusé tant que son
+  mot de passe n'a pas été retiré partout.
+- **Un manifeste renommé reste en place** tant que ce qu'il décrit n'est pas livré. Écarté : l'ignorer,
+  car les notes arrivées ensuite ne seraient expliquées par rien.
+- **Version en clair écartée, mot de passe pas encore sur ce PC** : elle attend en clair dans la
+  corbeille du PC jusqu'à la première ouverture du dossier. Écarté : refuser le choix, puisqu'il n'y a
+  encore rien à ouvrir.
+- **Une note ne part pas vers un dossier dont le mot de passe vient de changer** : elle attend la
+  synchronisation suivante. Écarté : l'envoyer et réparer après, car plus rien ne l'ouvrirait.
+- **Une nouvelle note attend son dossier**, un jour au plus, quand le service cloud la livre avant lui.
+  Écarté : la mettre à la racine tout de suite, ce rangement partait alors chez tous les autres.
+- **Limite** : mot de passe mis sur deux PC à la fois et note changée des deux côtés. Le retirer partout
+  peut ne pas suffire ; sortir les notes et les sous-dossiers suffit, le message le dit.
+- **Une note n'arrive pas dans un dossier supprimé ici pendant la réception** : elle reste où elle est,
+  la synchronisation suivante décide. Écarté : l'y ranger, personne ne la verrait.
+- **Ce qui vient d'arriver est un accord avant l'envoi** : une synchronisation coupée ensuite se
+  poursuit comme une synchronisation finie. Écarté : attendre la fin, car un mot de passe retiré sur
+  le téléphone entre les deux revenait.
+- **Un sous-dossier sorti d'un dossier protégé qui attend ne dépend plus de lui** : sa question se
+  pose. Cachée avec le dossier, elle le retenait pour toujours.
+- **Limite connue, sans perte de texte** : un dossier renommé et protégé sur deux PC à la fois, par un
+  service cloud, peut reprendre son ancien nom.

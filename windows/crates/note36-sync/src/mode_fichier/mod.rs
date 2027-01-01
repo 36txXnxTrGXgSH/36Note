@@ -450,11 +450,15 @@ impl DossierSync {
     /// conflit d'un service cloud (`<id> (1).36e`, `<id>-NOM-PC.36e`…) — avec leur date et leur
     /// taille (cache de la synchro, FR-080). Triés par nom.
     pub fn fichiers_elements(&self) -> Resultat<Vec<FichierElement>> {
-        let dossier = self.racine.join(DOSSIER_ELEMENTS);
-        let entrees = match fs::read_dir(&dossier) {
+        Self::fichiers_chiffres(&self.racine.join(DOSSIER_ELEMENTS))
+    }
+
+    /// Fichiers `.36e` de `dossier` (pas de ses sous-dossiers), triés par nom.
+    fn fichiers_chiffres(dossier: &Path) -> Resultat<Vec<FichierElement>> {
+        let entrees = match fs::read_dir(dossier) {
             Ok(entrees) => entrees,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(e) => return Err(io("lister", &dossier)(e)),
+            Err(e) => return Err(io("lister", dossier)(e)),
         };
         let suffixe = format!(".{EXTENSION_CHIFFRE}");
         let mut fichiers = Vec::new();
@@ -516,6 +520,22 @@ impl DossierSync {
     /// `manifeste.36e` ; `None` s'il n'existe pas encore.
     pub fn lire_manifeste(&self) -> Resultat<Option<ManifesteDossier>> {
         self.lire_json(&self.racine.join(FICHIER_MANIFESTE))
+    }
+
+    /// Manifestes qu'un service cloud a renommés (`manifeste (1).36e`, `manifeste-PC.36e`…) quand
+    /// deux appareils l'ont écrit chacun de son côté. Les illisibles sont omis.
+    pub fn manifestes_renommes(&self) -> Resultat<Vec<(FichierElement, ManifesteDossier)>> {
+        let principal = FICHIER_MANIFESTE.trim_end_matches(".36e");
+        let mut manifestes = Vec::new();
+        for fichier in Self::fichiers_chiffres(&self.racine)? {
+            if fichier.nom != principal
+                && fichier.nom.starts_with(principal)
+                && let Ok(Some(manifeste)) = self.lire_json(&fichier.chemin)
+            {
+                manifestes.push((fichier, manifeste));
+            }
+        }
+        Ok(manifestes)
     }
 
     // ---------------------------------------------------------------- images

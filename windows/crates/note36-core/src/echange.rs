@@ -7,8 +7,8 @@
 //! - Rien n'est jamais déchiffré : une note protégée part avec son contenu chiffré, ses images
 //!   avec leur fichier `.img` **chiffré** (la clé de chaque image vit dans son bloc). Une
 //!   sauvegarde d'un coffre reste illisible sans le mot de passe, images comprises.
-//! - À l'import, tous les identifiants d'éléments sont renumérotés ; ceux des images ne le sont
-//!   pas (UUID tirés au hasard, et les renuméroter obligerait à réécrire des blocs chiffrés).
+//! - Les identifiants des images ne changent jamais (UUID tirés au hasard, et les renuméroter
+//!   obligerait à réécrire des blocs chiffrés) ; ceux des éléments sont tranchés par la fusion.
 //! - La fusion avec les notes existantes : [`fusion`] (FR-017).
 
 pub mod fusion;
@@ -26,8 +26,13 @@ use crate::images;
 use crate::magasin::maintenant_ms;
 use crate::modele::{Item, Note36Document, nouvel_id};
 
-/// Plafond absolu de lecture d'un fichier importé (`HARD_LIMIT_BYTES`).
+/// Plafond de lecture d'un texte importé (`.md`, `.txt`…).
 pub const OCTETS_MAX_IMPORT: usize = 16 * 1024 * 1024;
+
+/// Plafond d'une sauvegarde `.36note`, le même sur le téléphone : elle porte les images, un tiers
+/// plus lourdes qu'à l'origine (chiffrées, en base64). [`exporter`] refuse d'en écrire une plus
+/// grosse : elle ne pourrait pas être relue.
+pub const OCTETS_MAX_SAUVEGARDE: usize = 128 * 1024 * 1024;
 
 /// Octets examinés pour reconnaître un fichier binaire (`readText`).
 pub const SONDE_BINAIRE: usize = 4096;
@@ -48,6 +53,16 @@ pub enum ErreurEchange {
     /// Plus gros que [`OCTETS_MAX_IMPORT`] : refusé plutôt que tronqué.
     #[error("le fichier est trop gros (plus de {OCTETS_MAX_IMPORT} octets)")]
     TropGros,
+
+    /// Sauvegarde reçue plus grosse que [`OCTETS_MAX_SAUVEGARDE`].
+    #[error("la sauvegarde est trop grosse (plus de 128 Mio)")]
+    SauvegardeTropGrosse,
+
+    /// Sauvegarde à écrire qui dépasserait [`OCTETS_MAX_SAUVEGARDE`] : rien n'est écrit.
+    #[error(
+        "la sauvegarde serait trop grosse pour être relue (plus de 128 Mio, images comprises) : exportez moins de notes à la fois"
+    )]
+    ExportTropGros,
 
     /// Octet nul dans les premiers Kio : un fichier binaire, pas une note.
     #[error("ce fichier n'est pas une note")]
@@ -173,9 +188,23 @@ pub fn document_36note(
 }
 
 /// Export `.36note` de ces éléments (souvent un [`sous_arbre`]) : `exportedAt` = maintenant,
-/// `images` = fichiers `.img` chiffrés de leurs `imageIds`, lus dans `dossier_donnees`.
+/// `images` = fichiers `.img` chiffrés de leurs `imageIds`, lus dans `dossier_donnees`. Une
+/// sauvegarde qu'on ne saurait pas relire est refusée ([`ErreurEchange::ExportTropGros`]).
 pub fn exporter(dossier_donnees: &Path, items: &[Item]) -> Result<String, ErreurEchange> {
-    document_36note(items, &images_pour(dossier_donnees, items), maintenant_ms())
+    exporter_au_plus(dossier_donnees, items, OCTETS_MAX_SAUVEGARDE)
+}
+
+fn exporter_au_plus(dossier_donnees: &Path, items: &[Item], max: usize) -> Result<String, ErreurEchange> {
+    let images = images_pour(dossier_donnees, items);
+    // Les images seules dépassent déjà : inutile de mettre en page des centaines de Mio.
+    if images.values().map(String::len).sum::<usize>() > max {
+        return Err(ErreurEchange::ExportTropGros);
+    }
+    let texte = document_36note(items, &images, maintenant_ms())?;
+    if texte.len() > max {
+        return Err(ErreurEchange::ExportTropGros);
+    }
+    Ok(texte)
 }
 
 // ---------------------------------------------------------------- lecture d'un fichier reçu
@@ -185,11 +214,15 @@ pub fn exporter(dossier_donnees: &Path, items: &[Item]) -> Result<String, Erreur
 /// premiers octets. Rendu en texte (UTF-8, séquences invalides remplacées comme `String(bytes,
 /// UTF_8)` ; marque d'ordre d'octets retirée).
 pub fn texte_importe(octets: &[u8]) -> Result<String, ErreurEchange> {
-    if octets.is_empty() {
-        return Err(ErreurEchange::Vide);
-    }
     if octets.len() > OCTETS_MAX_IMPORT {
         return Err(ErreurEchange::TropGros);
+    }
+    en_texte(octets)
+}
+
+fn en_texte(octets: &[u8]) -> Result<String, ErreurEchange> {
+    if octets.is_empty() {
+        return Err(ErreurEchange::Vide);
     }
     if octets[..octets.len().min(SONDE_BINAIRE)].contains(&0) {
         return Err(ErreurEchange::PasUneNote);
@@ -198,9 +231,33 @@ pub fn texte_importe(octets: &[u8]) -> Result<String, ErreurEchange> {
     Ok(String::from_utf8_lossy(octets).into_owned())
 }
 
-/// Lit un fichier reçu avec les contrôles de [`texte_importe`], sans jamais lire plus que
-/// [`OCTETS_MAX_IMPORT`] + 1 octets (un fichier énorme est refusé sans être chargé).
+/// Une sauvegarde de 36Note : à son extension, sinon à ses premiers octets. Android ajoute « .json »
+/// au nom d'une sauvegarde enregistrée dans un dossier, un navigateur « .txt » ou « (1) ».
+pub fn est_sauvegarde(chemin: &Path) -> bool {
+    if chemin
+        .extension()
+        .is_some_and(|e| e.to_string_lossy().eq_ignore_ascii_case(EXTENSION))
+    {
+        return true;
+    }
+    let mut debut = Vec::new();
+    let lu = File::open(chemin).and_then(|f| f.take(64).read_to_end(&mut debut));
+    let debut: String = String::from_utf8_lossy(&debut)
+        .trim_start_matches('\u{feff}')
+        .split_whitespace()
+        .collect();
+    lu.is_ok() && debut.starts_with(r#"{"app":"36Note""#)
+}
+
+/// Lit un fichier reçu avec les contrôles de [`texte_importe`], sans jamais lire plus que son
+/// plafond + 1 octets (un fichier énorme est refusé sans être chargé) : [`OCTETS_MAX_SAUVEGARDE`]
+/// pour une sauvegarde ([`est_sauvegarde`]), [`OCTETS_MAX_IMPORT`] pour le reste.
 pub fn lire_fichier(chemin: &Path) -> Result<String, ErreurEchange> {
+    let (max, trop_gros) = if est_sauvegarde(chemin) {
+        (OCTETS_MAX_SAUVEGARDE, ErreurEchange::SauvegardeTropGrosse)
+    } else {
+        (OCTETS_MAX_IMPORT, ErreurEchange::TropGros)
+    };
     let erreur = |source| ErreurEchange::Lecture {
         chemin: chemin.display().to_string(),
         source,
@@ -208,10 +265,13 @@ pub fn lire_fichier(chemin: &Path) -> Result<String, ErreurEchange> {
     let fichier = File::open(chemin).map_err(erreur)?;
     let mut octets = Vec::new();
     fichier
-        .take(OCTETS_MAX_IMPORT as u64 + 1)
+        .take(max as u64 + 1)
         .read_to_end(&mut octets)
         .map_err(erreur)?;
-    texte_importe(&octets)
+    if octets.len() > max {
+        return Err(trop_gros);
+    }
+    en_texte(&octets)
 }
 
 // ---------------------------------------------------------------- import

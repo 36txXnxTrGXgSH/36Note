@@ -57,6 +57,10 @@ pub enum ErreurPont {
     /// Connexion impossible, délai dépassé, liaison coupée.
     #[error("téléphone injoignable : {0}")]
     Injoignable(String),
+    /// La demande (`POST`) est partie en entier et sa réponse n'est pas arrivée, ou est illisible :
+    /// le téléphone l'a peut-être exécutée.
+    #[error("le téléphone n'a pas répondu ({0}) : la demande a peut-être été exécutée")]
+    ReponsePerdue(String),
     /// Pas encore appairé.
     #[error("téléphone non appairé : saisissez le code affiché sur le téléphone")]
     NonAppaire,
@@ -203,6 +207,9 @@ pub struct EtatSync {
     pub elements: Vec<ElementManifeste>,
     #[serde(default)]
     pub suppressions: Vec<AvisTelephone>,
+    /// Images citées par une note et dont le fichier manque ; pas dit avant la 1.28.
+    #[serde(default)]
+    pub images_absentes: Option<Vec<String>>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -276,6 +283,9 @@ pub struct ClientPont {
     adresse: AdressePont,
     jeton: Option<Zeroizing<String>>,
     delai: Duration,
+    /// Tests : répond à la place du réseau (des milliers de synchronisations, sans connexion).
+    #[cfg(test)]
+    direct: Option<faux_pont::Direct>,
 }
 
 impl std::fmt::Debug for ClientPont {
@@ -293,6 +303,8 @@ impl ClientPont {
             adresse,
             jeton: None,
             delai: DELAI,
+            #[cfg(test)]
+            direct: None,
         }
     }
 
@@ -307,6 +319,12 @@ impl ClientPont {
     #[cfg(test)]
     pub(crate) fn avec_delai(mut self, delai: Duration) -> Self {
         self.delai = delai;
+        self
+    }
+
+    #[cfg(test)]
+    pub(crate) fn avec_direct(mut self, direct: faux_pont::Direct) -> Self {
+        self.direct = Some(direct);
         self
     }
 
@@ -340,18 +358,27 @@ impl ClientPont {
         self.json("GET", "/api/sync/etat", None::<&Value>, true)
     }
 
-    /// `POST /api/sync/lire`, par paquets de [`LECTURE_MAX`].
+    /// `POST /api/sync/lire`, par paquets de [`LECTURE_MAX`]. Le téléphone ne borne pas sa réponse :
+    /// un paquet qui dépasse [`REPONSE_MAX`], ou sa propre mémoire (500), est redemandé en deux
+    /// moitiés.
     pub fn lire_sync(&self, ids: &[String]) -> Result<LectureSync, ErreurPont> {
         let mut lecture = LectureSync::default();
-        for paquet in ids.chunks(LECTURE_MAX) {
-            let partie: LectureSync = self.json(
-                "POST",
-                "/api/sync/lire",
-                Some(&serde_json::json!({ "ids": paquet })),
-                true,
-            )?;
-            lecture.elements.extend(partie.elements);
-            lecture.absents.extend(partie.absents);
+        let mut paquets: Vec<&[String]> = ids.chunks(LECTURE_MAX).rev().collect();
+        while let Some(paquet) = paquets.pop() {
+            let demande = serde_json::json!({ "ids": paquet });
+            match self.json::<LectureSync, _>("POST", "/api/sync/lire", Some(&demande), true) {
+                Ok(partie) => {
+                    lecture.elements.extend(partie.elements);
+                    lecture.absents.extend(partie.absents);
+                }
+                Err(ErreurPont::ReponseTropGrande | ErreurPont::Statut { statut: 500, .. })
+                    if paquet.len() > 1 =>
+                {
+                    let (debut, fin) = paquet.split_at(paquet.len() / 2);
+                    paquets.extend([fin, debut]);
+                }
+                Err(e) => return Err(e),
+            }
         }
         Ok(lecture)
     }
@@ -383,7 +410,10 @@ impl ClientPont {
 
     /// `POST` JSON vers une adresse du pont (`/api/creer`, `/api/renommer`…).
     pub fn envoyer_json(&self, chemin: &str, corps: &Value) -> Result<Value, ErreurPont> {
-        self.json("POST", chemin, Some(corps), true)
+        self.json("POST", chemin, Some(corps), true).map_err(|e| match e {
+            ErreurPont::ReponseIllisible => ErreurPont::ReponsePerdue(e.to_string()),
+            autre => autre,
+        })
     }
 
     fn json<T: DeserializeOwned, C: Serialize + ?Sized>(
@@ -416,6 +446,19 @@ impl ClientPont {
         } else {
             None
         };
+        #[cfg(test)]
+        if let Some(direct) = &self.direct {
+            let requete = faux_pont::RequeteRecue {
+                methode: methode.to_owned(),
+                chemin: chemin.to_owned(),
+                en_tetes: (jeton.iter())
+                    .map(|j| ("X-36-Jeton".to_owned(), j.to_string()))
+                    .collect(),
+                corps: corps.unwrap_or_default().to_vec(),
+            };
+            let reponse = direct(&requete)?;
+            return corps_accepte(methode, chemin, &mut reponse.0.as_slice());
+        }
         let injoignable = |e: io::Error| ErreurPont::Injoignable(e.to_string());
         let mut flux = TcpStream::connect_timeout(&self.adresse.socket(), self.delai).map_err(injoignable)?;
         flux.set_read_timeout(Some(self.delai)).map_err(injoignable)?;
@@ -442,13 +485,22 @@ impl ClientPont {
             flux.write_all(corps).map_err(injoignable)?;
         }
         flux.flush().map_err(injoignable)?;
+        corps_accepte(methode, chemin, &mut flux)
+    }
+}
 
-        let (statut, corps) = lire_reponse(&mut flux)?;
-        if (200..300).contains(&statut) {
-            Ok(corps)
-        } else {
-            Err(ErreurPont::depuis_statut(statut, &corps))
-        }
+/// Corps d'une réponse 2xx ; toute autre est une erreur.
+fn corps_accepte(methode: &str, chemin: &str, flux: &mut impl Read) -> Result<Vec<u8>, ErreurPont> {
+    // Une lecture et un appairage n'ont rien changé aux notes, même demandés par `POST`.
+    let sans_effet = methode != "POST" || matches!(chemin, "/api/sync/lire" | "/api/appairer");
+    let (statut, corps) = lire_reponse(flux).map_err(|e| match sans_effet {
+        false => ErreurPont::ReponsePerdue(e.to_string()),
+        true => e,
+    })?;
+    if (200..300).contains(&statut) {
+        Ok(corps)
+    } else {
+        Err(ErreurPont::depuis_statut(statut, &corps))
     }
 }
 
@@ -466,6 +518,12 @@ fn lire_reponse(flux: &mut impl Read) -> Result<(u16, Vec<u8>), ErreurPont> {
             return Err(ErreurPont::ReponseIllisible);
         }
         let n = flux.read(&mut morceau).map_err(injoignable)?;
+        if n == 0 && tampon.is_empty() {
+            // Le câble (`adb`) accepte la connexion même quand rien n'écoute sur le téléphone.
+            return Err(ErreurPont::Injoignable(
+                "« Serveur 36Note » est-il ouvert sur le téléphone ?".into(),
+            ));
+        }
         if n == 0 {
             return Err(ErreurPont::ReponseIllisible);
         }

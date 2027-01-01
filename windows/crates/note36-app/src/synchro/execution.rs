@@ -7,8 +7,11 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
 use std::thread;
 
+use note36_core::donnees_pc::MetaPc;
+use note36_core::doublons::{self, ChoixDouble, Paire};
 use note36_core::magasin::{Magasin, maintenant_ms};
 use note36_core::modele::Item;
+use note36_core::operations::Operations;
 use note36_core::trousseau::Trousseau;
 use note36_sync::decision::Action;
 use note36_sync::mode_fichier::DossierSync;
@@ -63,6 +66,41 @@ pub struct Analysee {
     pub accords: BTreeMap<String, i64>,
     pub bases: BTreeMap<String, Item>,
     pub analyse_le: i64,
+    /// Notes déjà en double sur ce PC, que la synchronisation ne peut plus distinguer.
+    pub doubles: usize,
+}
+
+/// Notes déjà en double sur ce PC (copiées de part et d'autre par une ancienne synchronisation).
+pub fn doubles(magasin: &Magasin) -> Result<Vec<Paire>, ErreurSynchro> {
+    let meta = magasin.lire_fichier::<MetaPc>()?.valeur;
+    Ok(doublons::deja_en_double(&magasin.lire()?, &meta))
+}
+
+/// Applique les choix faits sur les notes en double de ce PC. Une note changée entre-temps est
+/// laissée : la question revient.
+pub fn trancher_doubles(
+    magasin: &Magasin,
+    trousseau: &Trousseau,
+    paires: &[Paire],
+    choix: &[(String, Choix)],
+) -> Result<(), ErreurSynchro> {
+    let operations = Operations::new(magasin, trousseau);
+    for (id, choix) in choix {
+        let Some(paire) = paires.iter().find(|p| &p.premiere == id) else {
+            continue;
+        };
+        let choix = match choix {
+            Choix::GarderDistant => ChoixDouble::GarderPremiere,
+            Choix::GarderPc => ChoixDouble::GarderSeconde,
+            Choix::GarderLesDeux => ChoixDouble::GarderLesDeux,
+            Choix::Fusion { titre, blocs } => ChoixDouble::Fusion {
+                titre: titre.clone(),
+                blocs: blocs.clone(),
+            },
+        };
+        operations.trancher_double(paire, &choix)?;
+    }
+    Ok(())
 }
 
 /// Analyse et lecture des accords et bases des conflits.
@@ -86,8 +124,16 @@ pub fn analyser(
             }
         }
     }
+    // Supprimés du PC : leur titre n'est plus que là (liste à confirmer).
+    let supprimes = (analyse.plan.decisions.iter())
+        .filter(|(_, d)| d.action == Action::SupprimerDistant)
+        .map(|(id, _)| id.clone())
+        .collect();
+    bases.extend(registre::lire_bases(magasin, source, &supprimes)?);
     Ok(Analysee {
-        local: magasin.lire()?.as_ref().clone(),
+        // Avant `analyse`, qui part avec le résultat.
+        local: analyse.vue_locale(magasin.lire()?.as_ref().clone()),
+        doubles: doubles(magasin)?.len(),
         analyse,
         accords,
         bases,
@@ -130,6 +176,11 @@ pub fn appliquer(
             .as_ref()
             .map_or(0, |s| s.locales.len() + s.distantes.len()),
         refuses: rapport.refuses.clone().into_iter().collect(),
+        reunis: if rapport.registre_mis_a_jour {
+            analyse.reunis_d_office()
+        } else {
+            0
+        },
         ..Resume::default()
     };
     // Un conflit modifié sur ce PC pendant la revue ressort de l'application ET de sa
@@ -143,7 +194,7 @@ pub fn appliquer(
             _ => {}
         }
     }
-    for (id, choix) in choix {
+    for (id, choix) in dans_l_ordre(analyse, &magasin.lire()?, choix) {
         let rapport = synchro::resoudre_conflit(
             magasin,
             trousseau,
@@ -161,11 +212,44 @@ pub fn appliquer(
         resume.copiees_vers_pc += rapport.compteurs.vers_pc;
         resume.copiees_vers_distant += rapport.compteurs.vers_source;
         resume.supprimees += rapport.compteurs.supprimees;
+        resume.mises_de_cote += rapport.mises_de_cote;
         resume.refuses.extend(rapport.refuses);
         modifies.extend(rapport.modifies_depuis_analyse);
     }
     resume.modifies_depuis_analyse = modifies.len();
+    resume.doubles = doubles(magasin)?.len();
     Ok(resume)
+}
+
+/// Les choix dans l'ordre où ils peuvent aboutir : un dossier gardé avant ce qu'il contient, un
+/// dossier supprimé après.
+fn dans_l_ordre<'a>(
+    analyse: &Analyse,
+    local: &[Item],
+    choix: &'a [(String, Choix)],
+) -> Vec<&'a (String, Choix)> {
+    let ici: BTreeMap<&str, &Item> = local.iter().map(|i| (i.id.as_str(), i)).collect();
+    let profondeur = |id: &str| {
+        let parent = |id: &str| {
+            let item = ici.get(id).copied().or_else(|| analyse.distants.get(id));
+            item.and_then(|i| i.parent_id.as_deref())
+        };
+        // Borné : une arborescence en boucle ne bloque pas.
+        std::iter::successors(parent(id), |p| parent(p))
+            .take(1_000)
+            .count() as i64
+    };
+    let mut ordre: Vec<&(String, Choix)> = choix.iter().collect();
+    ordre.sort_by_key(|(id, choix)| {
+        let suppression = match choix {
+            Choix::GarderPc => !ici.contains_key(id.as_str()),
+            Choix::GarderDistant => !analyse.distants.contains_key(id),
+            _ => false,
+        };
+        let profondeur = profondeur(id);
+        (suppression, if suppression { -profondeur } else { profondeur })
+    });
+    ordre
 }
 
 /// Un travail en cours sur un fil.

@@ -167,6 +167,23 @@ pub struct MemoireVueComplete {
     pub extra: ChampsInconnus,
 }
 
+impl MemoireVueComplete {
+    /// Un élément a changé d'identifiant ([`crate::doublons`]) : ce qui le désignait suit.
+    pub fn suivre(&mut self, nouveau: &dyn Fn(&mut String)) {
+        self.portefeuille.iter_mut().for_each(nouveau);
+        for carte in [&mut self.sections, &mut self.pages, &mut self.tris] {
+            *carte = std::mem::take(carte)
+                .into_iter()
+                .map(|(mut cle, mut valeur)| {
+                    nouveau(&mut cle);
+                    nouveau(&mut valeur);
+                    (cle, valeur)
+                })
+                .collect();
+        }
+    }
+}
+
 /// Tri des pages d'une section dans la vue complète (FR-056) ; les épinglées restent en tête.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum TriPages {
@@ -216,6 +233,9 @@ impl MemoireVueComplete {
     }
 }
 
+/// La plus longue durée de conservation proposée dans les réglages.
+pub const CORBEILLE_JOURS_MAX: u32 = 90;
+
 impl Default for Config {
     fn default() -> Self {
         Self {
@@ -242,4 +262,13 @@ impl FichierJson for Config {
     }
 
     const CHANGEMENT: Changement = Changement::Config;
+
+    /// La durée choisie pour la corbeille est inconnue : la plus longue, pour ne jamais effacer pour
+    /// de bon plus tôt que voulu. Les réglages l'affichent, et l'utilisateur peut la raccourcir.
+    fn si_illisible() -> Self {
+        Self {
+            corbeille_jours: CORBEILLE_JOURS_MAX,
+            ..Self::default()
+        }
+    }
 }

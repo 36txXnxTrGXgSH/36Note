@@ -41,7 +41,7 @@ use super::ecrivain::{Demande, Ecrivain};
 use super::enregistrement::{EnVol, etat_enregistrement};
 use super::modifications_ia::{EcranModificationsIa, LectureIa, ResumeLigne, Reveil};
 use super::parametres::EcranParametres;
-use super::protection::Deverrouillage;
+use super::protection::{Deverrouillage, porteur_de};
 use super::temporaires::EcranTemporaire;
 use crate::barre_etat::{DUREE_MESSAGE, EtatNote, HISTORIQUE_EFFACE, Infos, comptes};
 use crate::images::{Images, Proprietaire};
@@ -87,6 +87,9 @@ pub struct Contenu {
     pub modifie_le: i64,
     /// Note protégée et fermée : contenu non lu (déverrouillage : FR-043).
     pub verrouille: bool,
+    /// Porteur du verrou de la note, gardé quand elle disparaît de la base : son texte non écrit
+    /// reste recouvert tant que ce coffre est fermé.
+    pub porteur: Option<String>,
     /// Version d'où partent les modifications locales (ancêtre d'une fusion, FR-039) ;
     /// `None` si la note est verrouillée.
     pub origine: Option<VersionRapide>,
@@ -106,6 +109,11 @@ pub struct Contenu {
     pub presse: bool,
     /// Fermeture de l'onglet demandée : il se ferme dès que son texte est écrit.
     pub fermeture: bool,
+    /// Dernière écriture refusée : la note, protégée, n'existe plus et la recréer l'aurait écrite en
+    /// clair.
+    pub protection_perdue: bool,
+    /// Mise à la corbeille demandée, dès que le texte est écrit.
+    pub a_supprimer: bool,
     /// Mise à la corbeille demandée : plus aucune écriture, l'onglet se ferme à la réponse.
     pub supprimee: bool,
     /// Images collées ou déposées en préparation, à écrire (FR-136, `images_rapides`).
@@ -128,6 +136,7 @@ impl Contenu {
             redaction,
             modifie_le: item.updated_at,
             verrouille,
+            porteur: porteur_de(item).map(str::to_owned),
             origine,
             derniere_frappe: None,
             echec: None,
@@ -136,6 +145,8 @@ impl Contenu {
             en_vol: None,
             presse: false,
             fermeture: false,
+            protection_perdue: false,
+            a_supprimer: false,
             supprimee: false,
             images: InsertionImages::default(),
         }
@@ -468,15 +479,20 @@ impl SessionRapide {
     }
 
     /// Ferme l'onglet `index` : tout de suite si tout est écrit, sinon après l'écriture de son
-    /// texte en attente, envoyée aussitôt au fil d'écriture. La note reste, ses images quittent
+    /// texte et de ses images en attente, envoyée aussitôt au fil d'écriture. La note reste, ses images quittent
     /// le cache. Conflit en attente, ou écriture impossible : l'onglet reste ouvert, au premier
     /// plan (jamais de perte).
     pub fn fermer(&mut self, index: usize) {
         let Some(onglet) = self.onglets.tous_mut().get_mut(index) else {
             return;
         };
-        if !onglet.contenu.non_ecrit() {
+        if !onglet.contenu.occupe() {
             self.retirer_onglet(index);
+            return;
+        }
+        if !onglet.contenu.non_ecrit() {
+            // Une image seulement : posée, elle rend l'écriture de la note due aussitôt.
+            onglet.contenu.fermeture = true;
             return;
         }
         if onglet.contenu.conflit.is_some() {
@@ -565,6 +581,7 @@ impl SessionRapide {
     pub fn rouvrir_ferme(&mut self, magasin: &Magasin) {
         let Ok(base) = magasin.lire() else { return };
         while let Some(id) = self.fermes.pop() {
+            let id = magasin.identifiant_actuel(&id).unwrap_or(id);
             if base.iter().any(|i| i.id == id && i.est_note()) {
                 self.ouvrir_note(magasin, &id);
                 return;
@@ -572,9 +589,9 @@ impl SessionRapide {
         }
     }
 
-    /// Fichier > Supprimer la note (après confirmation) : le texte en attente est d'abord
-    /// envoyé à l'écriture, puis la note va à la corbeille (même file, donc dans cet ordre) ;
-    /// l'onglet se ferme à la réponse.
+    /// Fichier > Supprimer la note (après confirmation) : le texte en attente est d'abord écrit,
+    /// puis la note va à la corbeille avec lui ; l'onglet se ferme à la réponse. Texte impossible à
+    /// écrire (conflit, échec) : la note n'est pas supprimée, il serait perdu.
     pub fn supprimer_note(&mut self, index: usize) {
         let Some(onglet) = self.onglets.tous().get(index) else {
             return;
@@ -583,17 +600,62 @@ impl SessionRapide {
             return;
         }
         let id = onglet.id.clone();
-        if onglet.contenu.modifie() && onglet.contenu.conflit.is_none() {
-            self.envoyer_onglet(index, false);
+        if onglet.contenu.conflit.is_some() {
+            self.erreur = Some(
+                "Note non supprimée : elle a été modifiée ailleurs, choisissez d’abord la version à garder."
+                    .to_owned(),
+            );
+            self.onglets.activer(index);
+            return;
+        }
+        if onglet.contenu.non_ecrit() {
+            // Rappelée à la réponse (`appliquer_note`), quand tout est écrit.
+            let envoye = self.envoyer_onglet(index, false);
+            let contenu = &mut self.onglets.tous_mut()[index].contenu;
+            if envoye || contenu.en_vol.is_some() {
+                contenu.a_supprimer = true;
+            } else {
+                self.erreur = Some(super::enregistrement::NON_SUPPRIMEE.to_owned());
+            }
+            return;
         }
         self.onglets.tous_mut()[index].contenu.supprimee = true;
         self.ecrivain.envoyer(Demande::Supprimer { id });
+    }
+
+    /// Une note ou le dossier rapide réuni à son double par la synchronisation (D-066) : l'onglet
+    /// reste ouvert, sous le nouvel identifiant.
+    fn suivre_les_reunions(&mut self, magasin: &Magasin, base: &[Item]) {
+        let nouveau = |id: &str| {
+            (base.iter().all(|i| i.id != id))
+                .then(|| magasin.identifiant_actuel(id))
+                .flatten()
+        };
+        if let Some(id) = nouveau(&self.dossier) {
+            self.dossier = id;
+        }
+        for rang in 0..self.onglets.len() {
+            let Some(id) = nouveau(&self.onglets.tous()[rang].id) else {
+                continue;
+            };
+            // Son double est déjà ouvert : l'onglet se ferme comme celui d'une note disparue.
+            if self.onglets.tous().iter().all(|o| o.id != id) {
+                let onglet = &mut self.onglets.tous_mut()[rang];
+                self.images.liberer(proprietaire_images(&onglet.id));
+                onglet.id = id;
+            }
+        }
     }
 
     /// Relit le magasin : liste ▾, onglets des notes disparues fermés, notes changées ailleurs
     /// relues si elles n'ont pas été modifiées ici. À appeler quand `36note.json` a changé.
     pub fn rafraichir(&mut self, magasin: &Magasin) {
         let Ok(base) = magasin.lire() else { return };
+        // Mot de passe changé ailleurs : la clé gardée n'ouvre plus rien, la note se referme.
+        if !self.trousseau.fermer_perimes(&base).is_empty() {
+            self.noter_verrouillage(magasin);
+        }
+        self.suivre_les_reunions(magasin, &base);
         let mut liste: Vec<ResumeNote> = enfants_dans(&base, Some(&self.dossier))
             .into_iter()
             .filter(|i| i.est_note())
@@ -640,6 +702,10 @@ impl SessionRapide {
         for onglet in self.onglets.tous_mut() {
             if let Some(item) = trouver(&onglet.id) {
                 onglet.expire = item.expires_at;
+                onglet.contenu.porteur = porteur_de(item).map(str::to_owned);
+                // Sans attendre l'affichage : un onglet en arrière-plan dont la note vient d'être
+                // protégée est remplacé plus bas, son historique en clair ne doit pas rester.
+                onglet.contenu.redaction.signaler_note_protegee(onglet.protege);
             }
         }
         for onglet in self.onglets.tous_mut() {
@@ -721,7 +787,7 @@ impl SessionRapide {
         if self
             .onglets
             .actif()
-            .is_some_and(|o| o.contenu.verrouille || (o.protege && self.recouverte(magasin, &o.id)))
+            .is_some_and(|o| o.contenu.verrouille || (o.protege && self.recouverte(magasin, o)))
         {
             // Cadenas, porteur du verrou et mot de passe (FR-043).
             self.afficher_deverrouillage(ui, magasin, theme);

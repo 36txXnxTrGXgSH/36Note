@@ -80,6 +80,15 @@ impl VueComplete {
         }
         Ok(())
     }
+
+    /// `id` est rangé dans un coffre (il n'a pas de mot de passe à lui) et `parent` n'est dans
+    /// aucun : déplacé là, il ne serait plus protégé.
+    pub(super) fn perd_sa_protection(&self, id: &str, parent: Option<&str>) -> bool {
+        deverrouillage::porteur_dans(&self.items, id).is_some_and(|p| p.id != id)
+            && parent
+                .and_then(|p| deverrouillage::porteur_dans(&self.items, p))
+                .is_none()
+    }
 }
 
 /// Entrées Protéger / Changer / Retirer d'un menu contextuel (portefeuille, section, page).

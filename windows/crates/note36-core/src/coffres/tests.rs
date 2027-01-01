@@ -164,6 +164,31 @@ fn cle_perimee_comptee_comme_coffre_ferme() {
     ));
 }
 
+/// Contenu chiffré à l'instant avec une clé que le verrou n'accepte plus : aucun mot de passe ne
+/// l'ouvrirait. Coffre fermé (ou contenu fait avec une clé inconnue) : admis, faute de pouvoir
+/// le vérifier.
+#[test]
+fn contenu_chiffre_avec_une_cle_perimee_refuse() {
+    let (_, ancienne_cle) = verrou("YW5jaWVu");
+    let (nouveau, nouvelle_cle) = verrou("bm91dmVhdQ==");
+    let releve = Releve::de(&[coffre("C", None, &nouveau)]);
+    let trousseau = Trousseau::nouveau();
+    trousseau.ouvrir("C", ancienne_cle.clone());
+
+    let mut items = vec![
+        coffre("C", None, &nouveau),
+        note_chiffree("n", Some("C"), "secret", "C", &ancienne_cle),
+    ];
+    let refus = faire_respecter(&releve, &mut items, ["n"], &trousseau);
+    assert!(
+        matches!(&refus, Err(ErreurCoffre::CoffreFerme { porteur, .. }) if porteur == "C"),
+        "{refus:?}"
+    );
+    // La synchronisation, elle, apporte du contenu fait avec la nouvelle clé.
+    items[1] = note_chiffree("n", Some("C"), "secret", "C", &nouvelle_cle);
+    assert!(faire_respecter(&releve, &mut items, ["n"], &trousseau).is_ok());
+}
+
 /// Un dossier n'a pas de contenu : son renvoi se corrige même coffre fermé.
 #[test]
 fn dossier_rattache_sans_cle() {

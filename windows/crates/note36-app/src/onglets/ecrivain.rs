@@ -60,6 +60,9 @@ pub enum Demande {
         origine: VersionRapide,
         /// « Garder la mienne ».
         forcer: bool,
+        /// Note protégée à sa dernière lecture : disparue entre-temps, elle n'est pas recréée en
+        /// clair.
+        protege: bool,
     },
     /// Ranger les onglets ouverts et l'actif dans `config.json` (FR-031).
     Onglets { ids: Vec<String>, actif: Option<String> },
@@ -107,7 +110,7 @@ pub enum Demande {
     Image(DemandeImage),
     /// Panique provoquée (tests de FR-106).
     #[cfg(test)]
-    Paniquer { jeton: u64, id: String },
+    Paniquer { jeton: u64 },
 }
 
 /// Un réglage de `config.json` modifiable depuis les Paramètres (FR-045).
@@ -131,6 +134,9 @@ pub enum IssueNote {
         version: VersionRapide,
     },
     Erreur(ErreurOperation),
+    /// La note, protégée, avait disparu et le dossier des notes rapides ne l'est pas : la recréer
+    /// l'aurait écrite en clair. Rien n'est écrit.
+    ProtectionPerdue,
     /// Panique rattrapée pendant l'écriture (FR-106) : rien n'est réputé écrit.
     Panique,
 }
@@ -142,15 +148,13 @@ pub const RAISON_PANIQUE: &str = "erreur interne pendant l’écriture";
 fn reponse_de_panique(demande: &Demande) -> Reponse {
     let echec = || Err(RAISON_PANIQUE.to_owned());
     match demande {
-        Demande::Note { jeton, id, .. } => Reponse::Note {
+        Demande::Note { jeton, .. } => Reponse::Note {
             jeton: *jeton,
-            id: id.clone(),
             issue: IssueNote::Panique,
         },
         #[cfg(test)]
-        Demande::Paniquer { jeton, id } => Reponse::Note {
+        Demande::Paniquer { jeton } => Reponse::Note {
             jeton: *jeton,
-            id: id.clone(),
             issue: IssueNote::Panique,
         },
         Demande::Onglets { ids, actif } => Reponse::Onglets {
@@ -227,8 +231,6 @@ pub fn executer_sans_panique(magasin: &Magasin, trousseau: &Trousseau, demande: 
 pub enum Reponse {
     Note {
         jeton: u64,
-        /// Id de la note au moment de la demande.
-        id: String,
         issue: IssueNote,
     },
     Onglets {
@@ -306,6 +308,15 @@ pub enum Reponse {
     },
 }
 
+/// Le dossier des notes rapides est-il dans un coffre ? Ce qui y est créé est alors chiffré. Dans le
+/// doute (dossier ou notes illisibles) : non.
+fn dossier_rapide_protege(ops: &Operations<'_>, magasin: &Magasin) -> bool {
+    let (Ok(dossier), Ok(base)) = (ops.dossier_rapide(), magasin.lire()) else {
+        return false;
+    };
+    crate::coffres_ui::deverrouillage::porteur_dans(&base, &dossier).is_some()
+}
+
 /// Exécute une demande, sur le fil qui appelle (le fil d'écriture ; directement dans les tests).
 pub fn executer(magasin: &Magasin, trousseau: &Trousseau, demande: Demande) -> Reponse {
     let ops = Operations::new(magasin, trousseau);
@@ -316,16 +327,22 @@ pub fn executer(magasin: &Magasin, trousseau: &Trousseau, demande: Demande) -> R
             affiches,
             origine,
             forcer,
+            protege,
         } => {
             let issue = match ops.enregistrer_note_rapide(&id, affiches.clone(), &origine, forcer) {
                 Ok(e) => IssueNote::Enregistrement(e),
+                Err(ErreurOperation::Introuvable { .. })
+                    if protege && !dossier_rapide_protege(&ops, magasin) =>
+                {
+                    IssueNote::ProtectionPerdue
+                }
                 Err(ErreurOperation::Introuvable { .. }) => match ops.recreer_note_rapide(affiches) {
                     Ok((id, version)) => IssueNote::Recreee { id, version },
                     Err(e) => IssueNote::Erreur(e),
                 },
                 Err(e) => IssueNote::Erreur(e),
             };
-            Reponse::Note { jeton, id, issue }
+            Reponse::Note { jeton, issue }
         }
         Demande::Onglets { ids, actif } => {
             let issue = magasin

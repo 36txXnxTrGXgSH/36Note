@@ -390,6 +390,11 @@ pub fn modifier_cellule(
             cellules.resize(largeur, String::new());
         }
     }
+    // Lignes inégales (autre version, fichier retouché) : la cellule voulue peut manquer.
+    let cellules = &mut table.rows[ligne];
+    if cellules.len() <= colonne {
+        cellules.resize(colonne + 1, String::new());
+    }
     let cle = TableData::cle_cellule(ligne, colonne);
     let ancien = table.rows[ligne][colonne].clone();
     if let Some(portions) = table.cell_spans.get(&cle) {

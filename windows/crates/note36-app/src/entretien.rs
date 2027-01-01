@@ -1,6 +1,7 @@
 //! Entretien des données côté application (D-024) : purge de la corbeille selon
 //! `config.corbeilleJours`, purge des avis de suppression (plus de 180 jours, ou élément revenu ;
-//! FR-074) et nettoyage de `meta-pc.json`.
+//! FR-074), effacement des restes en clair des notes protégées (`note36_core::traces`) et nettoyage
+//! de `meta-pc.json`.
 //!
 //! - Au démarrage des deux modes, **avant le premier affichage** ([`Entretien::au_demarrage`]),
 //!   puis une fois par jour si la fenêtre reste ouverte ([`Entretien::si_du`]).
@@ -55,6 +56,8 @@ pub fn entretenir(magasin: &Magasin) -> Bilan {
     if let Err(e) = Operations::new(magasin, &trousseau).purger_avis_suppression(maintenant_ms()) {
         eprintln!("36note : purge des avis de suppression : {e}");
     }
+    // Notes protégées par une version qui laissait leur ancien texte à côté.
+    note36_core::traces::effacer_ou_signaler(magasin, &trousseau);
     let nettoyes = nettoyer_meta_pc(magasin).unwrap_or_else(|e| {
         eprintln!("36note : nettoyage de meta-pc.json : {e}");
         0
@@ -193,5 +196,34 @@ mod tests {
         );
         assert!(e.si_du(&m, t0 + INTERVALLE).is_some());
         assert_eq!(e.si_du(&m, t0 + INTERVALLE + Duration::from_secs(1)), None);
+    }
+
+    /// Note protégée par une version qui laissait son ancien texte dans la copie de secours.
+    #[test]
+    fn ancien_texte_d_une_note_protegee_efface_au_demarrage() {
+        let (d, m) = magasin("restes");
+        let trousseau = Trousseau::nouveau();
+        let ops = Operations::new(&m, &trousseau);
+        let bloc = note36_core::modele::Block {
+            text: "code-invente-4521".to_owned(),
+            ..note36_core::modele::Block::default()
+        };
+        let id = ops.creer_note(None, "Banque", 0, vec![bloc]).unwrap();
+        let en_clair = std::fs::read(d.0.join("36note.json")).unwrap();
+        ops.proteger(&id, "mot-de-passe-invente", false).unwrap();
+        let secours = d.0.join("36note.json.bak");
+        std::fs::write(&secours, en_clair).unwrap();
+
+        entretenir(&m);
+        assert!(!std::fs::read_to_string(&secours).unwrap().contains("4521"));
+    }
+    /// Réglages illisibles : la corbeille prend la plus longue durée proposée dans les réglages.
+    #[test]
+    fn duree_de_secours_de_la_corbeille_proposee_dans_les_reglages() {
+        let proposees = crate::onglets::parametres::DUREES_CORBEILLE;
+        assert_eq!(
+            proposees.iter().max(),
+            Some(&note36_core::donnees_pc::CORBEILLE_JOURS_MAX)
+        );
     }
 }

@@ -51,6 +51,9 @@ impl ReponseBrute {
     }
 }
 
+/// Le pont sans réseau : `Err` simule une liaison coupée.
+pub(crate) type Direct = Arc<dyn Fn(&RequeteRecue) -> Result<ReponseBrute, super::ErreurPont> + Send + Sync>;
+
 type Gestionnaire = dyn Fn(&RequeteRecue) -> ReponseBrute + Send + Sync;
 
 pub(crate) struct FauxPont {

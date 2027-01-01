@@ -616,6 +616,37 @@ fn purger_les_elements_expires() {
     assert!(banc.ops().purger_expirees(2_000).unwrap().is_empty());
 }
 
+/// La purge passe toutes les minutes : sans rien d'échu, elle n'écrit pas. Sinon la copie de
+/// secours, réécrite avec l'état courant, ne garderait plus jamais l'état d'avant.
+#[test]
+fn purger_sans_rien_d_echu_n_ecrit_pas() {
+    let banc = Banc::nouveau();
+    for titre in ["avant", "après"] {
+        banc.magasin
+            .modifier(|base| {
+                *base = vec![Item {
+                    expires_at: Some(9_000),
+                    ..crate::essais::note(titre)
+                }];
+                Ok::<_, ErreurMagasin>(())
+            })
+            .unwrap();
+    }
+    let lire = || {
+        let e = banc.magasin.emplacement();
+        (
+            std::fs::read(e.donnees()).unwrap(),
+            std::fs::read(e.secours()).unwrap(),
+        )
+    };
+    let fichiers = lire();
+    assert!(banc.ops().purger_expirees(2_000).unwrap().is_empty());
+    assert!(
+        lire() == fichiers,
+        "copie de secours remplacée par l'état courant"
+    );
+}
+
 #[test]
 fn blancs_du_trim_de_kotlin() {
     // Parité avec `WebApi.nettoyerTitre` (`trim()` de Kotlin = `Character.isWhitespace ||
@@ -1033,4 +1064,54 @@ fn modifier_le_contenu_par_une_transformation() {
         banc.ops().modifier_contenu(&secrete, |_| Ok(Some(()))),
         Err(ErreurOperation::Verrouille)
     ));
+}
+
+/// Clé ouverte avant un changement de mot de passe fait ailleurs (synchronisation, autre
+/// fenêtre) : écrire avec elle rendrait la note illisible pour toujours. Le coffre compte comme
+/// fermé, rien n'est écrit, et le mot de passe est de nouveau demandé.
+#[test]
+fn cle_perimee_rien_ne_s_ecrit_et_le_coffre_se_referme() {
+    let banc = Banc::nouveau();
+    let cle = banc.coffre("f");
+    banc.trousseau.ouvrir("f", cle);
+    let note = banc
+        .ops()
+        .creer_note(Some("f"), "Avant", 0, vec![paragraphe("x")])
+        .unwrap();
+    let origine = crate::rapide::VersionRapide::de(&banc.item(&note), &banc.trousseau).unwrap();
+    let perimee = Cle::aleatoire();
+    let perimer = || banc.trousseau.ouvrir("f", perimee.clone());
+    let avant = banc.texte_brut();
+
+    perimer();
+    let cree = banc
+        .ops()
+        .creer_note(Some("f"), "Après", 0, vec![paragraphe("y")]);
+    assert!(
+        matches!(cree, Err(ErreurOperation::DossierVerrouille)),
+        "{cree:?}"
+    );
+    assert!(!banc.trousseau.est_ouvert("f"));
+
+    let refusee = |r: Result<(), ErreurOperation>| {
+        assert!(
+            matches!(
+                r,
+                Err(ErreurOperation::Verrouille | ErreurOperation::Acces(ErreurAcces::Verrouille))
+            ),
+            "{r:?}"
+        );
+        assert!(!banc.trousseau.est_ouvert("f"));
+    };
+    perimer();
+    refusee(banc.ops().ecrire_blocs(&note, vec![paragraphe("y")]));
+    perimer();
+    refusee(banc.ops().ecrire_note_rapide(&note, vec![paragraphe("y")]));
+    perimer();
+    refusee(
+        banc.ops()
+            .enregistrer_page(&note, vec![paragraphe("y")], &origine, false)
+            .map(|_| ()),
+    );
+    assert_eq!(banc.texte_brut(), avant);
 }

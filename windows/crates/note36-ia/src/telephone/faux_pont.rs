@@ -74,6 +74,11 @@ pub(super) struct Etat {
     pub modifiable: bool,
     /// Le téléphone écrit dans cette note juste avant la prochaine écriture du connecteur.
     pub ecrire_avant: Option<String>,
+    /// Les écritures sont faites, mais leur réponse se perd (câble débranché).
+    pub sans_reponse: bool,
+    /// Les écritures sont faites en mémoire, mais pas dans le fichier du téléphone, qui n'a plus de
+    /// place : 507, avec le corps habituel et `erreur` (`WebApi.ecriture`).
+    pub plein: bool,
 }
 
 pub(super) struct FauxTelephone {
@@ -94,6 +99,8 @@ impl FauxTelephone {
             horloge: 10_000,
             modifiable: true,
             ecrire_avant: None,
+            sans_reponse: false,
+            plein: false,
         }));
         let ecoute = TcpListener::bind("127.0.0.1:0").expect("port local");
         let port = ecoute.local_addr().expect("adresse locale").port();
@@ -172,8 +179,16 @@ fn servir(mut flux: TcpStream, etat: &Mutex<Etat>, recues: &Mutex<Vec<Recue>>) {
         jeton: en_tete("x-36-jeton"),
         corps: serde_json::from_slice(&corps).unwrap_or(Value::Null),
     };
-    let (statut, reponse) = repondre(&mut etat.lock().unwrap(), &recue);
+    let perdue = recue.methode == "POST" && etat.lock().unwrap().sans_reponse;
+    let (mut statut, mut reponse) = repondre(&mut etat.lock().unwrap(), &recue);
+    if statut == 200 && recue.methode == "POST" && etat.lock().unwrap().plein {
+        statut = 507;
+        reponse["erreur"] = json!("Le téléphone n'a plus de place");
+    }
     recues.lock().unwrap().push(recue);
+    if perdue {
+        return;
+    }
     let texte = reponse.to_string();
     let brut = format!(
         "HTTP/1.1 {statut} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{texte}",

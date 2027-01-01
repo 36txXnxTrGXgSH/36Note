@@ -246,7 +246,7 @@ fn lecture_refusee_vide_trop_gros_ou_binaire() {
     let vide = dossier.chemin().join("vide.36note");
     std::fs::write(&vide, b"").unwrap();
     assert!(matches!(lire_fichier(&vide), Err(ErreurEchange::Vide)));
-    let gros = dossier.chemin().join("gros.36note");
+    let gros = dossier.chemin().join("gros.md");
     std::fs::write(&gros, vec![b' '; OCTETS_MAX_IMPORT + 10]).unwrap();
     assert!(matches!(lire_fichier(&gros), Err(ErreurEchange::TropGros)));
     let image = dossier.chemin().join("photo.36note");
@@ -491,4 +491,47 @@ fn nom_de_fichier_comme_safe_file_name() {
         nom_de_fichier_sur(&impair, "md"),
         format!("a{}.md", "𝐀".repeat(29))
     );
+}
+
+// ---------------------------------------------------------------- sauvegardes lourdes d'images
+
+/// Une seule photo de 13 Mio donne un fichier de plus de 16 Mio (images chiffrées, en base64) :
+/// la sauvegarde se relit quand même, image comprise.
+#[test]
+fn sauvegarde_de_plus_de_16_mio_relue() {
+    let source = DossierTemporaire::nouveau();
+    let mut photo = b"\x89PNG\r\n\x1a\n".to_vec();
+    photo.resize(13 * 1024 * 1024, 7);
+    let image = images::enregistrer_octets(source.chemin(), &photo, "image/png", 4000, 3000).unwrap();
+    let mut note = note("Photo inventée");
+    note.image_ids = vec![image.id.clone()];
+    let chemin = source.chemin().join("photos.36Note");
+    std::fs::write(&chemin, exporter(source.chemin(), &[note]).unwrap()).unwrap();
+    assert!(std::fs::metadata(&chemin).unwrap().len() > OCTETS_MAX_IMPORT as u64);
+
+    let document = lire_document(&lire_fichier(&chemin).unwrap()).unwrap();
+    let cible = DossierTemporaire::nouveau();
+    assert_eq!(installer_images(cible.chemin(), &document).posees, 1);
+    assert!(images::lire(cible.chemin(), &image).unwrap() == photo);
+}
+
+/// Au-delà du plafond : refus exact à la lecture, et l'export n'écrit pas un fichier qu'on ne
+/// saurait pas relire.
+#[test]
+fn sauvegarde_trop_grosse_refusee_dans_les_deux_sens() {
+    let dossier = DossierTemporaire::nouveau();
+    let enorme = dossier.chemin().join("enorme.36note");
+    let fichier = File::create(&enorme).unwrap();
+    fichier.set_len(OCTETS_MAX_SAUVEGARDE as u64 + 1).unwrap();
+    let refus = lire_fichier(&enorme).unwrap_err();
+    assert_eq!(
+        refus.to_string(),
+        "la sauvegarde est trop grosse (plus de 128 Mio)"
+    );
+
+    let items = [note("Une note")];
+    let taille = exporter(dossier.chemin(), &items).unwrap().len();
+    assert!(exporter_au_plus(dossier.chemin(), &items, taille).is_ok());
+    let refus = exporter_au_plus(dossier.chemin(), &items, taille - 1).unwrap_err();
+    assert!(refus.to_string().contains("trop grosse"), "{refus}");
 }

@@ -66,7 +66,10 @@ impl SessionRapide {
     /// Onglet fermé ou note reverrouillée entre-temps : rien n'est posé (le fichier, orphelin,
     /// ne désigne aucune note).
     pub(super) fn noter_image(&mut self, id: &str, issue: Result<ImageRef, RefusImage>) {
-        let Some(onglet) = self.onglets.tous_mut().iter_mut().find(|o| o.id == id) else {
+        let actuel = self.magasin.identifiant_actuel(id);
+        let Some(onglet) =
+            (self.onglets.tous_mut().iter_mut()).find(|o| o.id == id || Some(&o.id) == actuel.as_ref())
+        else {
             return;
         };
         let contenu = &mut onglet.contenu;

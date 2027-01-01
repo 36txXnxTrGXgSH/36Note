@@ -108,6 +108,22 @@ fn chemin_temporaire(chemin: &Path) -> PathBuf {
     }
 }
 
+/// Âge à partir duquel une date grossière est sûre : FAT arrondit à 2 s.
+const DATE_FRAICHE: Duration = Duration::from_secs(3);
+
+/// Date de modification, si « même taille et même date » suffit à dire que le fichier n'a pas
+/// changé. Sur une clé USB les dates sont grossières (FAT : 2 s ; exFAT : 10 ms) : tant qu'une
+/// telle date est toute fraîche, l'écriture suivante peut recevoir la même, et `None` oblige à
+/// relire le contenu. Les dates de NTFS (100 ns) n'y tombent pour ainsi dire jamais.
+pub(crate) fn date_fiable(meta: &fs::Metadata) -> Option<SystemTime> {
+    let date = meta.modified().ok()?;
+    let grossiere = date
+        .duration_since(UNIX_EPOCH)
+        .is_ok_and(|d| d.subsec_nanos() % 10_000_000 == 0);
+    let fraiche = date.elapsed().map_or(true, |age| age < DATE_FRAICHE);
+    (!(grossiere && fraiche)).then_some(date)
+}
+
 /// Lit un fichier, avec les mêmes reprises que l'écriture.
 pub(crate) fn lire_avec_reprises(chemin: &Path) -> io::Result<Vec<u8>> {
     avec_reprises(|| fs::read(chemin))

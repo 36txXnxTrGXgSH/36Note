@@ -28,6 +28,7 @@ use crate::chiffrement::{self, Cle};
 use crate::coffres::{self, ErreurCoffre, Incoherence, Releve};
 use crate::magasin::maintenant_ms;
 use crate::modele::{Block, Item, LockInfo};
+use crate::traces;
 use crate::trousseau::{ErreurAcces, encoder_blocs};
 
 /// Issue d'un déplacement admis (`MoveResult.OK` / `SAME_PLACE`).
@@ -144,9 +145,10 @@ impl Operations<'_> {
             }
             base[index].lock = Some(verrou);
             coffres::faire_respecter(&releve, base, &cibles, self.trousseau)?;
-            Ok(())
+            Ok::<_, ErreurOperation>(())
         })?;
         self.trousseau.ouvrir(id, cle);
+        traces::effacer_ou_signaler(self.magasin, self.trousseau);
         Ok(())
     }
 
@@ -247,8 +249,7 @@ impl Operations<'_> {
         match deplaces {
             None => Ok(Deplacement::MemeEndroit),
             Some(deplaces) => {
-                // Leur contenu en cache désigne l'ancien coffre : inutile désormais.
-                self.trousseau.oublier_contenu(&deplaces);
+                self.apres_deplacement(&deplaces);
                 Ok(Deplacement::Fait)
             }
         }
@@ -276,9 +277,18 @@ impl Operations<'_> {
         match deplaces {
             None => Ok(Deplacement::MemeEndroit),
             Some(deplaces) => {
-                self.trousseau.oublier_contenu(&deplaces);
+                self.apres_deplacement(&deplaces);
                 Ok(Deplacement::Fait)
             }
+        }
+    }
+
+    /// Après un déplacement écrit : `deplaces` ont changé de coffre (ou y sont entrés).
+    fn apres_deplacement(&self, deplaces: &[String]) {
+        if !deplaces.is_empty() {
+            // Leur contenu en cache désigne l'ancien coffre : inutile désormais.
+            self.trousseau.oublier_contenu(deplaces);
+            traces::effacer_ou_signaler(self.magasin, self.trousseau);
         }
     }
 

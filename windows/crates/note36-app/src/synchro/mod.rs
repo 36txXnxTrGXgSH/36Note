@@ -6,6 +6,11 @@
 //! rien. La case « Copier sans demander ce qui n'a changé que d'un côté » est mémorisée
 //! (`sync/reglages.json`) : cochée, une synchronisation sans conflit ni suppression massive
 //! s'applique sans passer par la revue.
+//!
+//! Notes en double (D-066) : créées des deux côtés avec le même nom, elles ont une carte comme les
+//! autres conflits, avec les deux versions côte à côte. Une fusion laisse choisir passage par
+//! passage. Celles qu'une ancienne synchronisation a déjà copiées de part et d'autre se trient à part
+//! ([`Phase::Doubles`]) ; l'analyse repart ensuite et porte le résultat de l'autre côté.
 
 pub mod execution;
 pub mod fond;
@@ -20,11 +25,13 @@ use zeroize::Zeroizing;
 
 use note36_core::dates::DateLocale;
 use note36_core::magasin::maintenant_ms;
+use note36_core::traces;
 use note36_sync::registre;
 
 use crate::theme::Theme;
 use execution::{Analysee, Connexion, Contexte, Travail};
-use modele::{Carte, ChoixCarte, Colonne, Modele, Resume};
+use modele::{Carte, ChoixCarte, Colonne, Libelles, Modele, Resume};
+use note36_core::doublons::Paire;
 
 /// Où en est l'écran.
 enum Phase {
@@ -32,6 +39,11 @@ enum Phase {
     Analyse(Travail<Analysee>),
     Revue {
         analysee: Box<Analysee>,
+        modele: Box<Modele>,
+    },
+    /// Notes déjà en double sur ce PC, à trier avant une nouvelle analyse.
+    Doubles {
+        paires: Vec<Paire>,
         modele: Box<Modele>,
     },
     Application(Travail<Resume>),
@@ -61,6 +73,8 @@ pub struct EcranSynchro {
     copier_sans_demander: bool,
     deverrouillage: Deverrouillage,
     terminee: bool,
+    /// Notes déjà en double sur ce PC, vues à la dernière analyse ou application.
+    doubles: usize,
     /// Images restantes pendant lesquelles la fenêtre demande à passer devant les autres
     /// fenêtres, à son ouverture seulement (revue de FR-128).
     premier_plan: u8,
@@ -77,6 +91,7 @@ impl Default for EcranSynchro {
             copier_sans_demander: false,
             deverrouillage: Deverrouillage::default(),
             terminee: false,
+            doubles: 0,
             premier_plan: 0,
         }
     }
@@ -147,6 +162,38 @@ impl EcranSynchro {
         ));
     }
 
+    /// Montre les notes déjà en double sur ce PC.
+    fn voir_doubles(&mut self) {
+        let Some(contexte) = &self.contexte else { return };
+        let lus = execution::doubles(&contexte.magasin)
+            .and_then(|paires| Ok((paires, contexte.magasin.lire()?.as_ref().clone())));
+        self.phase = match lus {
+            Err(erreur) => Phase::Erreur(erreur.to_string()),
+            Ok((paires, items)) => Phase::Doubles {
+                modele: Box::new(Modele::des_doubles(&items, &paires, &contexte.trousseau)),
+                paires,
+            },
+        };
+    }
+
+    /// Applique les choix faits sur les notes en double de ce PC, puis analyse de nouveau : l'autre
+    /// côté reçoit le résultat comme n'importe quel changement.
+    fn trancher_doubles(&mut self, paires: Vec<Paire>, modele: &Modele, ctx: &egui::Context) {
+        let (Some(contexte), Some(connexion)) = (self.contexte.clone(), self.connexion.take()) else {
+            return;
+        };
+        let choix = modele.choix_moteur();
+        let reveil = reveil(ctx);
+        self.phase = Phase::Analyse(Travail::lancer(
+            connexion,
+            move |distant| {
+                execution::trancher_doubles(&contexte.magasin, &contexte.trousseau, &paires, &choix)?;
+                execution::analyser(&contexte.magasin, &contexte.source, distant)
+            },
+            reveil,
+        ));
+    }
+
     /// Source de l'écran (la dernière ouverte).
     pub fn source(&self) -> Option<String> {
         self.contexte.as_ref().map(|c| c.source.clone())
@@ -206,6 +253,7 @@ impl EcranSynchro {
                     Err(erreur) => self.phase = Phase::Erreur(erreur),
                     Ok(analysee) => {
                         let Some(contexte) = &self.contexte else { return };
+                        self.doubles = analysee.doubles;
                         let modele = Modele::construire(
                             &analysee.analyse,
                             &analysee.local,
@@ -241,6 +289,7 @@ impl EcranSynchro {
                     Ok(resume) => {
                         self.noter_derniere_synchro();
                         self.terminee = true;
+                        self.doubles = resume.doubles;
                         Phase::Resume(resume)
                     }
                     Err(erreur) => Phase::Erreur(erreur),
@@ -310,6 +359,10 @@ impl EcranSynchro {
                 );
                 modele.remplacer_carte(nouvelle);
                 self.deverrouillage = Deverrouillage::default();
+                // D'anciennes versions en clair ont pu attendre cette clé dans la corbeille.
+                if let Err(e) = traces::proteger_corbeille(&contexte.magasin, &contexte.trousseau) {
+                    eprintln!("36note : corbeille non protégée : {e}");
+                }
             }
         }
     }
@@ -343,6 +396,8 @@ impl EcranSynchro {
         let mut action = ActionEcran::Rien;
         let nom_distant = self.nom_distant.clone();
         let telephone = self.telephone;
+        // Trier demande une connexion : l'analyse repart juste après.
+        let doubles = if self.connexion.is_some() { self.doubles } else { 0 };
         // Ordre normal des fenêtres (revue de FR-128) : en `Order::Foreground`, elle masquait ce
         // qui s'ouvre après elle (déverrouillage d'un coffre, centré comme elle). Le passage
         // devant les sources est demandé à l'ouverture seulement, ci-dessous.
@@ -394,6 +449,9 @@ impl EcranSynchro {
                     for ligne in resume.lignes(&nom_distant) {
                         ui.label(RichText::new(ligne).color(theme.texte));
                     }
+                    if ligne_doubles(ui, doubles, true, theme) {
+                        action = ActionEcran::VoirDoubles;
+                    }
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
                         if resume.a_relancer() && ui.button("Relancer l’analyse").clicked() {
@@ -409,11 +467,13 @@ impl EcranSynchro {
                         ui,
                         modele,
                         telephone,
+                        doubles,
                         &mut self.copier_sans_demander,
                         &mut self.deverrouillage,
                         theme,
                     );
                 }
+                Phase::Doubles { modele, .. } => action = doubles_ui(ui, modele, theme),
             });
         self.passer_devant(ctx);
         if !ouverte {
@@ -425,15 +485,14 @@ impl EcranSynchro {
             ActionEcran::Reanalyser => self.lancer_analyse(ctx),
             ActionEcran::CopierChange => self.memoriser_copier(),
             ActionEcran::Deverrouiller => self.deverrouiller(),
-            ActionEcran::Appliquer => {
-                if let Phase::Revue { analysee, modele } = std::mem::replace(&mut self.phase, Phase::Fermee) {
-                    if modele.peut_appliquer() {
-                        self.lancer_application(&analysee, &modele, ctx);
-                    } else {
-                        self.phase = Phase::Revue { analysee, modele };
-                    }
+            ActionEcran::VoirDoubles => self.voir_doubles(),
+            ActionEcran::Appliquer => match std::mem::replace(&mut self.phase, Phase::Fermee) {
+                Phase::Revue { analysee, modele } if modele.peut_appliquer() => {
+                    self.lancer_application(&analysee, &modele, ctx);
                 }
-            }
+                Phase::Doubles { paires, modele } => self.trancher_doubles(paires, &modele, ctx),
+                autre => self.phase = autre,
+            },
         }
     }
 }
@@ -447,6 +506,7 @@ enum ActionEcran {
     Appliquer,
     CopierChange,
     Deverrouiller,
+    VoirDoubles,
 }
 
 fn reveil(ctx: &egui::Context) -> impl Fn() + Send + 'static {
@@ -473,6 +533,7 @@ fn revue(
     ui: &mut egui::Ui,
     modele: &mut Modele,
     telephone: bool,
+    doubles: usize,
     copier: &mut bool,
     deverrouillage: &mut Deverrouillage,
     theme: &Theme,
@@ -517,36 +578,47 @@ fn revue(
             });
         ui.add_space(8.0);
     }
-    if let Some(massives) = &modele.suppressions_massives {
+    for message in &modele.dossiers_retenus {
+        ui.label(RichText::new(message).color(theme.avertissement));
+        ui.add_space(8.0);
+    }
+    let suppressions = modele.lignes_suppressions();
+    if !suppressions.is_empty() {
         Frame::group(ui.style())
             .stroke(Stroke::new(1.0_f32, theme.avertissement))
             .show(ui, |ui| {
-                let total = massives.locales.len() + massives.distantes.len();
+                let total = suppressions.len();
                 ui.label(
                     RichText::new(format!(
                         "{total} suppressions prévues : confirmez la liste avant d’appliquer"
                     ))
                     .color(theme.avertissement),
                 );
-                for id in massives.locales.iter() {
-                    ui.label(format!("• sur ce PC : {id}"));
-                }
-                for id in massives.distantes.iter() {
-                    ui.label(format!("• sur {} : {id}", modele.nom_distant.to_lowercase()));
+                for ligne in suppressions {
+                    ui.label(ligne);
                 }
                 ui.checkbox(&mut modele.suppressions_confirmees, "Confirmer ces suppressions");
             });
         ui.add_space(8.0);
     }
-    ScrollArea::vertical().max_height(460.0).show(ui, |ui| {
-        let cartes = modele.cartes.clone();
-        for carte in &cartes {
-            if let Some(a) = carte_ui(ui, modele, telephone, carte, deverrouillage, theme) {
-                action = a;
-            }
-            ui.add_space(8.0);
-        }
-    });
+    if modele.reunis > 0 {
+        ui.label(
+            RichText::new(format!(
+                "{} dossier(s) ou note(s) identiques des deux côtés\u{a0}: réunis, sans copie en double.",
+                modele.reunis
+            ))
+            .color(theme.texte_secondaire),
+        );
+        ui.add_space(8.0);
+    }
+    // Trier les doubles refait l'analyse : les choix déjà faits ici seraient perdus.
+    if ligne_doubles(ui, doubles, modele.choix.is_empty(), theme) {
+        action = ActionEcran::VoirDoubles;
+    }
+    let libelles = Libelles::synchro(&modele.nom_distant, telephone);
+    if let Some(a) = cartes_ui(ui, modele, &libelles, deverrouillage, theme) {
+        action = a;
+    }
     ui.add_space(8.0);
     if ui
         .checkbox(copier, "Copier sans demander ce qui n’a changé que d’un côté")
@@ -589,45 +661,215 @@ fn compteur(ui: &mut egui::Ui, n: usize, libelle: &str, theme: &Theme) {
         });
 }
 
-fn carte_ui(
+/// « n notes sont déjà en double sur ce PC » et le bouton pour les trier maintenant ; vrai au clic.
+fn ligne_doubles(ui: &mut egui::Ui, doubles: usize, maintenant: bool, theme: &Theme) -> bool {
+    if doubles == 0 {
+        return false;
+    }
+    ui.add_space(4.0);
+    let clic = ui
+        .horizontal(|ui| {
+            let texte = if doubles == 1 {
+                "1 note est déjà en double sur ce PC (même nom, même dossier).".to_owned()
+            } else {
+                format!("{doubles} notes sont déjà en double sur ce PC (même nom, même dossier).")
+            };
+            ui.label(RichText::new(texte).color(theme.avertissement));
+            if !maintenant {
+                ui.label(RichText::new("À trier après cette synchronisation.").color(theme.texte_secondaire));
+            }
+            maintenant && ui.button("Choisir lesquelles garder").clicked()
+        })
+        .inner;
+    ui.add_space(8.0);
+    clic
+}
+
+/// Tri des notes déjà en double sur ce PC.
+fn doubles_ui(ui: &mut egui::Ui, modele: &mut Modele, theme: &Theme) -> ActionEcran {
+    let mut action = ActionEcran::Rien;
+    ui.label(
+        RichText::new("Notes en double sur ce PC")
+            .strong()
+            .size(16.0)
+            .color(theme.texte),
+    );
+    ui.label(
+        RichText::new(
+            "Même nom et même dossier. Une note sans choix reste comme elle est\u{a0}; la synchronisation \
+             reprend ensuite.",
+        )
+        .color(theme.texte_secondaire),
+    );
+    ui.add_space(8.0);
+    // Aucune n'est protégée : rien à déverrouiller.
+    cartes_ui(
+        ui,
+        modele,
+        &Libelles::doubles(),
+        &mut Deverrouillage::default(),
+        theme,
+    );
+    ui.add_space(8.0);
+    ui.horizontal(|ui| {
+        if ui.button("Plus tard").clicked() {
+            action = ActionEcran::Reanalyser;
+        }
+        let faits = !modele.choix.is_empty() && modele.choix_valables();
+        if ui
+            .add_enabled(faits, egui::Button::new("Appliquer ces choix"))
+            .clicked()
+        {
+            action = ActionEcran::Appliquer;
+        }
+    });
+    action
+}
+
+const CHOIX: [ChoixCarte; 4] = [
+    ChoixCarte::Fusionner,
+    ChoixCarte::GarderDistant,
+    ChoixCarte::GarderPc,
+    ChoixCarte::GarderLesDeux,
+];
+
+fn texte_du_choix(choix: ChoixCarte, libelles: &Libelles) -> &str {
+    match choix {
+        ChoixCarte::Fusionner => "Fusionner",
+        ChoixCarte::GarderDistant => &libelles.garder_distant,
+        ChoixCarte::GarderPc => &libelles.garder_pc,
+        ChoixCarte::GarderLesDeux => "Garder les deux",
+    }
+}
+
+/// Les cartes, précédées du choix commun à toutes celles qui n'en ont pas encore.
+fn cartes_ui(
     ui: &mut egui::Ui,
     modele: &mut Modele,
-    telephone: bool,
-    carte: &Carte,
+    libelles: &Libelles,
     deverrouillage: &mut Deverrouillage,
     theme: &Theme,
 ) -> Option<ActionEcran> {
     let mut action = None;
+    if modele.cartes.len() > 1 {
+        let restantes = modele.restantes();
+        ui.horizontal_wrapped(|ui| {
+            let texte = match restantes {
+                0 => "Chaque note a son choix.".to_owned(),
+                1 => "Pour la dernière sans choix\u{a0}:".to_owned(),
+                n => format!("Pour les {n} sans choix\u{a0}:"),
+            };
+            ui.label(RichText::new(texte).color(theme.texte_secondaire));
+            for choix in CHOIX {
+                let bouton = egui::Button::new(texte_du_choix(choix, libelles)).small();
+                if restantes > 0 && ui.add(bouton).clicked() {
+                    modele.choisir_pour_le_reste(choix);
+                }
+            }
+        });
+        ui.add_space(8.0);
+    }
+    let mut choisis: Vec<(String, ChoixCarte)> = Vec::new();
+    // Le titre, les compteurs et les boutons restent toujours à l'écran.
+    let hauteur = (ui.ctx().screen_rect().height() - AUTOUR_DES_CARTES).max(120.0);
+    ScrollArea::vertical().max_height(hauteur).show(ui, |ui| {
+        for carte in &mut modele.cartes {
+            let courant = modele.choix.get(&carte.id).copied();
+            let (choisi, a) = ui
+                .push_id(carte.id.clone(), |ui| {
+                    carte_ui(ui, carte, courant, libelles, deverrouillage, theme)
+                })
+                .inner;
+            choisis.extend(choisi.map(|choix| (carte.id.clone(), choix)));
+            action = a.or(action);
+            ui.add_space(8.0);
+        }
+    });
+    for (id, choix) in choisis {
+        modele.choisir(&id, choix);
+    }
+    action
+}
+
+/// Une carte ; rend le choix cliqué et l'action demandée.
+fn carte_ui(
+    ui: &mut egui::Ui,
+    carte: &mut Carte,
+    courant: Option<ChoixCarte>,
+    libelles: &Libelles,
+    deverrouillage: &mut Deverrouillage,
+    theme: &Theme,
+) -> (Option<ChoixCarte>, Option<ActionEcran>) {
+    let mut action = None;
+    let mut choisi = None;
     Frame::group(ui.style())
         .stroke(Stroke::new(1.0_f32, theme.bordure))
         .show(ui, |ui| {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
+                let titre = match carte.titre.trim() {
+                    "" => "(sans titre)",
+                    titre => titre,
+                };
                 let titre = if carte.protegee {
-                    format!("🔒 {}", carte.titre)
+                    format!("🔒 {titre}")
                 } else {
-                    carte.titre.clone()
+                    titre.to_owned()
                 };
                 ui.label(RichText::new(titre).strong().color(theme.texte));
                 ui.label(
-                    RichText::new(carte.pastille(&modele.nom_distant))
+                    RichText::new(carte.pastille(&libelles.distant))
                         .background_color(theme.selection)
                         .color(theme.texte),
                 );
+                if !carte.dossier.is_empty() {
+                    ui.label(RichText::new(format!("dans {}", carte.dossier)).color(theme.texte_attenue));
+                }
             });
             if let Some(accord) = carte.dernier_accord {
                 ui.label(
-                    RichText::new(format!("Dernier accord : {}", date_courte(accord)))
+                    RichText::new(format!("Dernier accord\u{a0}: {}", date_courte(accord)))
                         .color(theme.texte_attenue),
                 );
             }
+            let visibles = if carte.deployee {
+                usize::MAX
+            } else {
+                LIGNES_VISIBLES
+            };
             ui.columns(2, |colonnes| {
-                colonne_ui(&mut colonnes[0], &modele.nom_distant, &carte.distant, theme);
-                colonne_ui(&mut colonnes[1], "Ce PC", &carte.pc, theme);
+                colonne_ui(
+                    &mut colonnes[0],
+                    &libelles.distant,
+                    &carte.distant,
+                    visibles,
+                    theme,
+                );
+                colonne_ui(&mut colonnes[1], &libelles.pc, &carte.pc, visibles, theme);
             });
+            let longue = |c: &Colonne| c.lignes.as_ref().is_some_and(|l| l.len() > LIGNES_VISIBLES);
+            if longue(&carte.distant) || longue(&carte.pc) {
+                let texte = if carte.deployee {
+                    "Montrer moins"
+                } else {
+                    "Tout afficher"
+                };
+                if ui.small_button(texte).clicked() {
+                    carte.deployee = !carte.deployee;
+                }
+            }
+            if carte.a_deverrouiller.is_some() {
+                ui.label(
+                    RichText::new(
+                        "Pour garder la version protégée, déverrouillez-la d’abord\u{a0}: l’autre sera \
+                         protégée elle aussi avant d’aller dans la corbeille.",
+                    )
+                    .color(theme.texte_secondaire),
+                );
+            }
             if carte.verrouillee {
                 if deverrouillage.carte.as_deref() == Some(carte.id.as_str()) {
                     ui.horizontal(|ui| {
-                        ui.label("Mot de passe du dossier protégé :");
+                        ui.label("Mot de passe du dossier protégé\u{a0}:");
                         let champ = ui.add(
                             egui::TextEdit::singleline(&mut *deverrouillage.mot_de_passe).password(true),
                         );
@@ -645,46 +887,100 @@ fn carte_ui(
                         ..Deverrouillage::default()
                     };
                 }
-            } else if let Some(apercu) = carte.apercu_fusion()
-                && carte.fusion_possible()
-            {
-                ui.label(RichText::new(format!("Fusion proposée : {apercu}")).color(theme.texte_secondaire));
-            } else if !carte.points_bloquants().is_empty() {
-                ui.label(
-                    RichText::new(format!(
-                        "Fusion impossible : {} point(s) à trancher (modifiés différemment des deux côtés)",
-                        carte.points_bloquants().len()
-                    ))
-                    .color(theme.avertissement),
-                );
             }
-            ui.horizontal(|ui| {
-                let courant = modele.choix.get(&carte.id).copied();
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
                 let permis = carte.choix_permis();
-                let boutons = [
-                    (ChoixCarte::Fusionner, "Fusionner".to_owned()),
-                    (
-                        ChoixCarte::GarderDistant,
-                        format!("Garder {}", libelle_distant(telephone)),
-                    ),
-                    (ChoixCarte::GarderPc, "Garder le PC".to_owned()),
-                    (ChoixCarte::GarderLesDeux, "Garder les deux".to_owned()),
-                ];
-                for (choix, texte) in boutons {
+                for choix in CHOIX {
                     if choix == ChoixCarte::Fusionner && carte.verrouillee {
                         continue;
                     }
-                    let reponse = ui.add_enabled(
-                        permis.contains(&choix),
-                        egui::Button::new(texte).selected(courant == Some(choix)),
-                    );
-                    if reponse.clicked() {
-                        modele.choisir(&carte.id, choix);
+                    let bouton =
+                        egui::Button::new(texte_du_choix(choix, libelles)).selected(courant == Some(choix));
+                    if ui.add_enabled(permis.contains(&choix), bouton).clicked() {
+                        choisi = Some(choix);
                     }
                 }
             });
+            if let Some(choix) = courant {
+                ui.label(RichText::new(carte.consequence(choix, libelles)).color(theme.texte_secondaire));
+                if choix == ChoixCarte::Fusionner {
+                    fusion_ui(ui, carte, libelles, theme);
+                }
+            }
         });
-    action
+    (choisi, action)
+}
+
+/// Fusion choisie : les passages écrits différemment, puis le résultat.
+fn fusion_ui(ui: &mut egui::Ui, carte: &mut Carte, libelles: &Libelles, theme: &Theme) {
+    let passages = carte.passages_a_choisir(libelles);
+    if !passages.is_empty() {
+        ui.add_space(4.0);
+        ui.label(
+            RichText::new(format!(
+                "{} passage(s) écrit(s) différemment\u{a0}: que garder\u{a0}?",
+                passages.len()
+            ))
+            .strong()
+            .color(theme.texte),
+        );
+    }
+    for (rang, passage) in passages.iter().enumerate() {
+        ui.label(
+            RichText::new(format!(
+                "{} — {}\u{a0}: «\u{a0}{}\u{a0}» · {}\u{a0}: «\u{a0}{}\u{a0}»",
+                passage.quoi, libelles.distant, passage.distant, libelles.pc, passage.pc
+            ))
+            .color(theme.texte),
+        );
+        ui.horizontal_wrapped(|ui| {
+            for (choix, texte) in &passage.options {
+                let bouton = egui::Button::new(texte)
+                    .small()
+                    .selected(carte.passages.get(rang) == Some(choix));
+                if ui.add(bouton).clicked() {
+                    carte.choisir_passage(rang, *choix);
+                }
+            }
+        });
+    }
+    let Some(lignes) = carte.apercu_fusion() else {
+        return;
+    };
+    ui.add_space(4.0);
+    let titre = carte.fusion.as_ref().map_or("", |f| f.titre.trim());
+    ui.label(
+        RichText::new(format!("Résultat\u{a0}: «\u{a0}{titre}\u{a0}»"))
+            .strong()
+            .color(theme.texte),
+    );
+    Frame::group(ui.style())
+        .stroke(Stroke::new(1.0_f32, theme.accent))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            let visibles = if carte.deployee {
+                usize::MAX
+            } else {
+                2 * LIGNES_VISIBLES
+            };
+            for ligne in lignes.iter().take(visibles) {
+                ui.label(RichText::new(if ligne.is_empty() { " " } else { ligne }).color(theme.texte));
+            }
+            if lignes.len() > visibles && ui.small_button(suite(lignes.len() - visibles)).clicked() {
+                carte.deployee = true;
+            }
+        });
+}
+
+/// Hauteur de la fenêtre prise par autre chose que les cartes.
+const AUTOUR_DES_CARTES: f32 = 360.0;
+
+/// Lignes montrées de chaque version avant « Tout afficher ».
+const LIGNES_VISIBLES: usize = 12;
+
+fn suite(n: usize) -> String {
+    format!("… {n} ligne(s) de plus")
 }
 
 /// « le téléphone » (quel que soit le nom donné à la source), ou « le dossier » pour un dossier
@@ -697,8 +993,8 @@ pub fn libelle_distant(telephone: bool) -> String {
     }
 }
 
-fn colonne_ui(ui: &mut egui::Ui, nom: &str, colonne: &Colonne, theme: &Theme) {
-    ui.horizontal(|ui| {
+fn colonne_ui(ui: &mut egui::Ui, nom: &str, colonne: &Colonne, visibles: usize, theme: &Theme) {
+    ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new(nom).strong().color(theme.texte));
         if let Some(date) = colonne.modifiee_le {
             ui.label(RichText::new(date_courte(date)).color(theme.texte_attenue));
@@ -720,7 +1016,7 @@ fn colonne_ui(ui: &mut egui::Ui, nom: &str, colonne: &Colonne, theme: &Theme) {
             );
         }
         Some(lignes) => {
-            for ligne in lignes.iter().take(12) {
+            for ligne in lignes.iter().take(visibles) {
                 let mut texte =
                     RichText::new(if ligne.texte.is_empty() { " " } else { &ligne.texte }).color(theme.texte);
                 if ligne.differente {
@@ -728,11 +1024,8 @@ fn colonne_ui(ui: &mut egui::Ui, nom: &str, colonne: &Colonne, theme: &Theme) {
                 }
                 ui.label(texte);
             }
-            if lignes.len() > 12 {
-                ui.label(
-                    RichText::new(format!("… {} ligne(s) de plus", lignes.len() - 12))
-                        .color(theme.texte_attenue),
-                );
+            if lignes.len() > visibles {
+                ui.label(RichText::new(suite(lignes.len() - visibles)).color(theme.texte_attenue));
             }
         }
     }

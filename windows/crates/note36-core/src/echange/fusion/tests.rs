@@ -7,7 +7,7 @@ use zeroize::Zeroizing;
 
 use super::*;
 use crate::chiffrement::{Cle, creer_verrou};
-use crate::echange::{analyser_36note, document_36note, exporter, sous_arbre};
+use crate::echange::{analyser_36note, document_36note, exporter, renumeroter, sous_arbre};
 use crate::essais::DossierTemporaire;
 use crate::images;
 use crate::magasin::Emplacement;
@@ -473,9 +473,178 @@ fn deux_elements_de_meme_nom_dans_le_fichier_ne_se_perdent_pas() {
         note("B", "Doublon", None, 5_000, "récent"),
     ];
     let r = plus_recente(&importes, &[]);
-    assert_eq!(r.inseres.len(), 1);
-    assert_eq!(r.inseres[0].blocks[0].text, "récent");
+    assert_eq!(textes(&r.inseres), ["ancien", "récent"]);
     assert!(r.remplaces.is_empty());
+}
+
+fn textes(items: &[Item]) -> Vec<&str> {
+    let mut textes: Vec<&str> = items.iter().map(|i| i.blocks[0].text.as_str()).collect();
+    textes.sort();
+    textes
+}
+
+/// Deux notes « Sans titre » du même dossier : réimporter sa propre sauvegarde ne met jamais
+/// l'une à la place de l'autre, identifiants gardés ou non.
+#[test]
+fn deux_notes_de_meme_titre_ne_se_remplacent_jamais() {
+    let base = vec![
+        note("A", "Sans titre", None, 2_000, "x"),
+        note("B", "Sans titre", None, 1_000, "y"),
+    ];
+    let renumerotes = renumeroter(&base, None);
+    for importes in [&base, &renumerotes] {
+        for strategie in Strategie::TOUTES {
+            let r = fusion(importes, &base, None, None, strategie);
+            assert!(r.inseres.is_empty(), "{strategie:?} : {:?}", titres(&r.inseres));
+            assert_eq!(textes(&appliquer(&base, &r)), ["x", "y"], "{strategie:?}");
+        }
+    }
+}
+
+/// Homonymes sans identifiant commun : reconnues à leur contenu, puis à leur date de création ;
+/// celle que rien ne désigne est ajoutée.
+#[test]
+fn homonymes_reconnues_au_contenu_ou_a_la_creation_sinon_ajoutees() {
+    let creee = |creation: i64, note: Item| Item {
+        created_at: creation,
+        ..note
+    };
+    let base = vec![
+        creee(100, note("a", "Liste", None, 1_000, "pain")),
+        creee(200, note("b", "Liste", None, 1_000, "clous")),
+    ];
+    let fichier = vec![
+        creee(999, note("X", "Liste", None, 5_000, "clous")),
+        creee(100, note("Y", "Liste", None, 5_000, "pain et beurre")),
+        creee(300, note("Z", "Liste", None, 5_000, "timbres")),
+    ];
+    let r = fusion(&fichier, &base, None, None, Strategie::Remplacer);
+    assert_eq!(r.remplaces["b"].blocks[0].text, "clous");
+    assert_eq!(r.remplaces["a"].blocks[0].text, "pain et beurre");
+    assert_eq!(textes(&r.inseres), ["timbres"]);
+
+    // Une date inconnue (0) ne désigne personne.
+    let base = vec![
+        note("a", "Liste", None, 1_000, "pain"),
+        note("b", "Liste", None, 1_000, "clous"),
+    ];
+    let r = fusion(
+        &[note("X", "Liste", None, 5_000, "timbres")],
+        &base,
+        None,
+        None,
+        Strategie::Remplacer,
+    );
+    assert!(r.remplaces.is_empty());
+    assert_eq!(textes(&r.inseres), ["timbres"]);
+}
+
+/// Une note renommée et rangée ailleurs depuis la sauvegarde est la même note : mise à jour à sa
+/// place, sans copie à l'ancien endroit.
+#[test]
+fn une_note_deplacee_depuis_la_sauvegarde_est_reconnue_et_reste_a_sa_place() {
+    let base = vec![
+        dossier("f1", "Travail", None),
+        note("n1", "Réunion de mars", Some("f1"), 1_000, "avant"),
+    ];
+    let fichier = vec![note("n1", "Réunion", None, 5_000, "après")];
+    let r = plus_recente(&fichier, &base);
+    assert!(r.inseres.is_empty());
+    assert_eq!(r.remplaces["n1"].blocks[0].text, "après");
+    assert_eq!(r.remplaces["n1"].parent_id.as_deref(), Some("f1"));
+}
+
+/// Un dossier renommé et déplacé depuis la sauvegarde est le même dossier : il garde le nom et la
+/// place qu'il a ici, ses notes sont reconnues, et une note absente y revient.
+#[test]
+fn un_dossier_renomme_ou_deplace_est_reconnu_et_reste_a_sa_place() {
+    let importes = [
+        Item {
+            updated_at: 9_000,
+            color_index: 5,
+            ..dossier("f1", "Travail", None)
+        },
+        dossier("f1b", "Archives", Some("f1")),
+        note("n1", "Réunion", Some("f1"), 2_000, "ordre du jour"),
+        note("n2", "Absente", Some("f1b"), 2_000, "à restituer"),
+    ];
+    let base = [
+        dossier("ailleurs", "Projets", None),
+        dossier("f1", "Boulot", Some("ailleurs")),
+        dossier("f1b", "Vieilleries", None),
+        note("n1", "Réunion", Some("f1"), 2_000, "ordre du jour"),
+        // Un autre dossier porte aujourd'hui l'ancien nom, au même endroit.
+        dossier("f9", "Travail", None),
+    ];
+    for strategie in Strategie::TOUTES {
+        let resultat = fusion(&importes, &base, None, None, strategie);
+        let fin = appliquer(&base, &resultat);
+        assert_eq!(fin.len(), base.len() + 1, "{strategie:?} : {:?}", titres(&fin));
+        let element = |id: &str| fin.iter().find(|i| i.id == id).unwrap();
+        assert_eq!(element("f1").title, "Boulot");
+        assert_eq!(element("f1").parent_id.as_deref(), Some("ailleurs"));
+        assert_eq!(element("f1b").parent_id, None);
+        let absente = fin.iter().find(|i| i.title == "Absente").unwrap();
+        assert_eq!(absente.parent_id.as_deref(), Some("f1b"));
+        let couleur = if strategie == Strategie::GarderLesMiennes {
+            0
+        } else {
+            5
+        };
+        assert_eq!(element("f1").color_index, couleur);
+    }
+}
+
+/// Dossier protégé renommé, même mot de passe : ses notes sont reconnues, pas doublées en
+/// « (importé) ». Mot de passe changé depuis : le dossier du fichier entre à côté, avec les siennes.
+#[test]
+fn un_dossier_protege_renomme_garde_ses_notes_sans_les_doubler() {
+    let mut base = base_exemple();
+    let importes = base.clone();
+    base.iter_mut().find(|i| i.id == "f2").unwrap().title = "Confidentiel".into();
+    let resultat = plus_recente(&importes, &base);
+    assert_eq!(resultat.nombre_de_changements(), 0, "{resultat:?}");
+
+    let place = base.iter_mut().find(|i| i.id == "f2").unwrap();
+    place.lock = Some(verrou_factice("YXV0cmU="));
+    let resultat = plus_recente(&importes, &base);
+    let mut entres = titres(&resultat.inseres);
+    entres.sort();
+    assert_eq!(entres, ["Codes (importé)", "Privé"]);
+    let dossier = resultat.inseres.iter().find(|i| i.est_dossier()).unwrap();
+    let codes = resultat.inseres.iter().find(|i| i.est_note()).unwrap();
+    assert_eq!(codes.lock_owner_id.as_ref(), Some(&dossier.id));
+    assert_eq!(codes.parent_id.as_ref(), Some(&dossier.id));
+}
+
+/// Ouvrir une vieille version ne la rend pas plus récente que celle modifiée depuis.
+#[test]
+fn la_plus_recente_est_la_derniere_modifiee_pas_la_derniere_ouverte() {
+    let base = vec![Item {
+        opened_at: 9_000,
+        ..note("n1", "Journal", None, 1_000, "ancien")
+    }];
+    let r = plus_recente(&[note("n1", "Journal", None, 5_000, "à jour")], &base);
+    assert_eq!(r.remplaces["n1"].blocks[0].text, "à jour");
+    let base = vec![note("n1", "Journal", None, 5_000, "à jour")];
+    let ouverte = Item {
+        opened_at: 9_000,
+        ..note("n1", "Journal", None, 1_000, "ancien")
+    };
+    assert!(plus_recente(&[ouverte], &base).remplaces.is_empty());
+}
+
+/// Ajoutée avec son échéance passée, une note temporaire serait effacée dans la minute.
+#[test]
+fn une_note_temporaire_echue_est_ajoutee_sans_echeance() {
+    let echeant = |e| Item {
+        expires_at: Some(e),
+        ..note("N", "Code du portail", None, 1_000, "")
+    };
+    let r = plus_recente(&[echeant(MAINTENANT - 60_000)], &[]);
+    assert_eq!(r.inseres[0].expires_at, None);
+    let r = plus_recente(&[echeant(MAINTENANT + 60_000)], &[]);
+    assert_eq!(r.inseres[0].expires_at, Some(MAINTENANT + 60_000));
 }
 
 #[test]
@@ -637,6 +806,73 @@ fn une_note_absente_est_restituee_en_une_transaction() {
         importer_sauvegarde(&magasin, &trousseau, &copie, None, Some(Strategie::PlusRecente)).unwrap();
     assert!(matches!(issue, Issue::Appliquee { changements: 0, .. }));
     assert_eq!(std::fs::read(magasin.emplacement().donnees()).unwrap(), fichier);
+}
+
+/// Restaurer sur une base vide garde les identifiants : sinon la synchronisation suivante
+/// prendrait toutes les notes pour des nouvelles et les doublerait des deux côtés. L'avis de
+/// suppression d'une note revenue tombe.
+#[test]
+fn restaurer_garde_les_identifiants_libres() {
+    let (dossier_id, note_id, prise) = (nouvel_id(), nouvel_id(), nouvel_id());
+    let fichier = document_36note(
+        &[
+            dossier(&dossier_id, "Travail", None),
+            note(&note_id, "Réunion", Some(&dossier_id), 1_000, "ordre du jour"),
+            note("pas-un-uuid", "Idées", None, 1_000, "en vrac"),
+            // Identifiant déjà pris ici par un dossier.
+            note(&prise, "Budget", None, 1_000, "chiffres"),
+        ],
+        &BTreeMap::new(),
+        MAINTENANT,
+    )
+    .unwrap();
+    let donnees = DossierTemporaire::nouveau();
+    let (magasin, _) = Magasin::ouvrir(Emplacement::dans(donnees.chemin())).unwrap();
+    magasin
+        .modifier(|items| {
+            items.push(dossier(&prise, "Autre", None));
+            crate::suppressions::noter_sous_verrou(
+                magasin.emplacement(),
+                [&note_id, &"ailleurs".to_owned()],
+                crate::suppressions::ORIGINE_PC,
+                MAINTENANT,
+            )
+        })
+        .unwrap();
+
+    importer_sauvegarde(&magasin, &Trousseau::nouveau(), &fichier, None, None).unwrap();
+    let items = magasin.lire().unwrap();
+    let id_de = |titre: &str| items.iter().find(|i| i.title == titre).unwrap().id.clone();
+    assert_eq!(id_de("Travail"), dossier_id);
+    assert_eq!(id_de("Réunion"), note_id);
+    assert!(uuid::Uuid::try_parse(&id_de("Idées")).is_ok());
+    assert!(uuid::Uuid::try_parse(&id_de("Budget")).is_ok() && id_de("Budget") != prise);
+    let reunion = items.iter().find(|i| i.title == "Réunion").unwrap();
+    assert_eq!(reunion.parent_id.as_deref(), Some(dossier_id.as_str()));
+    let avis = crate::suppressions::lire(&magasin).unwrap();
+    assert_eq!(
+        avis.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(),
+        ["ailleurs"]
+    );
+}
+
+/// Un identifiant en double dans le fichier (fichier retouché) ne fait perdre aucune note.
+#[test]
+fn identifiant_en_double_dans_le_fichier() {
+    let id = nouvel_id();
+    let fichier = document_36note(
+        &[
+            note(&id, "Une", None, 1_000, "a"),
+            note(&id, "Deux", None, 1_000, "b"),
+        ],
+        &BTreeMap::new(),
+        MAINTENANT,
+    )
+    .unwrap();
+    let donnees = DossierTemporaire::nouveau();
+    let (magasin, _) = Magasin::ouvrir(Emplacement::dans(donnees.chemin())).unwrap();
+    importer_sauvegarde(&magasin, &Trousseau::nouveau(), &fichier, None, None).unwrap();
+    assert_eq!(titres_du(&magasin), ["Deux", "Une"]);
 }
 
 #[test]

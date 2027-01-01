@@ -1581,6 +1581,24 @@ fn historique_garde_quand_l_onglet_est_ferme_puis_rouvert() {
     assert!(!change.edition.peut_annuler());
 }
 
+/// Note protégée refermée ou reverrouillée : son texte ne reste pas dans la mémoire d'egui.
+#[test]
+fn historique_d_une_note_protegee_oublie_a_la_fermeture() {
+    let ctx = Context::default();
+    let mut images = Images::nouvelles(std::env::temp_dir().join("36note-essai-sans-images"));
+    for protegee in [false, true] {
+        let mut r = zone(vec![bloc("", BlockType::Text)]);
+        r.signaler_note_protegee(protegee);
+        image_note(&ctx, &mut r, &mut images, "n8", vec![]);
+        image_note(&ctx, &mut r, &mut images, "n8", vec![texte("code du portail")]);
+        drop(r);
+        let garde = ctx.data_mut(|d| {
+            d.remove_temp::<Option<Arc<note36_core::historique::Historique>>>(id_historique("n8"))
+        });
+        assert_eq!(garde.flatten().is_some(), !protegee, "protégée : {protegee}");
+    }
+}
+
 #[test]
 fn annuler_et_retablir_par_la_barre() {
     let ctx = Context::default();
@@ -2220,7 +2238,7 @@ fn bornes_du_tableau() {
         tableau::LIGNES_MAX,
         "pas de ligne au-delà"
     );
-    assert!(r.avis_tableau.is_some(), "message affiché");
+    assert!(r.avis.is_some(), "message affiché");
     assert!(debut.elapsed().as_secs_f32() < 5.0);
 }
 

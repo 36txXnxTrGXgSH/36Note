@@ -45,16 +45,20 @@ pub fn preparer() {
         .spawn(du_poste);
 }
 
-/// Chemin complet de `reg.exe` d'après `%SystemRoot%` (à défaut `C:\Windows`) : jamais un
-/// `reg.exe` posé à côté du programme ou dans le dossier courant (FR-119).
+/// Chemin complet de `reg.exe` : jamais un `reg.exe` posé à côté du programme ou dans le dossier
+/// courant (FR-119).
 pub fn chemin_reg(racine_systeme: Option<&std::ffi::OsStr>) -> std::path::PathBuf {
-    let racine = racine_systeme
+    dossier_windows(racine_systeme).join("System32").join("reg.exe")
+}
+
+/// Dossier de Windows d'après `%SystemRoot%` (à défaut `C:\Windows`).
+pub fn dossier_windows(racine_systeme: Option<&std::ffi::OsStr>) -> std::path::PathBuf {
+    racine_systeme
         .filter(|r| std::path::Path::new(r).is_absolute())
         .map_or_else(
             || std::path::PathBuf::from(r"C:\Windows"),
             std::path::PathBuf::from,
-        );
-    racine.join("System32").join("reg.exe")
+        )
 }
 
 #[cfg(windows)]
