@@ -2031,6 +2031,76 @@ fn d057_telephone_sans_jeton_code_a_ressaisir() {
     assert_eq!(registre::lire_sources(magasin).unwrap().len(), nombre);
 }
 
+/// Faux téléphone dont le pont a été rouvert : tout jeton reçoit 401 (corps vide).
+fn faux_pont_rouvert() -> String {
+    use std::io::{Read, Write};
+    let ecoute = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let adresse = ecoute.local_addr().unwrap().to_string();
+    std::thread::spawn(move || {
+        for flux in ecoute.incoming() {
+            let Ok(mut flux) = flux else { return };
+            let mut lu = Vec::new();
+            let mut tampon = [0_u8; 1024];
+            while !lu.windows(4).any(|f| f == b"\r\n\r\n") {
+                match flux.read(&mut tampon) {
+                    Ok(n) if n > 0 => lu.extend_from_slice(&tampon[..n]),
+                    _ => break,
+                }
+            }
+            let _ = flux
+                .write_all(b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        }
+    });
+    adresse
+}
+
+/// Le pont du téléphone coupé puis rouvert refuse l'ancien jeton : la carte propose « Saisir le
+/// code… » au lieu d'une erreur sans issue ; le nouveau code reconnecte la **même** source,
+/// registre gardé, sans la retirer.
+#[test]
+fn jeton_refuse_par_le_telephone_code_a_ressaisir_sans_retirer_la_source() {
+    let banc = Banc::nouveau();
+    let magasin = &banc.contexte.magasin;
+    let seance = secrets();
+    let mut source = Source::nouvelle(TYPE_TELEPHONE, "Tablette");
+    source.adresse = Some(faux_pont_rouvert());
+    registre::ajouter_source(magasin, source.clone()).unwrap();
+    let cle = note36_sync::secrets::cle_jeton(&source.id);
+    seance.ecrire(&cle, "ancien-jeton").unwrap();
+    let sources_avant = registre::lire_sources(magasin).unwrap();
+    let registre_avant = registre::lire_registre(magasin, &source.id).unwrap();
+
+    let attendu = EtatSource::SecretASaisir(sources::CODE_A_RESSAISIR.into());
+    assert_eq!(sources::verifier(magasin, seance.as_ref(), &source), attendu);
+    assert_eq!(
+        fond::passer_source(magasin, Arc::clone(&seance), &source, true),
+        BilanFond::SecretASaisir(sources::CODE_A_RESSAISIR.into())
+    );
+
+    let ctx = egui::Context::default();
+    let mut synchronisation = sources::Synchronisation::new(Arc::clone(&seance));
+    synchronisation.ouvrir(Arc::clone(magasin), &ctx);
+    let debut = Instant::now();
+    while !image_sources_evenements(&ctx, &mut synchronisation, vec![])
+        .iter()
+        .any(|t| t == "Saisir le code…")
+    {
+        assert!(debut.elapsed() < Duration::from_secs(20));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    let mut rouverte = source.clone();
+    rouverte.adresse = Some(faux_pont_d_appairage());
+    sources::ressaisir(seance.as_ref(), &rouverte, "123456").unwrap();
+    let jeton = seance.lire(&cle).unwrap().map(|j| j.to_string());
+    assert_eq!(jeton.as_deref(), Some("jeton-invente"));
+    assert_eq!(registre::lire_sources(magasin).unwrap(), sources_avant);
+    assert_eq!(
+        registre::lire_registre(magasin, &source.id).unwrap(),
+        registre_avant
+    );
+}
+
 /// D-057 : la fenêtre « Sources » de la version portable dit que jeton et phrase ne sont pas
 /// retenus (rien dans la version normale) ; la carte d'une source sans phrase propose « Saisir
 /// la phrase… », qui ouvre le champ.

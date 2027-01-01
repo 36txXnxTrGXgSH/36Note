@@ -52,8 +52,8 @@ pub enum EtatSource {
     NonBranchee,
     /// Rouge, avec la raison.
     Erreur(String),
-    /// Orange : jeton ou phrase inconnus de cette séance (version portable relancée, D-057),
-    /// avec ce qu'il faut saisir ([`a_saisir`]).
+    /// Orange : jeton ou phrase inconnus de cette séance (version portable relancée, D-057) ou
+    /// jeton refusé par le téléphone, avec ce qu'il faut saisir ([`a_saisir`]).
     SecretASaisir(String),
 }
 
@@ -121,6 +121,9 @@ pub fn secret_connu(secrets: &dyn Secrets, source: &Source) -> bool {
     };
     matches!(secrets.lire(&cle), Ok(Some(_)))
 }
+
+/// Jeton refusé par le téléphone (401) : son pont a été coupé puis rouvert.
+pub const CODE_A_RESSAISIR: &str = "Code du téléphone à saisir de nouveau (accès rouvert)";
 
 /// Ce que la carte d'une source sans secret demande (D-057).
 pub fn a_saisir(source: &Source) -> String {
@@ -237,6 +240,9 @@ pub fn verifier_avec_appareil(
                 (EtatSource::Connectee, appareil)
             }
             Err(ErreurPont::Injoignable(_)) => (EtatSource::NonBranchee, None),
+            // Le pont coupé puis rouvert oublie ses jetons : seul un nouveau code reconnecte la
+            // source, saisi sur sa carte. En erreur, il aurait fallu la retirer (bases perdues).
+            Err(ErreurPont::JetonExpire) => (EtatSource::SecretASaisir(CODE_A_RESSAISIR.into()), None),
             Err(erreur) => (EtatSource::Erreur(erreur.to_string()), None),
         },
         Ok(_) => (EtatSource::Connectee, None),

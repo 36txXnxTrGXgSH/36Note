@@ -88,6 +88,12 @@ pub const NOUVEAUTES: &[Entree] = &[
             },
             Ligne {
                 genre: Genre::Corrige,
+                texte: "Synchronisation : quand le téléphone a coupé puis rouvert son accès PC, \
+                        le bouton « Saisir le code… » s’affiche. \
+                        Plus besoin de retirer la source.",
+            },
+            Ligne {
+                genre: Genre::Corrige,
                 texte: "Une note protégée n’est plus lisible ailleurs : ni dans la copie de \
                         secours, ni dans le journal de l’IA, ni dans l’historique \
                         d’annulation.",

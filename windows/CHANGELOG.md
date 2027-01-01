@@ -12,6 +12,8 @@ Chaque version reprend les lignes de son entrée dans `crates/note36-app/src/nou
   passage par passage, avec le résultat sous les yeux.
 - **Nouveau** : synchronisation : les notes déjà en double sur le PC se trient dans la même
   fenêtre. Une version écartée reste dans la corbeille du PC.
+- **Corrigé** : synchronisation : quand le téléphone a coupé puis rouvert son accès PC, le bouton
+  « Saisir le code… » s’affiche. Plus besoin de retirer la source.
 - **Corrigé** : une note protégée n’est plus lisible ailleurs : ni dans la copie de secours, ni
   dans le journal de l’IA, ni dans l’historique d’annulation.
 - **Corrigé** : mot de passe changé sur un autre appareil : le dossier se referme, puis s’ouvre
